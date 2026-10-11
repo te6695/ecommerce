@@ -91,6 +91,15 @@ class UserSerializer(serializers.ModelSerializer):
     def get_effective_permissions(self, obj):
         return obj.get_effective_permissions()
 
+    def get_locked_fields(self, obj):
+        # Avoid a DB hit on nested serialization
+        if not hasattr(obj, "orders"):
+            return []
+        from store.models import Order
+        ACTIVE = ["pending", "paid", "processing", "shipped", "refund_requested"]
+        has_active = obj.orders.filter(status__in=ACTIVE).exists()
+        return ["phone", "location"] if has_active else []
+
 
 # ============================================================
 # ADMIN: CREATE MANAGER

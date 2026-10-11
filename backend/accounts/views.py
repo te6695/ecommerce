@@ -6,7 +6,9 @@ from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-
+from rest_framework.permissions import IsAuthenticated
+from rest_framework import status
+from store.models import Order
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
@@ -35,6 +37,7 @@ from .serializers import (
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
+ACTIVE_ORDER_STATUSES = ["pending", "paid", "processing", "shipped", "refund_requested"]
 
 # ============================================================
 # HELPERS
@@ -142,7 +145,13 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        has_active = Order.objects.filter(
+            user=request.user, status__in=ACTIVE_ORDER_STATUSES
+        ).exists()
+
+        data = UserSerializer(request.user).data
+        data["locked_fields"] = ["phone", "location"] if has_active else []
+        return Response(data)
 
 
 class ChangePasswordView(APIView):
@@ -504,3 +513,69 @@ class AdminPendingAppealCountView(APIView):
     def get(self, request):
         count = AccountAppeal.objects.filter(status="pending").count()
         return Response({"pending": count})
+
+class ProfileUpdateView(APIView):
+    """
+    PATCH /auth/profile/
+    Body: { full_name?, phone?, location? }
+    - email is NOT accepted (read-only)
+    - phone / location cannot be changed while the user has an active order in shipping
+    """
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        user = request.user
+
+        has_active = Order.objects.filter(
+            user=user, status__in=ACTIVE_ORDER_STATUSES
+        ).exists()
+
+        locked_fields = ["phone", "location"] if has_active else []
+        errors = {}
+        updated = []
+
+        # --- full_name (always editable) ---
+        if "full_name" in request.data:
+            new_name = str(request.data.get("full_name", "")).strip()
+            if new_name and new_name != user.full_name:
+                user.full_name = new_name
+                updated.append("full_name")
+
+        # --- phone (locked if active shipping) ---
+        if "phone" in request.data:
+            if "phone" in locked_fields:
+                errors["phone"] = (
+                    "Phone cannot be changed while you have an active order in shipping."
+                )
+            else:
+                new_phone = str(request.data.get("phone", "")).strip()
+                if new_phone != user.phone:
+                    user.phone = new_phone
+                    updated.append("phone")
+
+        # --- location (locked if active shipping) ---
+        if "location" in request.data:
+            if "location" in locked_fields:
+                errors["location"] = (
+                    "Shipping address cannot be changed while you have an active order in shipping."
+                )
+            else:
+                new_location = str(request.data.get("location", "")).strip()
+                if new_location != user.location:
+                    user.location = new_location
+                    updated.append("location")
+
+        if errors:
+            return Response(
+                {"errors": errors, "updated": updated},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if updated:
+            user.save(update_fields=updated)
+
+        return Response({
+            "updated": updated,
+            "locked_fields": locked_fields,
+            "user": UserSerializer(user).data,
+        })

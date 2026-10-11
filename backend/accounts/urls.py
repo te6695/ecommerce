@@ -5,13 +5,16 @@ from . import views
 
 urlpatterns = [
     # ---------- auth ----------
+    
     path("signup/", views.CustomerSignupView.as_view()),
     path("google/", views.GoogleAuthView.as_view()),
     path("profile/complete/", views.CompleteProfileView.as_view()),
+    path("profile/", views.ProfileUpdateView.as_view()),   # ← NEW
     path("login/", views.LoginView.as_view()),
     path("token/refresh/", TokenRefreshView.as_view()),
     path("me/", views.MeView.as_view()),
     path("password/change/", views.ChangePasswordView.as_view()),
+    
 
     # ---------- admin: users ----------
     path("users/", views.UserListView.as_view()),

@@ -18,6 +18,7 @@ export type User = {
   is_blocked: boolean;
   must_change_password: boolean;
   effective_permissions: string[];
+  locked_fields?: string[];
 };
 
 type AuthContextType = {

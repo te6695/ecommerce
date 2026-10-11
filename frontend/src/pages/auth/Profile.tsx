@@ -1,26 +1,324 @@
+import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+import api from "../../api/axios";
+import {
+  User as UserIcon,
+  Mail,
+  Phone,
+  MapPin,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+} from "lucide-react";
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, refreshMe } = useAuth();
+
+  const lockedFields: string[] = (user as any)?.locked_fields || [];
+  const phoneLocked = lockedFields.includes("phone");
+  const locationLocked = lockedFields.includes("location");
+
+  // --- Profile form ---
+  const [form, setForm] = useState({
+    full_name: user?.full_name || "",
+    phone: user?.phone || "",
+    location: user?.location || "",
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileErr, setProfileErr] = useState("");
+  const [profileSuccess, setProfileSuccess] = useState("");
+
+  useEffect(() => {
+    setForm({
+      full_name: user?.full_name || "",
+      phone: user?.phone || "",
+      location: user?.location || "",
+    });
+  }, [user]);
+
+  // --- Password form ---
+  const [pwForm, setPwForm] = useState({
+    old_password: "",
+    new_password: "",
+    confirm_password: "",
+  });
+  const [savingPw, setSavingPw] = useState(false);
+  const [pwErr, setPwErr] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
+
+  const saveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileErr("");
+    setProfileSuccess("");
+    setSavingProfile(true);
+
+    try {
+      const payload: any = {};
+      if (form.full_name !== (user?.full_name || "")) payload.full_name = form.full_name;
+      if (!phoneLocked && form.phone !== (user?.phone || "")) payload.phone = form.phone;
+      if (!locationLocked && form.location !== (user?.location || "")) payload.location = form.location;
+
+      if (Object.keys(payload).length === 0) {
+        setProfileSuccess("No changes to save.");
+        return;
+      }
+
+      const { data } = await api.patch("/auth/profile/", payload);
+
+      if (data.errors) {
+        setProfileErr(Object.values(data.errors).join(" ") || "Could not save.");
+        return;
+      }
+
+      await refreshMe();
+      setProfileSuccess("Profile updated successfully.");
+      setTimeout(() => setProfileSuccess(""), 3000);
+    } catch (e: any) {
+      const d = e.response?.data;
+      setProfileErr(
+        d?.errors
+          ? Object.values(d.errors).join(" ")
+          : d?.error || "Could not save profile."
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const savePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwErr("");
+    setPwSuccess("");
+
+    if (pwForm.new_password !== pwForm.confirm_password) {
+      setPwErr("New passwords do not match.");
+      return;
+    }
+    if (pwForm.new_password.length < 6) {
+      setPwErr("New password must be at least 6 characters.");
+      return;
+    }
+
+    setSavingPw(true);
+    try {
+      await api.post("/auth/password/change/", {
+        old_password: pwForm.old_password,
+        new_password: pwForm.new_password,
+      });
+      setPwForm({ old_password: "", new_password: "", confirm_password: "" });
+      setPwSuccess("Password changed successfully.");
+      setTimeout(() => setPwSuccess(""), 3000);
+    } catch (e: any) {
+      setPwErr(
+        e.response?.data?.error ||
+          e.response?.data?.detail ||
+          "Could not change password."
+      );
+    } finally {
+      setSavingPw(false);
+    }
+  };
+
   return (
-    <div className="p-8 max-w-2xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">My profile</h1>
-      <dl className="space-y-3">
-        <Row label="Email" value={user?.email} />
-        <Row label="Full name" value={user?.full_name} />
-        <Row label="Phone" value={user?.phone} />
-        <Row label="Location" value={user?.location} />
-        <Row label="Role" value={user?.role} />
-      </dl>
+    <div className="w-full max-w-3xl">
+      <h1 className="text-2xl font-bold mb-6">Profile settings</h1>
+
+      {/* ---- Profile details ---- */}
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-5 mb-6">
+        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4 flex items-center gap-2">
+          <UserIcon className="w-4 h-4" /> Profile details
+        </h2>
+
+        {profileErr && (
+          <p className="text-red-600 text-xs mb-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5" /> {profileErr}
+          </p>
+        )}
+        {profileSuccess && (
+          <p className="text-green-600 text-xs mb-3 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5" /> {profileSuccess}
+          </p>
+        )}
+
+        <form onSubmit={saveProfile} className="space-y-4">
+          <Field
+            icon={<Mail className="w-4 h-4" />}
+            label="Email"
+            value={user?.email || ""}
+            onChange={() => {}}
+            disabled
+            hint="Email cannot be changed. Contact support if you need to update it."
+          />
+
+          <Field
+            icon={<UserIcon className="w-4 h-4" />}
+            label="Full name"
+            value={form.full_name}
+            onChange={(v) => setForm({ ...form, full_name: v })}
+          />
+
+          <Field
+            icon={<Phone className="w-4 h-4" />}
+            label="Phone number"
+            value={form.phone}
+            onChange={(v) => setForm({ ...form, phone: v })}
+            disabled={phoneLocked}
+            hint={
+              phoneLocked
+                ? "You have an active order in shipping. Phone cannot be changed until all orders are delivered or canceled."
+                : undefined
+            }
+          />
+
+          <Field
+            icon={<MapPin className="w-4 h-4" />}
+            label="Shipping address"
+            value={form.location}
+            onChange={(v) => setForm({ ...form, location: v })}
+            disabled={locationLocked}
+            hint={
+              locationLocked
+                ? "You have an active order in shipping. Address cannot be changed until all orders are delivered or canceled."
+                : undefined
+            }
+          />
+
+          <div className="flex items-center gap-3 pt-2">
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="bg-blue-600 text-white px-4 py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
+            >
+              {savingProfile ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving…
+                </>
+              ) : (
+                "Save changes"
+              )}
+            </button>
+            {(phoneLocked || locationLocked) && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5" /> Some fields are locked due to active shipping
+              </span>
+            )}
+          </div>
+        </form>
+      </section>
+
+      {/* ---- Change password ---- */}
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-5 mb-6">
+        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4 flex items-center gap-2">
+          <Lock className="w-4 h-4" /> Change password
+        </h2>
+
+        {pwErr && (
+          <p className="text-red-600 text-xs mb-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5" /> {pwErr}
+          </p>
+        )}
+        {pwSuccess && (
+          <p className="text-green-600 text-xs mb-3 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5" /> {pwSuccess}
+          </p>
+        )}
+
+        <form onSubmit={savePassword} className="space-y-4">
+          <Field
+            icon={<Lock className="w-4 h-4" />}
+            label="Current password"
+            type="password"
+            value={pwForm.old_password}
+            onChange={(v) => setPwForm({ ...pwForm, old_password: v })}
+          />
+          <Field
+            icon={<Lock className="w-4 h-4" />}
+            label="New password"
+            type="password"
+            value={pwForm.new_password}
+            onChange={(v) => setPwForm({ ...pwForm, new_password: v })}
+          />
+          <Field
+            icon={<Lock className="w-4 h-4" />}
+            label="Confirm new password"
+            type="password"
+            value={pwForm.confirm_password}
+            onChange={(v) => setPwForm({ ...pwForm, confirm_password: v })}
+          />
+
+          <button
+            type="submit"
+            disabled={savingPw}
+            className="bg-blue-600 text-white px-4 py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
+          >
+            {savingPw ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Updating…
+              </>
+            ) : (
+              "Update password"
+            )}
+          </button>
+        </form>
+      </section>
+
+      {/* ---- Account info ---- */}
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-5">
+        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">Account</h2>
+        <div className="text-xs space-y-2 text-gray-600 dark:text-gray-400">
+          <p><b>Role:</b> {user?.role || "—"}</p>
+          <p><b>Profile complete:</b> {user?.is_profile_complete ? "Yes" : "No"}</p>
+        </div>
+      </section>
     </div>
   );
 }
 
-function Row({ label, value }: { label: string; value?: string | null }) {
+function Field({
+  icon,
+  label,
+  value,
+  onChange,
+  type = "text",
+  disabled = false,
+  hint,
+}: {
+  icon?: React.ReactNode;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: string;
+  disabled?: boolean;
+  hint?: string;
+}) {
   return (
-    <div className="flex justify-between border-b py-2">
-      <dt className="text-gray-500">{label}</dt>
-      <dd>{value || "—"}</dd>
-    </div>
+    <label className="block">
+      <span className="text-xs font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1.5">
+        {icon} {label}
+      </span>
+      <input
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        className={`mt-1 w-full border rounded px-3 py-2 text-sm outline-none transition-colors ${
+          disabled
+            ? "bg-gray-100 dark:bg-gray-800 text-gray-500 border-gray-200 dark:border-gray-800 cursor-not-allowed"
+            : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700 focus:ring-1 focus:ring-blue-500"
+        }`}
+      />
+      {hint && (
+        <p
+          className={`text-[11px] mt-1 ${
+            disabled
+              ? "text-amber-600 dark:text-amber-400"
+              : "text-gray-500 dark:text-gray-400"
+          }`}
+        >
+          {hint}
+        </p>
+      )}
+    </label>
   );
 }

@@ -16,7 +16,6 @@ import { useAuth } from "../context/AuthContext";
 import Login from "../pages/auth/Login";
 import Register from "../pages/auth/Register";
 import CompleteProfile from "../pages/auth/CompleteProfile";
-import ChangePassword from "../pages/auth/ChangePassword";
 import Blocked from "../pages/auth/Blocked";
 import Profile from "../pages/auth/Profile";
 
@@ -67,7 +66,6 @@ export default function AppRoutes() {
         <Route element={<CustomerOnly />}>
           <Route element={<CustomerLayout />}>
             <Route path="/complete-profile" element={<CompleteProfile />} />
-            <Route path="/change-password" element={<ChangePassword />} />
             <Route path="/dashboard" element={<CustomerDashboard />} />
             <Route path="/orders" element={<MyOrdersPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
