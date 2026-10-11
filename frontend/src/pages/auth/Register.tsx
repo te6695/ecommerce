@@ -1,0 +1,156 @@
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Mail, Lock } from "lucide-react";
+import api from "../../api/axios";
+import { useAuth } from "../../context/AuthContext";
+import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
+
+export default function Register() {
+  const navigate = useNavigate();
+  const { refreshMe, mergeGuestCart } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    setLoading(true);
+    try {
+      const { data } = await api.post("/auth/signup/", { email, password });
+      localStorage.setItem("access_token", data.tokens.access);
+      localStorage.setItem("refresh_token", data.tokens.refresh);
+      await refreshMe();
+      await mergeGuestCart();
+      navigate("/complete-profile");
+    } catch (e: any) {
+      const msg =
+        e.response?.data?.email?.[0] ||
+        e.response?.data?.password?.[0] ||
+        e.response?.data?.error ||
+        "Signup failed";
+      setErr(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onGoogleSuccess = async (credentialResponse: CredentialResponse) => {
+    if (!credentialResponse.credential) {
+      setErr("No credential received from Google.");
+      return;
+    }
+    setErr("");
+    setLoading(true);
+    try {
+      const { data } = await api.post("/auth/google/", {
+        id_token: credentialResponse.credential,
+      });
+      localStorage.setItem("access_token", data.tokens.access);
+      localStorage.setItem("refresh_token", data.tokens.refresh);
+      await refreshMe();
+      await mergeGuestCart();
+      navigate(data.is_new ? "/complete-profile" : "/");
+    } catch (e: any) {
+      const msg =
+        e.response?.data?.error ||
+        (typeof e.response?.data === "string"
+          ? "Server error — check backend terminal"
+          : JSON.stringify(e.response?.data || {})) ||
+        "Google signup failed";
+      setErr(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors">
+        <h1 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
+          Create account
+        </h1>
+
+        {err && (
+          <p className="text-red-600 dark:text-red-400 text-sm mb-3 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
+            {err}
+          </p>
+        )}
+
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              Email
+            </label>
+            <div className="relative mt-1">
+              <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              Password
+            </label>
+            <div className="relative mt-1">
+              <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
+          >
+            {loading ? "Creating account..." : "Sign up"}
+          </button>
+        </form>
+
+        <div className="relative my-6 flex items-center justify-center">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-gray-200 dark:border-gray-800"></div>
+          </div>
+          <span className="relative bg-white dark:bg-gray-900 px-3 text-xs uppercase text-gray-400 dark:text-gray-500 font-medium transition-colors">
+            Or sign up with
+          </span>
+        </div>
+
+        <div className="flex justify-center w-full">
+          <GoogleLogin
+            onSuccess={onGoogleSuccess}
+            onError={() => setErr("Google signup failed")}
+            text="signup_with"
+            theme="outline"
+            shape="rectangular"
+            width="320"
+          />
+        </div>
+
+        <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
+          Already have an account?{" "}
+          <Link
+            to="/login"
+            className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
+          >
+            Sign in
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}

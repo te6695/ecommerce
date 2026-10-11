@@ -1,0 +1,34 @@
+from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
+
+from . import views
+
+urlpatterns = [
+    # ---------- auth ----------
+    path("signup/", views.CustomerSignupView.as_view()),
+    path("google/", views.GoogleAuthView.as_view()),
+    path("profile/complete/", views.CompleteProfileView.as_view()),
+    path("login/", views.LoginView.as_view()),
+    path("token/refresh/", TokenRefreshView.as_view()),
+    path("me/", views.MeView.as_view()),
+    path("password/change/", views.ChangePasswordView.as_view()),
+
+    # ---------- admin: users ----------
+    path("users/", views.UserListView.as_view()),
+    path("users/create-manager/", views.CreateManagerView.as_view()),
+    path("users/<uuid:user_id>/block/", views.BlockCustomerView.as_view()),
+
+    # ---------- admin: permissions ----------
+    path("permissions/catalog/", views.PermissionCatalogView.as_view()),
+    path("permissions/override/", views.OverrideCreateUpdateView.as_view()),
+    path("permissions/override/user/<uuid:user_id>/",
+         views.UserOverrideListView.as_view()),
+    path("permissions/override/<int:override_id>/",
+         views.OverrideDeleteView.as_view()),
+
+    # ---------- appeals ----------
+    path("appeal/", views.AccountAppealView.as_view()),                # public
+    path("appeals/", views.AdminAppealListView.as_view()),             # admin
+    path("appeals/pending-count/", views.AdminPendingAppealCountView.as_view()),
+    path("appeals/<int:appeal_id>/review/", views.AdminAppealReviewView.as_view()),
+]

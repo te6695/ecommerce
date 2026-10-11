@@ -1,0 +1,214 @@
+from rest_framework import serializers
+from django.contrib.auth import get_user_model
+from .models import AccountAppeal
+from .models import Role, UserPermission, PermissionCatalog, AccountAppeal
+
+User = get_user_model()
+
+ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager"]
+
+
+# ============================================================
+# SIGNUP / PROFILE / LOGIN
+# ============================================================
+class CustomerSignupSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, min_length=6)
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("Email already registered.")
+        return value.lower()
+
+    def create(self, validated_data):
+        customer_role, _ = Role.objects.get_or_create(
+            name="customer",
+            defaults={
+                "description": "Buys products online",
+                "default_permissions": [
+                    "browse_products", "place_order", "view_own_orders",
+                    "cancel_own_order", "request_refund",
+                    "view_recommendations",
+                ],
+                "is_system_role": True,
+            },
+        )
+        return User.objects.create_user(
+            email=validated_data["email"],
+            password=validated_data["password"],
+            role=customer_role,
+            is_profile_complete=False,
+        )
+
+
+class ProfileCompleteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["full_name", "phone", "location"]
+
+    def validate(self, data):
+        for f in ["full_name", "phone", "location"]:
+            if not data.get(f):
+                raise serializers.ValidationError({f: "Required."})
+        return data
+
+    def update(self, instance, validated_data):
+        for k, v in validated_data.items():
+            setattr(instance, k, v)
+        instance.is_profile_complete = True
+        instance.save()
+        return instance
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True)
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    old_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, min_length=6)
+
+
+# ============================================================
+# USER OUTPUT
+# ============================================================
+class UserSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
+    effective_permissions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "email", "full_name", "phone", "location",
+            "role", "is_profile_complete", "is_blocked", "block_reason",
+            "must_change_password", "effective_permissions",
+        ]
+
+    def get_role(self, obj):
+        return obj.role.name if obj.role else None
+
+    def get_effective_permissions(self, obj):
+        return obj.get_effective_permissions()
+
+
+# ============================================================
+# ADMIN: CREATE MANAGER
+# ============================================================
+class CreateManagerSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    full_name = serializers.CharField(max_length=150)
+    phone = serializers.CharField(max_length=20)
+    role_name = serializers.ChoiceField(choices=ADMIN_CREATABLE_ROLES)
+    temp_password = serializers.CharField(write_only=True, min_length=6)
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("Email already exists.")
+        return value.lower()
+
+    def validate_role_name(self, value):
+        if value == "customer":
+            raise serializers.ValidationError(
+                "Customer accounts are created by self-registration only."
+            )
+        return value
+
+    def create(self, validated_data):
+        request = self.context["request"]
+        role, _ = Role.objects.get_or_create(name=validated_data["role_name"])
+        return User.objects.create_user(
+            email=validated_data["email"],
+            password=validated_data["temp_password"],
+            full_name=validated_data["full_name"],
+            phone=validated_data["phone"],
+            role=role,
+            is_profile_complete=True,
+            must_change_password=True,
+            created_by=request.user,
+        )
+
+
+# ============================================================
+# ADMIN: PERMISSION OVERRIDES
+# ============================================================
+class PermissionCatalogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PermissionCatalog
+        fields = ["code", "label", "category", "description"]
+
+
+class UserPermissionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserPermission
+        fields = ["id", "user", "permission_code", "granted", "note"]
+        read_only_fields = ["id"]
+
+    def validate(self, data):
+        user = data["user"]
+        code = data["permission_code"]
+
+        # If the target is a customer, only customer.* permissions are allowed
+        if user.role and user.role.name == "customer":
+            allowed = PermissionCatalog.objects.filter(
+                code=code, category="customer"
+            ).exists()
+            if not allowed:
+                raise serializers.ValidationError(
+                    {"permission_code":
+                        "Customers can only receive customer-level permissions."}
+                )
+        return data
+
+    def create(self, validated_data):
+        validated_data["granted_by"] = self.context["request"].user
+        obj, _ = UserPermission.objects.update_or_create(
+            user=validated_data["user"],
+            permission_code=validated_data["permission_code"],
+            defaults={
+                "granted": validated_data.get("granted", True),
+                "note": validated_data.get("note", ""),
+                "granted_by": validated_data["granted_by"],
+            },
+        )
+        return obj
+
+
+class BlockCustomerSerializer(serializers.Serializer):
+    is_blocked = serializers.BooleanField()
+    block_reason = serializers.CharField(required=False, allow_blank=True)
+
+
+
+class AccountAppealSerializer(serializers.ModelSerializer):
+    """Read serializer — used by the admin dashboard."""
+
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+    user_full_name = serializers.CharField(
+        source="user.full_name", read_only=True
+    )
+    reviewed_by_email = serializers.EmailField(
+        source="reviewed_by.email", read_only=True
+    )
+    document_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AccountAppeal
+        fields = [
+            "id", "user_email", "user_full_name", "message", "document",
+            "document_url", "status", "created_at", "reviewed_at",
+            "reviewed_by_email", "review_note",
+        ]
+
+    def get_document_url(self, obj):
+        if not obj.document:
+            return None
+        request = self.context.get("request")
+        url = obj.document.url
+        return request.build_absolute_uri(url) if request else url
+
+
+class AppealReviewSerializer(serializers.Serializer):
+    """Payload for admin approve/reject actions."""
+    action = serializers.ChoiceField(choices=["approve", "reject"])
+    note = serializers.CharField(required=False, allow_blank=True)
