@@ -24,7 +24,8 @@ import {
   Sun,
   Moon,
   LogOut,
-  Wrench
+  Wrench,
+  MessageSquare
 } from "lucide-react";
 
 type Item = {
@@ -47,6 +48,7 @@ const ALL_ITEMS: Item[] = [
   { to: "/staff/supplier", label: "Supplier API", icon: Truck, roles: ["store_manager"], perm: "buy_via_supplier_api" },
   { to: "/staff/orders", label: "Customer Orders", icon: Receipt, roles: ["order_manager"], perm: "manage_orders" },
   { to: "/staff/reports", label: "Reports", icon: TrendingUp, perm: "view_reports" },
+  // { to: "/staff/chats", label: "Chat Queue", icon: MessageSquare, roles: ["order_manager"], perm: "manage_refunds" },
 ];
 
 export default function StaffLayout() {

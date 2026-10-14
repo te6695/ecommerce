@@ -6,25 +6,30 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, Avg, Count
-from django.shortcuts import get_object_or_404 
-from .models import Category, Product, ProductImage, Inventory, Review
+from django.shortcuts import get_object_or_404
+
+from .models import (
+    Category, Product, ProductImage, Inventory, Review,
+    Cart, CartItem, Order, OrderItem, Refund,
+    ChatThread, ChatMessage,
+)
 from .serializers import (
     CategorySerializer, CategoryWriteSerializer,
     ProductListSerializer, ProductDetailSerializer, ProductWriteSerializer,
     ProductImageSerializer, InventorySerializer, ReviewSerializer,
+    CartItemSerializer, OrderSerializer, OrderItemSerializer,
+    RefundSerializer, ChatThreadSerializer, ChatMessageSerializer,
 )
 
 from accounts.permissions import HasPermCode
-
 from django.db import transaction
 from django.conf import settings
-from .models import Cart, CartItem, Order, OrderItem, Refund
-from .serializers import (
-    CartItemSerializer, OrderSerializer, OrderItemSerializer, RefundSerializer,
-)
 from payments.chapa import initialize_payment, verify_payment
-import uuid as uuid_lib
 
+
+# ============================================================
+# PUBLIC READ
+# ============================================================
 class CategoryListView(APIView):
     permission_classes = [AllowAny]
 
@@ -34,15 +39,6 @@ class CategoryListView(APIView):
 
 
 class ProductListView(APIView):
-    """
-    GET /api/store/products/
-      ?search=phone
-      ?category=<slug>
-      ?min_price=100&max_price=500
-      ?sort=price_asc|price_desc|newest|rating
-      ?min_rating=4
-      ?in_stock=true
-    """
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -89,7 +85,6 @@ class ProductListView(APIView):
                 avg_rating__gte=min_rating
             )
 
-        # Pagination
         page = int(request.query_params.get("page", 1))
         size = int(request.query_params.get("page_size", 12))
         start, end = (page - 1) * size, page * size
@@ -152,7 +147,9 @@ class ReviewCreateView(APIView):
         )
 
 
-# ---------------- Categories: write ----------------
+# ============================================================
+# CATEGORIES / PRODUCTS: WRITE
+# ============================================================
 class CategoryCreateView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_categories"
@@ -186,7 +183,6 @@ class CategoryDetailView(APIView):
         return Response(status=204)
 
 
-# ---------------- Products: write ----------------
 class ProductCreateView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_products"
@@ -222,7 +218,6 @@ class ProductWriteDetailView(APIView):
         return Response(status=204)
 
 
-# ---------------- Product images ----------------
 class ProductImageUploadView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_products"
@@ -261,7 +256,9 @@ class ProductImageDeleteView(APIView):
         return Response(status=204)
 
 
-# ---------------- Inventory ----------------
+# ============================================================
+# INVENTORY
+# ============================================================
 class InventoryListView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_inventory"
@@ -275,14 +272,14 @@ class InventoryListView(APIView):
             qs = [i for i in qs if i.is_low]
         return Response(InventorySerializer(qs, many=True).data)
 
+
 class InventoryUpdateView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_inventory"
 
     def patch(self, request, pk):
-        # Use get_object_or_404 to handle missing inventory gracefully
         inv = get_object_or_404(Inventory, pk=pk)
-        
+
         stock = request.data.get("stock")
         reorder = request.data.get("reorder_level")
 
@@ -306,6 +303,8 @@ class InventoryUpdateView(APIView):
 
         inv.save()
         return Response(InventorySerializer(inv).data)
+
+
 # ============================================================
 # CART
 # ============================================================
@@ -315,7 +314,6 @@ def get_or_create_cart(user):
 
 
 class CartView(APIView):
-    """GET the user's cart. POST merge items (from guest localStorage)."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -327,7 +325,6 @@ class CartView(APIView):
         })
 
     def post(self, request):
-        """Merge guest items: {items: [{productId, quantity}, ...]}"""
         cart = get_or_create_cart(request.user)
         guest_items = request.data.get("items") or []
         merged = 0
@@ -410,13 +407,9 @@ class CartItemUpdateView(APIView):
 
 
 # ============================================================
-# ORDERS
+# ORDERS (customer)
 # ============================================================
 class OrderCreateView(APIView):
-    """
-    Creates an order from the current cart and returns the Chapa checkout URL.
-    Body: {full_name, phone, shipping_address, note}
-    """
     permission_classes = [IsAuthenticated]
 
     @transaction.atomic
@@ -431,7 +424,6 @@ class OrderCreateView(APIView):
         if not items:
             return Response({"error": "Cart is empty."}, status=400)
 
-        # Validate stock
         for ci in items:
             inv = getattr(ci.product, "inventory", None)
             stock = inv.stock if inv else 0
@@ -472,7 +464,6 @@ class OrderCreateView(APIView):
                 quantity=ci.quantity,
             )
 
-        # Call Chapa
         result = initialize_payment(
             order=order,
             user=request.user,
@@ -505,7 +496,9 @@ class MyOrdersView(APIView):
 
     def get(self, request):
         qs = request.user.orders.prefetch_related("items").all()
-        return Response(OrderSerializer(qs, many=True, context={"request": request}).data)
+        return Response(
+            OrderSerializer(qs, many=True, context={"request": request}).data
+        )
 
 
 class OrderDetailView(APIView):
@@ -516,7 +509,25 @@ class OrderDetailView(APIView):
             order = request.user.orders.prefetch_related("items").get(pk=pk)
         except Order.DoesNotExist:
             return Response({"error": "Not found."}, status=404)
-        return Response(OrderSerializer(order, context={"request": request}).data)
+        return Response(
+            OrderSerializer(order, context={"request": request}).data
+        )
+
+    def delete(self, request, pk):
+        """Customer can delete their own CANCELED order (hard delete)."""
+        try:
+            order = request.user.orders.get(pk=pk)
+        except Order.DoesNotExist:
+            return Response({"error": "Order not found."}, status=404)
+
+        if order.status != "canceled":
+            return Response(
+                {"error": "Only canceled orders can be deleted."},
+                status=400,
+            )
+
+        order.delete()
+        return Response(status=204)
 
 
 class OrderCancelView(APIView):
@@ -535,6 +546,12 @@ class OrderCancelView(APIView):
         return Response(OrderSerializer(order, context={"request": request}).data)
 
 
+# ============================================================
+# REFUND REQUEST (customer)
+# ============================================================
+REFUND_ALLOWED_REASONS = ["unfunctional", "wrong_item"]
+
+
 class OrderRefundRequestView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -545,19 +562,31 @@ class OrderRefundRequestView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Not found."}, status=404)
 
-        # Only allow refund if warranty is active
         if not order.warranty_active:
             return Response(
                 {"error": "Warranty expired. Refund window closed."},
                 status=400,
             )
 
-        if order.status not in ["delivered"]:
+        if order.status != "delivered":
             return Response(
                 {"error": "Refunds only for delivered orders."}, status=400
             )
 
-        reason = request.data.get("reason", "").strip()
+        # Reason type is restricted (physical damage is NOT a refund reason)
+        reason_type = (request.data.get("reason_type") or "").strip()
+        if reason_type not in REFUND_ALLOWED_REASONS:
+            return Response(
+                {
+                    "error": (
+                        "Refund reason must be 'unfunctional' or 'wrong_item'. "
+                        "Physical damage is not a refund reason."
+                    )
+                },
+                status=400,
+            )
+
+        reason = (request.data.get("reason") or "").strip()
         if not reason:
             return Response({"error": "Reason is required."}, status=400)
 
@@ -567,30 +596,30 @@ class OrderRefundRequestView(APIView):
             order=order,
             user=request.user,
             reason=reason,
+            reason_type=reason_type,
             amount=order.total_amount,
             proof_image=proof,
         )
+
+        # Auto-open a chat thread for this refund
+        ChatThread.objects.get_or_create(
+            refund=refund,
+            defaults={"customer": request.user},
+        )
+
         order.status = "refund_requested"
         order.save(update_fields=["status"])
+
         return Response(RefundSerializer(refund).data, status=201)
 
 
 # ============================================================
-# CHAPA VERIFY (called by return_url redirect + webhook)
+# CHAPA VERIFY
 # ============================================================
 class ChapaVerifyView(APIView):
-    """
-    GET /api/store/payments/verify/?tx_ref=order-<uuid>
-    Called after the user comes back from Chapa.
-
-    Accepts either:
-    - ?tx_ref=...  (server-to-server webhook style)
-    - ?trx_ref=... (browser redirect after payment)
-    """
     permission_classes = [AllowAny]
 
     def get(self, request):
-        #  Accept both parameter names — Chapa uses "trx_ref" in redirects
         tx_ref = (
             request.query_params.get("tx_ref")
             or request.query_params.get("trx_ref")
@@ -602,7 +631,6 @@ class ChapaVerifyView(APIView):
 
         result = verify_payment(tx_ref)
 
-        # Chapa verify response: { status: "success", data: { status: "success", ... } }
         if (
             result.get("status") == "success"
             and isinstance(result.get("data"), dict)
@@ -613,7 +641,6 @@ class ChapaVerifyView(APIView):
             except Order.DoesNotExist:
                 return Response({"error": "Order not found"}, status=404)
 
-            # Only apply once
             if order.status == "pending":
                 order.status = "paid"
                 order.paid_at = timezone.now()
@@ -622,14 +649,12 @@ class ChapaVerifyView(APIView):
                     update_fields=["status", "paid_at", "payment_reference"]
                 )
 
-                # Deduct stock
                 for item in order.items.select_related("product"):
                     inv = getattr(item.product, "inventory", None)
                     if inv:
                         inv.stock = max(0, inv.stock - item.quantity)
                         inv.save(update_fields=["stock"])
 
-                # Clear the user's cart
                 CartItem.objects.filter(cart__user=order.user).delete()
 
             return Response({"status": "paid", "order_id": str(order.id)})
@@ -637,22 +662,10 @@ class ChapaVerifyView(APIView):
         return Response({"status": "not_paid", "raw": result})
 
 
-
 # ============================================================
-# ORDER MANAGER
+# ORDER MANAGER: ORDERS
 # ============================================================
-def _is_staff_of(request, roles):
-    """Utility: role check."""
-    r = request.user.role
-    return bool(r and r.name in roles)
-
-
 class AdminOrderListView(APIView):
-    """
-    List all orders (staff).
-    ?status=paid|processing|shipped|delivered|all
-    ?q=email or order id prefix
-    """
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_orders"
 
@@ -674,41 +687,23 @@ class AdminOrderListView(APIView):
 
 
 class AdminOrderUpdateStatusView(APIView):
-    """Staff can only CANCEL orders. All other transitions are customer or system driven."""
+    """
+    Order managers CANNOT change order status.
+    Delivery is confirmed by the customer.
+    Refunds are handled via the refund views.
+    """
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_orders"
 
-    ALLOWED_TRANSITIONS = {
-        "pending":    ["canceled"],
-        "paid":       ["canceled"],
-        "processing": ["canceled"],
-        "shipped":    [],          # customer confirms
-        "delivered":  [],
-        "refund_requested": ["refunded"],   # via RefundReviewView only
-        "canceled":   [],
-        "refunded":   [],
-    }
-
     def post(self, request, pk):
-        order = get_object_or_404(Order, pk=pk)
-        new_status = request.data.get("status", "")
+        return Response(
+            {"error": "Order managers cannot modify order status."},
+            status=403,
+        )
 
-        allowed = self.ALLOWED_TRANSITIONS.get(order.status, [])
-        if new_status not in allowed:
-            return Response(
-                {
-                    "error": f"Cannot move {order.status} → {new_status}.",
-                    "allowed": allowed,
-                },
-                status=400,
-            )
 
-        order.status = new_status
-        order.save(update_fields=["status", "updated_at"])
-
-        return Response(OrderSerializer(order, context={"request": request}).data)
 # ============================================================
-# REFUNDS
+# REFUNDS (manager)
 # ============================================================
 class AdminRefundListView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -735,37 +730,33 @@ class AdminRefundReviewView(APIView):
         if action not in ["approve", "reject", "paid"]:
             return Response({"error": "Invalid action."}, status=400)
 
+        # Update the refund record
         if action == "approve":
             refund.status = "approved"
+            new_order_status = "refunded"
         elif action == "reject":
             refund.status = "rejected"
-        elif action == "paid":
+            new_order_status = "delivered"
+        else:  # paid
             refund.status = "paid"
+            new_order_status = "refunded"
 
         refund.review_note = note
         refund.reviewed_by = request.user
         refund.reviewed_at = timezone.now()
         refund.save()
 
-        # Reflect on order
-        if action == "paid":
-            refund.order.status = "refunded"
-            refund.order.save(update_fields=["status"])
-        elif action == "reject":
-            refund.order.status = "delivered"
-            refund.order.save(update_fields=["status"])
+        # Update the order directly via .update() — no instance caching
+        Order.objects.filter(pk=refund.order_id).update(status=new_order_status)
+
+        refund.refresh_from_db()
 
         return Response(RefundSerializer(refund).data)
 
-
 # ============================================================
-# SHIPPING — REVIEW & ENSURE
+# SHIPPING MONITORING (read-only)
 # ============================================================
 class AdminShippingReviewView(APIView):
-    """
-    Orders paid but NOT yet delivered by the customer.
-    Query: ?hours=24
-    """
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "review_shipping"
 
@@ -775,7 +766,7 @@ class AdminShippingReviewView(APIView):
 
         qs = (
             Order.objects.filter(status="paid")
-            .filter(paid_at__lt=cutoff)          # ← use paid_at
+            .filter(paid_at__lt=cutoff)
             .filter(confirmed_by_customer=False)
             .select_related("user")
             .prefetch_related("items")
@@ -787,7 +778,6 @@ class AdminShippingReviewView(APIView):
 
 
 class AdminShippingEnsureView(APIView):
-    """Read-only: shows orders paid but not yet confirmed by customer."""
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "ensure_shipping"
 
@@ -801,10 +791,12 @@ class AdminShippingEnsureView(APIView):
         return Response(
             OrderSerializer(qs, many=True, context={"request": request}).data
         )
-    
 
+
+# ============================================================
+# DELIVERY CONFIRMATION (customer)
+# ============================================================
 class OrderConfirmDeliveryView(APIView):
-    """Customer confirms delivery + chooses the delivery time."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
@@ -814,17 +806,20 @@ class OrderConfirmDeliveryView(APIView):
             return Response({"error": "Order not found."}, status=404)
 
         if order.status not in ["paid", "processing", "shipped"]:
+            return Response({"error": "Order cannot be confirmed."}, status=400)
+        if order.confirmed_by_customer:
+            return Response({"error": "Already confirmed."}, status=400)
+
+        # Delivery condition: 'ok' or 'damaged'
+        condition = request.data.get("delivery_condition", "ok")
+        if condition not in ["ok", "damaged"]:
             return Response(
-                {"error": "Order cannot be confirmed at this stage."},
+                {"error": "delivery_condition must be 'ok' or 'damaged'."},
                 status=400,
             )
+        condition_note = (request.data.get("delivery_condition_note") or "").strip()
 
-        if order.confirmed_by_customer:
-            return Response(
-                {"error": "Delivery already confirmed."}, status=400
-            )
-
-        # ✅ Use the customer-selected time (ISO string)
+        # Delivery time
         when = request.data.get("when")
         if when:
             try:
@@ -834,22 +829,286 @@ class OrderConfirmDeliveryView(APIView):
                 delivered_at = timezone.now()
         else:
             delivered_at = timezone.now()
-
-        # Safety: don't allow future timestamps
         if delivered_at > timezone.now():
             delivered_at = timezone.now()
 
         order.delivered_at = delivered_at
         order.confirmed_by_customer = True
         order.status = "delivered"
+        order.delivery_condition = condition
+        order.delivery_condition_note = condition_note
         order.warranty_expires_at = delivered_at + timedelta(
             hours=order.warranty_hours
         )
         order.save(update_fields=[
             "status", "delivered_at", "confirmed_by_customer",
+            "delivery_condition", "delivery_condition_note",
             "warranty_expires_at", "updated_at",
         ])
+        return Response(OrderSerializer(order, context={"request": request}).data)
+
+
+# ============================================================
+# CHAT (customer + order manager)
+# ============================================================
+class RefundChatView(APIView):
+    """
+    GET  /store/refunds/<refund_id>/chat/
+      - customer: only their own refund (read-only unless they send)
+      - order_manager: any refund; auto-claims if queued
+    POST /store/refunds/<refund_id>/chat/
+      - send a message (text and/or image)
+    """
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _get_refund_for_user(self, request, refund_id):
+        try:
+            refund = Refund.objects.select_related("user", "order").get(pk=refund_id)
+        except Refund.DoesNotExist:
+            return None, Response({"error": "Refund not found."}, status=404)
+
+        user = request.user
+        role_name = user.role.name if user.role else None
+
+        if role_name == "customer":
+            if refund.user_id != user.id:
+                return None, Response({"error": "Not allowed."}, status=403)
+        elif role_name == "order_manager":
+            # Allowed to open any refund chat
+            pass
+        else:
+            return None, Response({"error": "Not allowed."}, status=403)
+
+        return refund, None
+
+    def get(self, request, refund_id):
+        refund, err = self._get_refund_for_user(request, refund_id)
+        if err:
+            return err
+
+        thread, _ = ChatThread.objects.get_or_create(
+            refund=refund,
+            defaults={"customer": refund.user},
+        )
+
+        # Manager opens the thread → auto-claim if still queued
+        role_name = request.user.role.name if request.user.role else None
+        if role_name == "order_manager" and thread.status == "queued":
+            thread.assigned_manager = request.user
+            thread.status = "active"
+            thread.save(update_fields=["assigned_manager", "status"])
 
         return Response(
-            OrderSerializer(order, context={"request": request}).data
+            ChatThreadSerializer(thread, context={"request": request}).data
+        )
+
+    def post(self, request, refund_id):
+        refund, err = self._get_refund_for_user(request, refund_id)
+        if err:
+            return err
+
+        thread, _ = ChatThread.objects.get_or_create(
+            refund=refund,
+            defaults={"customer": refund.user},
+        )
+
+        role_name = request.user.role.name if request.user.role else None
+        if role_name == "order_manager" and thread.status == "queued":
+            thread.assigned_manager = request.user
+            thread.status = "active"
+            thread.save(update_fields=["assigned_manager", "status"])
+
+        text = (request.data.get("text") or "").strip()
+        image = request.FILES.get("image")
+
+        if not text and not image:
+            return Response(
+                {"error": "Message must have text or an image."},
+                status=400,
+            )
+
+        msg = ChatMessage.objects.create(
+            thread=thread,
+            sender=request.user,
+            text=text,
+            image=image,
+        )
+        return Response(
+            ChatMessageSerializer(msg, context={"request": request}).data,
+            status=201,
+        )
+
+
+class ManagerChatQueueView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_refunds"
+
+    def get(self, request):
+        scope = request.query_params.get("scope", "queue")
+
+        if scope == "mine":
+            qs = ChatThread.objects.filter(assigned_manager=request.user)
+        elif scope == "active":
+            qs = ChatThread.objects.filter(status="active")
+        elif scope == "closed":
+            qs = ChatThread.objects.filter(status="closed")
+        elif scope == "all":
+            qs = ChatThread.objects.all()
+        else:  # queue
+            qs = ChatThread.objects.filter(status="queued")
+
+        qs = qs.select_related(
+            "customer", "refund", "refund__order", "assigned_manager"
+        ).order_by("-updated_at")
+
+        return Response(
+            ChatThreadSerializer(qs, many=True, context={"request": request}).data
+        )
+class ManagerChatDetailView(APIView):
+    """
+    Manager opens a specific chat thread by thread_id.
+    Auto-assigns the thread to the requesting manager if it's queued.
+    """
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_refunds"
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_thread(self, thread_id):
+        return get_object_or_404(
+            ChatThread.objects.select_related("customer", "refund"),
+            pk=thread_id,
+        )
+
+    def get(self, request, thread_id):
+        thread = self.get_thread(thread_id)
+
+        if thread.status == "queued":
+            thread.assigned_manager = request.user
+            thread.status = "active"
+            thread.save(update_fields=["assigned_manager", "status"])
+
+        return Response(
+            ChatThreadSerializer(thread, context={"request": request}).data
+        )
+
+    def post(self, request, thread_id):
+        thread = self.get_thread(thread_id)
+
+        if thread.status == "queued":
+            thread.assigned_manager = request.user
+            thread.status = "active"
+            thread.save(update_fields=["assigned_manager", "status"])
+
+        text = (request.data.get("text") or "").strip()
+        image = request.FILES.get("image")
+
+        if not text and not image:
+            return Response(
+                {"error": "Message must have text or an image."},
+                status=400,
+            )
+
+        msg = ChatMessage.objects.create(
+            thread=thread,
+            sender=request.user,
+            text=text,
+            image=image,
+        )
+        return Response(
+            ChatMessageSerializer(msg, context={"request": request}).data,
+            status=201,
+        )
+
+class RefundChatCloseView(APIView):
+    """
+    POST /store/refunds/<refund_id>/chat/close/
+    Manager ends the conversation. Customer's chat becomes read-only.
+    Only the assigned manager can close it.
+    """
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_refunds"
+
+    def post(self, request, refund_id):
+        try:
+            refund = Refund.objects.get(pk=refund_id)
+        except Refund.DoesNotExist:
+            return Response({"error": "Refund not found."}, status=404)
+
+        try:
+            thread = ChatThread.objects.get(refund=refund)
+        except ChatThread.DoesNotExist:
+            return Response({"error": "Chat thread not found."}, status=404)
+
+        # Only the assigned manager (or any manager, if unassigned) can close
+        if thread.assigned_manager and thread.assigned_manager_id != request.user.id:
+            return Response(
+                {"error": "Only the assigned manager can close this chat."},
+                status=403,
+            )
+
+        thread.status = "closed"
+        thread.save(update_fields=["status", "updated_at"])
+
+        # Optional: drop a system message so the customer sees why
+        ChatMessage.objects.create(
+            thread=thread,
+            sender=request.user,
+            text="This conversation has been closed by the order manager. "
+                 "You can reopen it if you have more questions.",
+        )
+
+        return Response(
+            ChatThreadSerializer(thread, context={"request": request}).data
+        )
+
+
+class RefundChatReopenView(APIView):
+    """
+    POST /store/refunds/<refund_id>/chat/reopen/
+    Customer reopens a closed chat (only if the refund is still open).
+    Puts the thread back in the queue (status='queued') so a manager is pinged.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, refund_id):
+        try:
+            refund = Refund.objects.select_related("user").get(pk=refund_id)
+        except Refund.DoesNotExist:
+            return Response({"error": "Refund not found."}, status=404)
+
+        # Only the owning customer can reopen
+        if refund.user_id != request.user.id:
+            return Response({"error": "Not allowed."}, status=403)
+
+        # Cannot reopen if the refund itself is finished
+        if refund.status in ("rejected", "paid"):
+            return Response(
+                {"error": "This refund is already finalized."},
+                status=400,
+            )
+
+        try:
+            thread = ChatThread.objects.get(refund=refund)
+        except ChatThread.DoesNotExist:
+            return Response({"error": "Chat thread not found."}, status=404)
+
+        if thread.status != "closed":
+            return Response(
+                {"error": "This chat is already open."}, status=400
+            )
+
+        # Reset back to queue — a manager will pick it up
+        thread.status = "queued"
+        thread.assigned_manager = None
+        thread.save(update_fields=["status", "assigned_manager", "updated_at"])
+
+        ChatMessage.objects.create(
+            thread=thread,
+            sender=request.user,
+            text="Customer reopened this conversation.",
+        )
+
+        return Response(
+            ChatThreadSerializer(thread, context={"request": request}).data
         )

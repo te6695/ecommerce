@@ -37,7 +37,10 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+
+    "cloudinary_storage",              
     "django.contrib.staticfiles",
+    "cloudinary",
 
     "rest_framework",
     "rest_framework_simplejwt",
@@ -142,23 +145,37 @@ USE_TZ = True
 
 
 # ============================================================
-# STATIC & MEDIA  (fixed: django.core, not django.config)
+# STATIC & MEDIA
 # ============================================================
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# ---------- Cloudinary (media files in production) ----------
+CLOUDINARY_STORAGE = {
+    "CLOUD_NAME": os.getenv("CLOUDINARY_CLOUD_NAME", ""),
+    "API_KEY": os.getenv("CLOUDINARY_API_KEY", ""),
+    "API_SECRET": os.getenv("CLOUDINARY_API_SECRET", ""),
+}
+
+CLOUDINARY_CONFIGURED = all(CLOUDINARY_STORAGE.values())
+
+if CLOUDINARY_CONFIGURED:
+    DEFAULT_FILE_STORAGE_BACKEND = "cloudinary_storage.storage.MediaCloudinaryStorage"
+else:
+    DEFAULT_FILE_STORAGE_BACKEND = "django.core.files.storage.FileSystemStorage"
+
 STORAGES = {
     "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",   # ← fixed
+        "BACKEND": DEFAULT_FILE_STORAGE_BACKEND,
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
+# Only used when running locally with FileSystemStorage
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
-
 
 # ============================================================
 # DEFAULT PRIMARY KEY
@@ -263,6 +280,8 @@ CHAPA_RETURN_URL = os.getenv(
 # AI ENGINE
 # ============================================================
 AI_ENGINE_URL = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
+
+
 
 
 # ============================================================

@@ -5,11 +5,13 @@ import {
   ChevronRight,
   ShieldCheck,
   ShieldAlert,
-  XCircle,
   RefreshCw,
   X,
+  AlertTriangle,
+  MessageSquare,
 } from "lucide-react";
 import api from "../../api/axios";
+import RefundChat from "../customer/RefundChat";
 
 type OrderItem = {
   id: string;
@@ -17,6 +19,15 @@ type OrderItem = {
   unit_price: string;
   quantity: number;
   subtotal: string;
+};
+
+type Refund = {
+  id: number;
+  status: "requested" | "approved" | "rejected" | "paid";
+  reason: string;
+  reason_type_display: string;
+  has_chat: boolean;
+  chat_status: "queued" | "active" | "closed" | null;
 };
 
 type Order = {
@@ -31,9 +42,13 @@ type Order = {
   paid_at: string | null;
   delivered_at: string | null;
   confirmed_by_customer: boolean;
+  delivery_condition: "ok" | "damaged";
+  delivery_condition_display: string;
+  delivery_condition_note: string;
   warranty_expires_at: string | null;
   warranty_active: boolean;
   items: OrderItem[];
+  refund: Refund | null;
 };
 
 const SECTION_ORDER = [
@@ -65,10 +80,9 @@ export default function ManageOrders() {
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  const [activeSection, setActiveSection] = useState<string>("delivered");
-
-  // The currently opened order (for the modal)
+  const [activeSection, setActiveSection] = useState<string>("refund_requested");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [chatRefundId, setChatRefundId] = useState<number | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -92,22 +106,6 @@ export default function ManageOrders() {
   const search = (e: React.FormEvent) => {
     e.preventDefault();
     load();
-  };
-
-  const cancelOrder = async (order: Order) => {
-    if (
-      !confirm(`Cancel order #${order.id.slice(0, 8)}? This cannot be undone.`)
-    )
-      return;
-    try {
-      await api.post(`/store/manage/orders/${order.id}/status/`, {
-        status: "canceled",
-      });
-      setSelectedOrder(null);
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.error || "Could not cancel order.");
-    }
   };
 
   const grouped = useMemo(() => {
@@ -162,7 +160,6 @@ export default function ManageOrders() {
         <p className="text-gray-500 text-sm">No orders found.</p>
       ) : (
         <>
-          {/* ── Category pills ──────────────────────────────────────── */}
           <div className="flex flex-wrap items-center gap-1.5 mb-2">
             <button
               onClick={() => setActiveSection("all")}
@@ -202,9 +199,7 @@ export default function ManageOrders() {
             </span>
           </div>
 
-          {/* ── Spreadsheet-style table ─────────────────────────────── */}
           <div className="border border-gray-200 dark:border-gray-800 rounded overflow-hidden">
-            {/* Header */}
             <div className="hidden md:grid grid-cols-[24px_110px_1.4fr_1fr_110px_90px_120px] items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 text-[10px] uppercase tracking-wide text-gray-500 font-semibold">
               <div className="px-2 py-1.5"></div>
               <div className="px-2 py-1.5">Order</div>
@@ -215,7 +210,6 @@ export default function ManageOrders() {
               <div className="px-2 py-1.5">Status</div>
             </div>
 
-            {/* Rows */}
             <div className="divide-y divide-gray-200 dark:divide-gray-800">
               {visibleOrders.map((o) => (
                 <button
@@ -278,34 +272,47 @@ export default function ManageOrders() {
         </>
       )}
 
-      {/* ── Order details modal ─────────────────────────────────────── */}
+      {/* Order details modal */}
       {selectedOrder && (
         <OrderModal
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
-          onCancel={() => cancelOrder(selectedOrder)}
           onReviewRefund={() => navigate("/staff/refunds")}
+          onOpenChat={(refundId) => {
+            setChatRefundId(refundId);
+          }}
+        />
+      )}
+
+      {/* Chat modal */}
+      {chatRefundId !== null && (
+        <RefundChat
+          refundId={chatRefundId}
+          onClose={() => {
+            setChatRefundId(null);
+            setSelectedOrder(null);
+            load();
+          }}
         />
       )}
     </div>
   );
 }
 
-/* ─────────────────────────────────────────────────────────────── */
-/*  Modal                                                          */
-/* ─────────────────────────────────────────────────────────────── */
+/* ------------------------------------------------------------------ */
+/* Order details modal                                                 */
+/* ------------------------------------------------------------------ */
 function OrderModal({
   order,
   onClose,
-  onCancel,
   onReviewRefund,
+  onOpenChat,
 }: {
   order: Order;
   onClose: () => void;
-  onCancel: () => void;
   onReviewRefund: () => void;
+  onOpenChat: (refundId: number) => void;
 }) {
-  // Close on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -327,7 +334,6 @@ function OrderModal({
         className="bg-white dark:bg-gray-900 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg shadow-xl border border-gray-200 dark:border-gray-800"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800 sticky top-0 bg-white dark:bg-gray-900 z-10">
           <div className="min-w-0">
             <h2 className="text-base font-bold truncate">
@@ -352,9 +358,8 @@ function OrderModal({
           </div>
         </div>
 
-        {/* Modal body */}
         <div className="p-4 space-y-4 text-sm">
-          {/* Customer info */}
+          {/* Customer */}
           <section>
             <h3 className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1.5">
               Customer
@@ -407,6 +412,42 @@ function OrderModal({
             </div>
           </section>
 
+          {/* Delivery condition */}
+          {order.confirmed_by_customer && (
+            <section>
+              <h3 className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1.5">
+                Delivery condition
+              </h3>
+              <div
+                className={
+                  "text-xs rounded p-2 border " +
+                  (order.delivery_condition === "ok"
+                    ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300"
+                    : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300")
+                }
+              >
+                <p className="flex items-center gap-1 font-medium">
+                  {order.delivery_condition === "ok" ? (
+                    <>
+                      <ShieldCheck className="w-3 h-3" />
+                      Received in good condition
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-3 h-3" />
+                      Reported physically damaged
+                    </>
+                  )}
+                </p>
+                {order.delivery_condition_note && (
+                  <p className="mt-1 opacity-90">
+                    <b>Customer note:</b> {order.delivery_condition_note}
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Items */}
           <section>
             <h3 className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1.5">
@@ -442,27 +483,55 @@ function OrderModal({
             </div>
           </section>
 
-          {/* Status-specific notes */}
+          {/* Paid notice */}
           {order.status === "paid" && (
             <div className="text-[11px] text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded p-2">
               ℹ️ Customer notified: expect delivery within 24 hours.
             </div>
           )}
 
-          {order.status === "refund_requested" && (
-            <div className="text-[11px] text-orange-800 dark:text-orange-300 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 rounded p-2 flex items-center justify-between gap-2">
-              <span>⚠️ Customer requested a refund.</span>
-              <button
-                onClick={onReviewRefund}
-                className="underline font-medium whitespace-nowrap"
-              >
-                Review refund →
-              </button>
-            </div>
+          {/* Refund requested — chat + review */}
+          {order.status === "refund_requested" && order.refund && (
+            <section className="border border-orange-200 dark:border-orange-900 bg-orange-50 dark:bg-orange-950/30 rounded p-3 space-y-2">
+              <p className="text-xs text-orange-800 dark:text-orange-300 font-medium flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Customer requested a refund
+              </p>
+              <p className="text-[11px] text-orange-800 dark:text-orange-300">
+                <b>Reason type:</b> {order.refund.reason_type_display}
+              </p>
+              <p className="text-[11px] text-orange-800 dark:text-orange-300">
+                <b>Reason:</b> {order.refund.reason}
+              </p>
+
+              <div className="flex gap-2 flex-wrap pt-1">
+                {order.refund.has_chat && (
+                  <button
+                    onClick={() => onOpenChat(order.refund!.id)}
+                    className={
+                      "text-xs px-3 py-1.5 rounded flex items-center gap-1 font-medium " +
+                      (order.refund.chat_status === "queued"
+                        ? "bg-amber-600 text-white hover:bg-amber-700"
+                        : "bg-blue-600 text-white hover:bg-blue-700")
+                    }
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    {order.refund.chat_status === "queued"
+                      ? "Claim chat"
+                      : "Open chat"}
+                  </button>
+                )}
+                <button
+                  onClick={onReviewRefund}
+                  className="text-xs px-3 py-1.5 rounded border border-orange-300 dark:border-orange-800 text-orange-800 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-950/50"
+                >
+                  Review refund →
+                </button>
+              </div>
+            </section>
           )}
         </div>
 
-        {/* Modal footer / actions */}
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-200 dark:border-gray-800 sticky bottom-0 bg-white dark:bg-gray-900">
           <button
             onClick={onClose}
@@ -470,20 +539,15 @@ function OrderModal({
           >
             Close
           </button>
-          {["pending", "paid"].includes(order.status) && (
-            <button
-              onClick={onCancel}
-              className="text-xs px-3 py-1.5 rounded bg-red-600 text-white hover:bg-red-700 flex items-center gap-1"
-            >
-              <XCircle size={12} /> Cancel order
-            </button>
-          )}
         </div>
       </div>
     </div>
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Status pill                                                         */
+/* ------------------------------------------------------------------ */
 function StatusPill({ status, label }: { status: string; label: string }) {
   const colors: Record<string, string> = {
     pending: "bg-yellow-100 text-yellow-800",

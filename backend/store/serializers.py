@@ -1,19 +1,22 @@
 from rest_framework import serializers
 from django.utils.text import slugify
-# CRITICAL FIX: Added missing CartItem, Order, OrderItem, and Refund models to imports
+
 from .models import (
-    Category, Product, ProductImage, Review, Inventory, 
-    CartItem, Order, OrderItem, Refund
+    Category, Product, ProductImage, Review, Inventory,
+    CartItem, Order, OrderItem, Refund,
+    ChatThread, ChatMessage,
 )
 
 
+# ============================================================
+# CATEGORIES / PRODUCTS
+# ============================================================
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = ["id", "name", "slug", "image"]
 
 
-# CRITICAL FIX: Consolidated into a single definition with all necessary attributes
 class ProductImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductImage
@@ -24,7 +27,9 @@ class ProductListSerializer(serializers.ModelSerializer):
     category = serializers.CharField(source="category.name", read_only=True)
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     primary_image = serializers.SerializerMethodField()
-    current_price = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    current_price = serializers.DecimalField(
+        max_digits=10, decimal_places=2, read_only=True
+    )
     average_rating = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
 
@@ -92,7 +97,6 @@ class CategoryWriteSerializer(serializers.ModelSerializer):
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
-    """For creating and updating products."""
     category = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all(), required=False, allow_null=True
     )
@@ -158,6 +162,9 @@ class InventorySerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "updated_at", "product_name", "product_slug", "is_low"]
 
 
+# ============================================================
+# CART
+# ============================================================
 class CartItemSerializer(serializers.ModelSerializer):
     product_id = serializers.UUIDField(source="product.id", read_only=True)
     product_slug = serializers.CharField(source="product.slug", read_only=True)
@@ -184,6 +191,9 @@ class CartItemSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(url) if request else url
 
 
+# ============================================================
+# ORDER ITEMS
+# ============================================================
 class OrderItemSerializer(serializers.ModelSerializer):
     subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
 
@@ -191,32 +201,126 @@ class OrderItemSerializer(serializers.ModelSerializer):
         model = OrderItem
         fields = ["id", "product_name", "unit_price", "quantity", "subtotal"]
 
+
+# ============================================================
+# CHAT (must be defined before RefundSerializer)
+# ============================================================
+class ChatMessageSerializer(serializers.ModelSerializer):
+    sender_name = serializers.CharField(source="sender.full_name", read_only=True)
+    sender_email = serializers.EmailField(source="sender.email", read_only=True)
+    sender_role = serializers.CharField(source="sender.role.name", read_only=True)
+    image = serializers.ImageField(read_only=True)
+
+    class Meta:
+        model = ChatMessage
+        fields = [
+            "id", "thread", "sender", "sender_name", "sender_email",
+            "sender_role", "text", "image", "created_at",
+        ]
+        read_only_fields = ["id", "sender", "thread", "created_at"]
+
+
+class ChatThreadSerializer(serializers.ModelSerializer):
+    messages = ChatMessageSerializer(many=True, read_only=True)
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    customer_email = serializers.EmailField(source="customer.email", read_only=True)
+    manager_name = serializers.CharField(
+        source="assigned_manager.full_name", read_only=True
+    )
+    order_id = serializers.UUIDField(source="refund.order.id", read_only=True)
+    status_display = serializers.CharField(
+        source="get_status_display", read_only=True
+    )
+
+    class Meta:
+        model = ChatThread
+        fields = [
+            "id", "refund", "order_id", "customer", "customer_name",
+            "customer_email", "assigned_manager", "manager_name",
+            "status", "status_display",
+            "created_at", "updated_at", "messages",
+        ]
+        read_only_fields = [
+            "id", "customer", "assigned_manager", "status",
+            "created_at", "updated_at",
+        ]
+
+
+# ============================================================
+# REFUND
+# ============================================================
 class RefundSerializer(serializers.ModelSerializer):
+    """
+    Restrictions enforced at the serializer level:
+      - reason_type must be one of the two allowed values.
+      - physical damage is NOT a valid refund reason (handled on Order).
+    """
+    ALLOWED_REASON_TYPES = ["unfunctional", "wrong_item"]
+
     order_id = serializers.UUIDField(source="order.id", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
     proof_image = serializers.ImageField(read_only=True)
+    reason_type_display = serializers.CharField(
+        source="get_reason_type_display", read_only=True
+    )
+    has_chat = serializers.SerializerMethodField()
+    chat_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Refund
         fields = [
-            "id", "order_id", "user_email", "reason", "amount",
-            "status", "review_note", "created_at",
-            "proof_image",  
+            "id", "order_id", "user_email",
+            "reason", "reason_type", "reason_type_display",
+            "amount", "status", "review_note",
+            "proof_image", "created_at",
+            "has_chat", "chat_status",
         ]
-        read_only_fields = ["status", "review_note", "created_at"]
+        read_only_fields = [
+            "status", "review_note", "created_at",
+            "has_chat", "chat_status",
+        ]
+
+    def validate_reason_type(self, value):
+        if value not in self.ALLOWED_REASON_TYPES:
+            raise serializers.ValidationError(
+                "Refund reason must be 'unfunctional' or 'wrong_item'. "
+                "Physical damage is not a valid refund reason."
+            )
+        return value
+
+    def get_has_chat(self, obj):
+        return hasattr(obj, "chat")
+
+    def get_chat_status(self, obj):
+        if not hasattr(obj, "chat"):
+            return None
+        return obj.chat.status
+
+
+# ============================================================
+# ORDER
+# ============================================================
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     status_display = serializers.CharField(
         source="get_status_display", read_only=True
     )
 
-    # NEW
+    # Delivery confirmation
     delivered_at = serializers.DateTimeField(read_only=True)
     confirmed_by_customer = serializers.BooleanField(read_only=True)
+    delivery_condition = serializers.CharField(read_only=True)
+    delivery_condition_display = serializers.CharField(
+        source="get_delivery_condition_display", read_only=True
+    )
+    delivery_condition_note = serializers.CharField(read_only=True)
+
+    # Warranty
     warranty_expires_at = serializers.DateTimeField(read_only=True)
     warranty_active = serializers.BooleanField(read_only=True)
 
-    refund = serializers.SerializerMethodField()   # ← expose nested refund
+    # Nested refund (latest)
+    refund = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -226,11 +330,12 @@ class OrderSerializer(serializers.ModelSerializer):
             "total_amount", "chapa_checkout_url",
             "created_at", "paid_at",
             "delivered_at", "confirmed_by_customer",
+            "delivery_condition", "delivery_condition_display",
+            "delivery_condition_note",
             "warranty_expires_at", "warranty_active",
-            "items", "refund",   # ← add refund
+            "items", "refund",
         ]
 
     def get_refund(self, obj):
-        # Only include the most recent refund if any
         r = obj.refunds.order_by("-created_at").first()
         return RefundSerializer(r).data if r else None

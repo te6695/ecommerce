@@ -48,6 +48,7 @@ import ManageOrders from "../pages/order-manager/ManageOrders";
 import ManageRefunds from "../pages/order-manager/ManageRefunds";
 import ReviewShipping from "../pages/order-manager/ReviewShipping";
 import EnsureShipping from "../pages/order-manager/EnsureShipping";
+import ManageChats from "../pages/order-manager/ManageChats";
 
 export default function AppRoutes() {
   return (
@@ -103,6 +104,7 @@ export default function AppRoutes() {
           <Route path="refunds" element={<ManageRefunds />} />
           <Route path="shipping/review" element={<ReviewShipping />} />
           <Route path="shipping/ensure" element={<EnsureShipping />} />
+          <Route path="/staff/chats" element={<ManageChats />} />
         </Route>
       </Route>
 

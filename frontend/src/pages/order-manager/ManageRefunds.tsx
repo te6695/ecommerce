@@ -1,17 +1,29 @@
 import { useEffect, useState } from "react";
-import { ReceiptText, Check, X, DollarSign, ImageOff } from "lucide-react";
+import {
+  ReceiptText,
+  Check,
+  X,
+  DollarSign,
+  ImageOff,
+  MessageSquare,
+} from "lucide-react";
 import api from "../../api/axios";
+import RefundChat from "../customer/RefundChat";
 
 type Refund = {
   id: number;
   order_id: string;
   user_email: string;
   reason: string;
+  reason_type: "unfunctional" | "wrong_item";
+  reason_type_display: string;
   amount: string;
   status: "requested" | "approved" | "rejected" | "paid";
   review_note: string;
   created_at: string;
-  proof_image: string | null;   // NEW
+  proof_image: string | null;
+  has_chat: boolean;
+  chat_status: "queued" | "active" | "closed" | null;
 };
 
 export default function ManageRefunds() {
@@ -22,6 +34,10 @@ export default function ManageRefunds() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState("");
+  const [openRefundId, setOpenRefundId] = useState<number | null>(null);
+
+  // UI-only: IDs that the manager has closed/hidden from the current view
+  const [hiddenIds, setHiddenIds] = useState<Set<number>>(new Set());
 
   const load = async () => {
     setLoading(true);
@@ -30,6 +46,9 @@ export default function ManageRefunds() {
         params: { status },
       });
       setRefunds(data);
+      setErr("");
+      // Reset hidden set on reload so fresh data shows up
+      setHiddenIds(new Set());
     } catch (e: any) {
       setErr(e.response?.data?.error || "Could not load refunds.");
     } finally {
@@ -58,6 +77,22 @@ export default function ManageRefunds() {
     }
   };
 
+  const closeCard = (id: number) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
+  const closeChat = () => {
+    setOpenRefundId(null);
+    load();
+  };
+
+  // Filter out hidden cards (UI-only)
+  const visibleRefunds = refunds.filter((r) => !hiddenIds.has(r.id));
+
   return (
     <div className="w-full">
       <div className="flex items-center justify-between mb-4">
@@ -83,29 +118,43 @@ export default function ManageRefunds() {
 
       {loading ? (
         <p className="text-gray-500 text-sm">Loading…</p>
-      ) : refunds.length === 0 ? (
-        <p className="text-gray-500 text-sm">No {status} refunds.</p>
+      ) : visibleRefunds.length === 0 ? (
+        <p className="text-gray-500 text-sm">
+          {refunds.length === 0
+            ? `No ${status} refunds.`
+            : "All refunds in this view have been closed."}
+        </p>
       ) : (
         <div className="space-y-2">
-          {refunds.map((r) => (
+          {visibleRefunds.map((r) => (
             <div
               key={r.id}
-              className="border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900"
+              className="relative border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900"
             >
-              <div className="flex items-start justify-between mb-2">
-                <div className="flex items-start gap-2">
-                  <ReceiptText className="w-4 h-4 text-gray-400 mt-0.5" />
-                  <div>
+              {/* Close (UI-only) */}
+              <button
+                onClick={() => closeCard(r.id)}
+                className="absolute top-2 right-2 p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                title="Close this card from view"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="flex items-start justify-between mb-2 pr-8">
+                <div className="flex items-start gap-2 min-w-0">
+                  <ReceiptText className="w-4 h-4 text-gray-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
                     <p className="font-medium text-sm">
                       Order #{r.order_id.slice(0, 8)}
                     </p>
-                    <p className="text-[11px] text-gray-500">
+                    <p className="text-[11px] text-gray-500 truncate">
                       {r.user_email} ·{" "}
                       {new Date(r.created_at).toLocaleString()}
                     </p>
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <p className="font-bold text-sm">{r.amount} ETB</p>
                   <p className="text-[10px] text-gray-500 uppercase">
                     {r.status}
@@ -113,12 +162,23 @@ export default function ManageRefunds() {
                 </div>
               </div>
 
-              {/* Reason */}
+              <div className="mb-2">
+                <span
+                  className={
+                    "inline-flex text-[11px] px-2 py-0.5 rounded font-medium " +
+                    (r.reason_type === "unfunctional"
+                      ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
+                      : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
+                  }
+                >
+                  {r.reason_type_display}
+                </span>
+              </div>
+
               <p className="text-xs mb-2 whitespace-pre-wrap">
-                <b>Reason:</b> {r.reason}
+                <b>Customer reason:</b> {r.reason}
               </p>
 
-              {/* Proof image */}
               <div className="mb-2">
                 <p className="text-[11px] text-gray-500 mb-1">
                   Customer proof:
@@ -149,37 +209,64 @@ export default function ManageRefunds() {
                 </p>
               )}
 
-              {r.status === "requested" && (
-                <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
+                {r.has_chat && (
                   <button
-                    disabled={busy === r.id}
-                    onClick={() => review(r.id, "approve")}
-                    className="text-xs px-2.5 py-1 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
+                    onClick={() => setOpenRefundId(r.id)}
+                    className={
+                      "text-xs px-2.5 py-1 rounded flex items-center gap-1 font-medium " +
+                      (r.chat_status === "queued"
+                        ? "bg-amber-600 text-white hover:bg-amber-700"
+                        : r.chat_status === "closed"
+                          ? "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300"
+                          : "bg-blue-600 text-white hover:bg-blue-700")
+                    }
                   >
-                    <Check className="w-3 h-3" /> Approve
+                    <MessageSquare className="w-3 h-3" />
+                    {r.chat_status === "queued"
+                      ? "Claim chat"
+                      : r.chat_status === "closed"
+                        ? "View closed chat"
+                        : "Open chat"}
                   </button>
-                  <button
-                    disabled={busy === r.id}
-                    onClick={() => review(r.id, "reject")}
-                    className="text-xs px-2.5 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
-                  >
-                    <X className="w-3 h-3" /> Reject
-                  </button>
-                </div>
-              )}
+                )}
 
-              {r.status === "approved" && (
-                <button
-                  disabled={busy === r.id}
-                  onClick={() => review(r.id, "paid")}
-                  className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
-                >
-                  <DollarSign className="w-3 h-3" /> Mark as paid
-                </button>
-              )}
+                {r.status === "requested" && (
+                  <>
+                    <button
+                      disabled={busy === r.id}
+                      onClick={() => review(r.id, "approve")}
+                      className="text-xs px-2.5 py-1 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <Check className="w-3 h-3" /> Approve
+                    </button>
+                    <button
+                      disabled={busy === r.id}
+                      onClick={() => review(r.id, "reject")}
+                      className="text-xs px-2.5 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <X className="w-3 h-3" /> Reject
+                    </button>
+                  </>
+                )}
+
+                {r.status === "approved" && (
+                  <button
+                    disabled={busy === r.id}
+                    onClick={() => review(r.id, "paid")}
+                    className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <DollarSign className="w-3 h-3" /> Mark as paid
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
+      )}
+
+      {openRefundId !== null && (
+        <RefundChat refundId={openRefundId} onClose={closeChat} />
       )}
     </div>
   );

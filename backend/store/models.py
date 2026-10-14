@@ -126,6 +126,7 @@ class Review(models.Model):
     def __str__(self):
         return f"{self.product.name} — {self.rating}★ by {self.user.email}"
 
+
 class Cart(models.Model):
     """One cart per user. Guests use localStorage only."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -187,12 +188,24 @@ class Order(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
-    # NEW: customer-confirmed delivery
+
+    # Customer-confirmed delivery
     delivered_at = models.DateTimeField(null=True, blank=True)
     confirmed_by_customer = models.BooleanField(default=False)
 
-    # NEW: warranty expiry (set when delivered_at is set)
+    # Warranty expiry (set when delivered_at is set)
     warranty_expires_at = models.DateTimeField(null=True, blank=True)
+
+    # Delivery condition (customer picks at confirmation)
+    delivery_condition = models.CharField(
+        max_length=20,
+        choices=[
+            ("ok", "Received in good condition"),
+            ("damaged", "Received but physically damaged"),
+        ],
+        default="ok",
+    )
+    delivery_condition_note = models.TextField(blank=True)
 
     @property
     def warranty_active(self):
@@ -213,6 +226,7 @@ class Order(models.Model):
         if "electronics" in categories:
             return 24 * 7   # 7 days
         return 24           # 24 hours
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -238,11 +252,19 @@ class Refund(models.Model):
         ("rejected", "Rejected"),
         ("paid", "Paid"),
     ]
+    # Customer must choose one of these
+    REASON_TYPE_CHOICES = [
+        ("unfunctional", "Product is unfunctional / does not work"),
+        ("wrong_item", "Product ordered is not what was delivered"),
+    ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="refunds")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     reason = models.TextField()
+    reason_type = models.CharField(
+        max_length=30, choices=REASON_TYPE_CHOICES, default="unfunctional"
+    )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="requested")
     review_note = models.TextField(blank=True)
@@ -250,9 +272,62 @@ class Refund(models.Model):
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        null=True, blank=True,
         related_name="reviewed_refunds",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
+
+
+class ChatThread(models.Model):
+    """
+    One chat per refund request. A customer opens it when they submit a refund.
+    An order_manager claims it (or is auto-assigned) to respond.
+    """
+    STATUS_CHOICES = [
+        ("queued", "Queued — waiting for a manager"),
+        ("active", "Active — manager assigned"),
+        ("closed", "Closed"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    refund = models.OneToOneField(
+        Refund, on_delete=models.CASCADE, related_name="chat"
+    )
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="chat_threads",
+    )
+    assigned_manager = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="assigned_chats",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="queued"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at"]  # FIFO queue
+
+
+class ChatMessage(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    thread = models.ForeignKey(
+        ChatThread, on_delete=models.CASCADE, related_name="messages"
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+    )
+    text = models.TextField(blank=True)
+    image = models.ImageField(
+        upload_to="chat_images/", null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
