@@ -5,7 +5,7 @@ Django settings for core project.
 import os
 from pathlib import Path
 from datetime import timedelta
-
+import cloudinary
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -36,22 +36,16 @@ INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
-    "django.contrib.messages",
-
-    "cloudinary_storage",              
-    "django.contrib.staticfiles",
-    "cloudinary",
-
+    "django.contrib.messages",                 
+    "django.contrib.staticfiles", 
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
-
     "accounts",
     "store",
     "payments",
     "recommendations",
 ]
-
 
 # ============================================================
 # MIDDLEWARE
@@ -144,13 +138,10 @@ USE_I18N = True
 USE_TZ = True
 
 
-# ============================================================
-# STATIC & MEDIA
-# ============================================================
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# ---------- Cloudinary (media files in production) ----------
+# ---------- Cloudinary credentials ----------
 CLOUDINARY_STORAGE = {
     "CLOUD_NAME": os.getenv("CLOUDINARY_CLOUD_NAME", ""),
     "API_KEY": os.getenv("CLOUDINARY_API_KEY", ""),
@@ -159,21 +150,27 @@ CLOUDINARY_STORAGE = {
 
 CLOUDINARY_CONFIGURED = all(CLOUDINARY_STORAGE.values())
 
+# Tell the cloudinary SDK to use these credentials
 if CLOUDINARY_CONFIGURED:
-    DEFAULT_FILE_STORAGE_BACKEND = "cloudinary_storage.storage.MediaCloudinaryStorage"
+    cloudinary.config(
+        cloud_name=CLOUDINARY_STORAGE["CLOUD_NAME"],
+        api_key=CLOUDINARY_STORAGE["API_KEY"],
+        api_secret=CLOUDINARY_STORAGE["API_SECRET"],
+        secure=True,
+    )
+    MEDIA_STORAGE = "config.cloudinary_storage.MediaCloudinaryStorage"
 else:
-    DEFAULT_FILE_STORAGE_BACKEND = "django.core.files.storage.FileSystemStorage"
+    MEDIA_STORAGE = "django.core.files.storage.FileSystemStorage"
 
 STORAGES = {
     "default": {
-        "BACKEND": DEFAULT_FILE_STORAGE_BACKEND,
+        "BACKEND": MEDIA_STORAGE,
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
-# Only used when running locally with FileSystemStorage
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
