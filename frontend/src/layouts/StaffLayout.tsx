@@ -37,18 +37,30 @@ type Item = {
 };
 
 const ALL_ITEMS: Item[] = [
+  // ---------- All staff ----------
   { to: "/staff/dashboard", label: "Dashboard", icon: LayoutDashboard },
+
+  // ---------- Admin only ----------
   { to: "/staff/users", label: "Manage Users", icon: Users, roles: ["admin"], perm: "manage_users" },
   { to: "/staff/permissions", label: "Permissions & Roles", icon: Key, roles: ["admin"], perm: "manage_permissions" },
   { to: "/staff/appeals", label: "Appeals", icon: Mail, roles: ["admin"], perm: "block_customer" },
   { to: "/staff/settings", label: "System Settings", icon: Settings, roles: ["admin"], perm: "manage_system_settings" },
+
+  // ---------- Store manager ----------
   { to: "/staff/categories", label: "Categories", icon: FolderOpen, roles: ["store_manager"], perm: "manage_categories" },
   { to: "/staff/products", label: "Products", icon: Package, roles: ["store_manager"], perm: "manage_products" },
   { to: "/staff/inventory", label: "Inventory", icon: Tag, roles: ["store_manager"], perm: "manage_inventory" },
   { to: "/staff/supplier", label: "Supplier API", icon: Truck, roles: ["store_manager"], perm: "buy_via_supplier_api" },
+
+  // ---------- Order manager ----------
   { to: "/staff/orders", label: "Customer Orders", icon: Receipt, roles: ["order_manager"], perm: "manage_orders" },
+  { to: "/staff/refunds", label: "Refunds", icon: CircleDollarSign, roles: ["order_manager"], perm: "manage_refunds" },
+  { to: "/staff/chats", label: "Chat Queue", icon: MessageSquare, roles: ["order_manager"], perm: "manage_refunds" },
+  { to: "/staff/shipping/review", label: "Review Shipping", icon: Clock, roles: ["order_manager"], perm: "manage_orders" },
+  { to: "/staff/shipping/ensure", label: "Ensure Shipping", icon: CheckCircle, roles: ["order_manager"], perm: "manage_orders" },
+
+  // ---------- Shared (any staff with the perm) ----------
   { to: "/staff/reports", label: "Reports", icon: TrendingUp, perm: "view_reports" },
-  // { to: "/staff/chats", label: "Chat Queue", icon: MessageSquare, roles: ["order_manager"], perm: "manage_refunds" },
 ];
 
 export default function StaffLayout() {
@@ -62,10 +74,10 @@ export default function StaffLayout() {
   const role = user?.role || "";
 
   const items = ALL_ITEMS.filter((it) => {
-    if (it.roles && !it.roles.includes(role)) return false;
-    if (it.perm && !hasPerm(it.perm)) return false;
-    return true;
-  });
+  if (it.roles && !it.roles.includes(role)) return false;  
+  if (it.perm && !hasPerm(it.perm)) return false;          
+  return true;
+});
 
   return (
     // Outer container is a flex row. Sidebar and Main Content are side-by-side.
