@@ -10,7 +10,6 @@ import {
   ShoppingBag,
   ShoppingCart,
   Receipt,
-  Sparkles,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -23,7 +22,6 @@ type Item = {
   badgeKey?: "cart";
 };
 
-// ✅ Removed "Profile settings" — it now lives in the TopBar dropdown
 const CUSTOMER_ITEMS: Item[] = [
   { to: "/dashboard", label: "Dashboard", icon: Home },
   { to: "/", label: "Browse products", icon: ShoppingBag },
@@ -32,7 +30,7 @@ const CUSTOMER_ITEMS: Item[] = [
 ];
 
 export default function CustomerLayout() {
-  const { user, logout } = useAuth();
+  const { user, isProfileReady, logout } = useAuth();
   const { count: guestCount } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
@@ -40,10 +38,12 @@ export default function CustomerLayout() {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [dbCount, setDbCount] = useState(0);
 
-  const showSidebar = !!user && user.role === "customer";
+  // Sidebar only for a fully onboarded customer.
+  const showSidebar = !!user && user.role === "customer" && isProfileReady;
 
   useEffect(() => {
-    if (!user) {
+    // Don't poll the cart until the customer is fully onboarded.
+    if (!user || user.role !== "customer" || !isProfileReady) {
       setDbCount(0);
       return;
     }
@@ -64,7 +64,7 @@ export default function CustomerLayout() {
     refresh();
     window.addEventListener("cart-updated", refresh);
     return () => window.removeEventListener("cart-updated", refresh);
-  }, [user, location.pathname]);
+  }, [user, isProfileReady, location.pathname]);
 
   const count = user ? dbCount : guestCount;
 
@@ -73,7 +73,7 @@ export default function CustomerLayout() {
       {showSidebar && (
         <aside
           className={`${
-            isCollapsed ? "w-16" : "w-56"    // ← was w-45 (invalid)
+            isCollapsed ? "w-16" : "w-56"
           } shrink-0 bg-white dark:bg-gray-900 flex flex-col h-screen sticky top-0 transition-all duration-300 z-30 border-r border-gray-100 dark:border-gray-800`}
         >
           <div className="px-3 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between overflow-hidden h-[57px]">
@@ -151,9 +151,6 @@ export default function CustomerLayout() {
             })}
           </nav>
 
-          {/* Footer — removed the redundant logout button since it's now in the TopBar dropdown */}
-          {/* If you want to keep it, uncomment the block below */}
-          
           <div className="border-t border-gray-100 dark:border-gray-800 p-2">
             <button
               onClick={() => {
@@ -171,7 +168,6 @@ export default function CustomerLayout() {
               {!isCollapsed && <span>Logout</span>}
             </button>
           </div>
-          
         </aside>
       )}
 

@@ -252,7 +252,11 @@ class ProductImageDeleteView(APIView):
 
     def delete(self, request, pk, image_id):
         img = get_object_or_404(ProductImage, pk=image_id, product__pk=pk)
-        img.delete()
+        try:
+            img.image.delete(save=False)   # delete the file on Cloudinary
+        except Exception:
+            pass                            # ignore if the file is already gone
+        img.delete()                        # delete the DB row
         return Response(status=204)
 
 

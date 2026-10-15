@@ -1,5 +1,6 @@
+import { useEffect } from "react";
 import { useAuth } from "../../context/AuthContext";
-import { Link } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { Sparkles, ImageOff } from "lucide-react";
 
 type Product = {
@@ -11,7 +12,6 @@ type Product = {
   average_rating: { average: number; count: number };
 };
 
-// ✅ Static placeholder data — will be replaced by real AI recommendations later
 const PLACEHOLDER_RECOMMENDATIONS: Product[] = [
   {
     id: "placeholder-1",
@@ -48,7 +48,16 @@ const PLACEHOLDER_RECOMMENDATIONS: Product[] = [
 ];
 
 export default function CustomerDashboard() {
-  const { user } = useAuth();
+  const { user, isProfileReady } = useAuth();
+  const navigate = useNavigate();
+
+  // Defensive redirect — the router guard already does this,
+  // but this protects against direct usage / future refactors.
+  useEffect(() => {
+    if (user && user.role === "customer" && !isProfileReady) {
+      navigate("/complete-profile", { replace: true });
+    }
+  }, [user, isProfileReady, navigate]);
 
   return (
     <div className="w-full">

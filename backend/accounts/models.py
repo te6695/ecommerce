@@ -300,3 +300,32 @@ class AccountAppeal(models.Model):
         self.reviewed_at = timezone.now()
         self.review_note = note
         self.save()
+class PasswordResetOTP(models.Model):
+    """
+    Stores a one-time password for resetting a user's password.
+    - `code` is a 6-digit numeric OTP.
+    - Expires after OTP_EXPIRY_MINUTES.
+    - Marked used after successful verification to prevent replay.
+    """
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="password_otps"
+    )
+    code = models.CharField(max_length=6)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    is_used = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "code", "is_used"])]
+
+    def is_valid(self):
+        return (
+            not self.is_used
+            and self.attempts < 5
+            and timezone.now() < self.expires_at
+        )
+
+    def __str__(self):
+        return f"OTP for {self.user.email} ({'used' if self.is_used else 'active'})"

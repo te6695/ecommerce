@@ -201,11 +201,11 @@ export default function ManageProducts() {
       const d = e.response?.data;
       setErr(
         d?.detail ||
-          d?.name?.[0] ||
-          d?.price?.[0] ||
-          d?.discount_price?.[0] ||
-          JSON.stringify(d) ||
-          "Save failed."
+        d?.name?.[0] ||
+        d?.price?.[0] ||
+        d?.discount_price?.[0] ||
+        JSON.stringify(d) ||
+        "Save failed."
       );
     } finally {
       setSaving(false);
@@ -224,16 +224,22 @@ export default function ManageProducts() {
 
   const removeImage = async (imageId: number | string) => {
     if (!editing) return;
-    if (!confirm("Remove this image?")) return;
+    if (!confirm("Remove this image? This cannot be undone.")) return;
+
     try {
-      await api.delete(`/store/products/manage/${editing.id}/images/${imageId}/`);
+      // 1. Delete on the backend
+      await api.delete(
+        `/store/products/manage/${editing.id}/images/${imageId}/`
+      );
+
       const { data } = await api.get(`/store/products/${editing.slug}/`);
+
+      // 3. Update editing state — this also updates `editing.images`
       setEditing(data);
-    } catch {
-      setErr("Could not remove image.");
+    } catch (e: any) {
+      setErr(e.response?.data?.error || "Could not remove image.");
     }
   };
-
   const totalPages = Math.ceil(totalCount / pageSize);
 
   return (
@@ -279,11 +285,10 @@ export default function ManageProducts() {
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 scrollbar-hide">
               <button
                 onClick={() => updateParam("category", "")}
-                className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                  !categoryFilter
+                className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${!categoryFilter
                     ? "bg-blue-600 text-white"
                     : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
-                }`}
+                  }`}
               >
                 All
               </button>
@@ -291,11 +296,10 @@ export default function ManageProducts() {
                 <button
                   key={c.id}
                   onClick={() => updateParam("category", c.slug)}
-                  className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                    categoryFilter === c.slug
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${categoryFilter === c.slug
                       ? "bg-blue-600 text-white"
                       : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
-                  }`}
+                    }`}
                 >
                   {c.name}
                 </button>
@@ -307,9 +311,8 @@ export default function ManageProducts() {
 
       {/* ---------- MAIN CONTENT ---------- */}
       <div
-        className={`flex-1 overflow-hidden grid gap-4 mt-3 ${
-          showForm ? "lg:grid-cols-[1fr_360px]" : "grid-cols-1"
-        }`}
+        className={`flex-1 overflow-hidden grid gap-4 mt-3 ${showForm ? "lg:grid-cols-[1fr_360px]" : "grid-cols-1"
+          }`}
       >
         {/* TABLE */}
         <div className="flex flex-col h-full overflow-hidden">
@@ -398,13 +401,12 @@ export default function ManageProducts() {
 
                       <td className="p-2 text-right">
                         <span
-                          className={`inline-flex items-center justify-center min-w-[1.75rem] px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                            p.stock === 0
+                          className={`inline-flex items-center justify-center min-w-[1.75rem] px-1.5 py-0.5 rounded text-[11px] font-bold ${p.stock === 0
                               ? "bg-red-100 text-red-700"
                               : p.stock < 10
-                              ? "bg-yellow-100 text-yellow-700"
-                              : "bg-green-100 text-green-700"
-                          }`}
+                                ? "bg-yellow-100 text-yellow-700"
+                                : "bg-green-100 text-green-700"
+                            }`}
                         >
                           {p.stock}
                         </span>
@@ -592,18 +594,23 @@ export default function ManageProducts() {
                       </p>
                       <div className="grid grid-cols-4 gap-1.5">
                         {editing.images.map((img) => (
-                          <div
-                            key={img.id}
-                            className="relative group aspect-square"
-                          >
+                          <div key={img.id} className="relative group aspect-square">
                             <img
                               src={img.image}
+                              alt="product"
                               className="w-full h-full object-cover rounded border border-gray-200 dark:border-gray-700"
+                              onError={(e) => {
+                                // Show a placeholder if the URL is broken (orphaned Cloudinary file)
+                                (e.target as HTMLImageElement).src =
+                                  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23f3f4f6'/%3E%3Ctext x='50%25' y='50%25' font-size='10' text-anchor='middle' dy='.3em' fill='%23999'%3ENo image%3C/text%3E%3C/svg%3E";
+                              }}
                             />
                             <button
                               type="button"
                               onClick={() => removeImage(img.id)}
-                              className="absolute -top-1 -right-1 bg-red-600 text-white text-[9px] w-4 h-4 flex items-center justify-center rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
+                              className="absolute -top-1.5 -right-1.5 bg-red-600 text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-full shadow hover:bg-red-700 transition-colors"
+                              title="Delete this image"
+                              aria-label="Delete image"
                             >
                               ✕
                             </button>

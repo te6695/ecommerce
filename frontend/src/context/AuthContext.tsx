@@ -19,11 +19,13 @@ export type User = {
   must_change_password: boolean;
   effective_permissions: string[];
   locked_fields?: string[];
+  is_google_user?: boolean;
 };
 
 type AuthContextType = {
   user: User | null;
   loading: boolean;
+  isProfileReady: boolean;
   login: (email: string, password: string) => Promise<User>;
   logout: () => void;
   refreshMe: () => Promise<void>;
@@ -35,6 +37,14 @@ const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Derived: is this customer fully onboarded?
+  const isProfileReady = !!(
+    user &&
+    user.role === "customer" &&
+    user.is_profile_complete &&
+    !user.must_change_password
+  );
 
   // ---------- Merge guest cart from localStorage into DB ----------
   const mergeGuestCart = async () => {
@@ -56,11 +66,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           quantity: i.quantity,
         })),
       });
-      // Clear guest cart only after a successful merge
       localStorage.removeItem("guest_cart");
       window.dispatchEvent(new Event("cart-changed"));
     } catch (e) {
-      // Keep the guest cart if merge failed
       console.warn("Cart merge failed:", e);
     }
   };
@@ -86,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     (async () => {
       await refreshMe();
-      await mergeGuestCart(); // in case the browser reloaded right after login
+      await mergeGuestCart();
       setLoading(false);
     })();
   }, []);
@@ -98,20 +106,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("refresh_token", data.tokens.refresh);
 
     setUser(data.user);
-    await mergeGuestCart(); // ← KEY: merge cart right after login
+    await mergeGuestCart();
     return data.user as User;
   };
 
   const logout = () => {
-  localStorage.removeItem("access_token");
-  localStorage.removeItem("refresh_token");
-  setUser(null);
-  window.dispatchEvent(new Event("cart-updated"));   // ← NEW
-};
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("refresh_token");
+    setUser(null);
+    window.dispatchEvent(new Event("cart-updated"));
+  };
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, refreshMe, mergeGuestCart }}
+      value={{
+        user,
+        loading,
+        isProfileReady,
+        login,
+        logout,
+        refreshMe,
+        mergeGuestCart,
+      }}
     >
       {children}
     </AuthContext.Provider>

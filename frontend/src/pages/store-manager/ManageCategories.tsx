@@ -149,7 +149,6 @@ export default function ManageCategories() {
                 <tr>
                   <th className="text-left p-2 font-medium">Name</th>
                   <th className="text-left p-2 font-medium">Slug</th>
-                  <th className="text-left p-2 font-medium">Status</th>
                   <th className="text-right p-2 font-medium">Actions</th>
                 </tr>
               </thead>

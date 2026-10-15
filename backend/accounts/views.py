@@ -1,24 +1,32 @@
 import logging
+import random
+import socket
+import time
+from datetime import timedelta
 
-from .models import AccountAppeal 
-from rest_framework.parsers import MultiPartParser, FormParser
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
+from django.core.mail import send_mail
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework.permissions import IsAuthenticated
+
+from google.auth import exceptions as gexceptions
+from google.oauth2 import id_token
+from google.auth.transport import requests as grequests
+
 from rest_framework import status
-from store.models import Order
-from rest_framework import status
+from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from google.oauth2 import id_token
-from google.auth.transport import requests as grequests
+from store.models import Order
 
-from .models import Role, UserPermission, PermissionCatalog
+from .models import (
+    Role, UserPermission, PermissionCatalog,
+    PasswordResetOTP, AccountAppeal,
+)
 from .permissions import HasPermCode
 from .serializers import (
     AccountAppealSerializer,
@@ -32,12 +40,19 @@ from .serializers import (
     PermissionCatalogSerializer,
     UserPermissionSerializer,
     BlockCustomerSerializer,
+    SetPasswordSerializer,
+    RequestPasswordResetSerializer,
+    VerifyOTPSerializer,
+    ResetPasswordWithOTPSerializer,
 )
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
-ACTIVE_ORDER_STATUSES = ["pending", "paid", "processing", "shipped", "refund_requested"]
+ACTIVE_ORDER_STATUSES = [
+    "pending", "paid", "processing", "shipped", "refund_requested",
+]
+
 
 # ============================================================
 # HELPERS
@@ -65,6 +80,118 @@ def get_customer_role():
         },
     )
     return role
+
+
+def send_otp_email(user, code: str, expiry_minutes: int = 10) -> bool:
+    """
+    Single entry point for OTP delivery.
+
+    - EMAIL_MODE == 'production' → send via Gmail SMTP.
+    - EMAIL_MODE == 'local'      → send via Gmail SMTP (same as prod).
+    - EMAIL_MODE == 'console'    → print to terminal (tests/offline).
+
+    Returns True on successful delivery, False otherwise.
+    """
+    subject = "Your password reset code"
+    message = (
+        f"Hi {user.full_name or 'there'},\n\n"
+        f"Your password reset code is: {code}\n"
+        f"It expires in {expiry_minutes} minutes.\n\n"
+        "If you didn't request this, you can safely ignore this email."
+    )
+
+    mode = getattr(settings, "EMAIL_MODE", "local").lower()
+
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+        logger.info(f"[OTP][{mode.upper()}] Email sent to {user.email}")
+        if mode == "console":
+            print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
+        return True
+    except Exception as e:
+        logger.exception(
+            f"[OTP][{mode.upper()}] Failed to send email to {user.email}: {e}"
+        )
+        if mode == "console":
+            print(f"\n=== [OTP][FALLBACK] {user.email} → {code} ===\n")
+        return False
+
+
+# ============================================================
+# GOOGLE TOKEN VERIFICATION (retry + IPv4 preference)
+# ============================================================
+_google_request = grequests.Request()
+
+# Some Windows/ISP combos resolve googleapis.com to IPv6 and drop it.
+# We try IPv4 first for the outbound TLS call.
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    """
+    Force getaddrinfo to try IPv4 (AF_INET) first, then fall back to
+    the caller's request. Fixes intermittent ConnectionResetError
+    (WinError 10054) on Windows when Google's cert endpoint is reached
+    over a broken IPv6 route.
+    """
+    if family == 0:
+        try:
+            infos = _orig_getaddrinfo(
+                host, port, socket.AF_INET, type, proto, flags
+            )
+            if infos:
+                return infos
+        except socket.gaierror:
+            pass
+    return _orig_getaddrinfo(host, port, family, type, proto, flags)
+
+
+def _verify_google_token(raw_token: str, max_attempts: int = 3):
+    """
+    Verify a Google ID token with retries on transient network errors.
+
+    Raises:
+        gexceptions.TransportError → if all retries fail (network problem)
+        ValueError / GoogleAuthError → if the token itself is invalid
+    """
+    last_err = None
+
+    # Temporarily prefer IPv4 for the duration of the verification
+    original = socket.getaddrinfo
+    socket.getaddrinfo = _ipv4_first_getaddrinfo
+    try:
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return id_token.verify_oauth2_token(
+                    raw_token,
+                    _google_request,
+                    settings.GOOGLE_OAUTH_CLIENT_ID,
+                    clock_skew_in_seconds=10,
+                )
+            except gexceptions.TransportError as e:
+                # Network-level failure — retryable
+                last_err = e
+                logger.warning(
+                    f"[Google] transport error (attempt {attempt}/{max_attempts}): {e}"
+                )
+                if attempt < max_attempts:
+                    time.sleep(1.5 * attempt)
+            except (ValueError, gexceptions.GoogleAuthError):
+                # Token is bad — do NOT retry; re-raise to caller
+                raise
+    finally:
+        socket.getaddrinfo = original
+
+    # All retries exhausted
+    raise gexceptions.TransportError(
+        f"Google verification failed after {max_attempts} attempts: {last_err}"
+    )
 
 
 # ============================================================
@@ -119,7 +246,6 @@ class LoginView(APIView):
         if not user.is_active:
             return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
-        # Blocked customer check — before issuing tokens
         if user.is_blocked:
             return Response(
                 {
@@ -140,6 +266,7 @@ class LoginView(APIView):
             "must_change_password": user.must_change_password,
             "is_profile_complete": user.is_profile_complete,
         })
+
 
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
@@ -190,12 +317,22 @@ class GoogleAuthView(APIView):
             return error("Missing id_token")
 
         try:
-            info = id_token.verify_oauth2_token(
-                token,
-                grequests.Request(),
-                settings.GOOGLE_OAUTH_CLIENT_ID,
+            info = _verify_google_token(token)
+        except gexceptions.TransportError as e:
+            # Network problem — NOT the user's fault. 503 + retryable.
+            logger.error(f"[Google] network failure: {e}")
+            return Response(
+                {
+                    "error": (
+                        "Google sign-in is temporarily unavailable. "
+                        "Please try again in a moment, or sign in with email."
+                    ),
+                    "retryable": True,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception as e:
+            # Bad/expired token — user needs to retry the flow.
             logger.warning(f"[Google] token verification failed: {e}")
             return error(f"Invalid Google token: {e}")
 
@@ -212,7 +349,6 @@ class GoogleAuthView(APIView):
             return error("No email in Google token.")
 
         if not email_verified:
-            # Log it but don't block — Google verified at signup time.
             logger.warning(f"[Google] email_verified=False for {email}")
 
         customer_role = get_customer_role()
@@ -223,7 +359,7 @@ class GoogleAuthView(APIView):
             try:
                 user = User.objects.create_user(
                     email=email,
-                    password=None,       # manager will set_unusable_password
+                    password=None,
                     full_name=full_name,
                     role=customer_role,
                     is_google_user=True,
@@ -249,18 +385,18 @@ class GoogleAuthView(APIView):
                 user.save(update_fields=["is_google_user", "google_id"])
 
             if not user.is_active:
-              return error("Account deactivated", status.HTTP_403_FORBIDDEN)
+                return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
             if user.is_blocked:
-               return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                    "support_email": "support@aistore.local",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+                return Response(
+                    {
+                        "error": "Your account has been blocked.",
+                        "blocked": True,
+                        "block_reason": user.block_reason or "",
+                        "support_email": "support@aistore.local",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
@@ -281,15 +417,13 @@ class UserListView(APIView):
 
     def get(self, request):
         role_filter = request.query_params.get("role")
-        only = request.query_params.get("only")   # "staff" | "customers"
+        only = request.query_params.get("only")
 
         qs = User.objects.select_related("role").all().order_by("-date_joined")
 
-        # Non-admins never see other admins
         if request.user.role and request.user.role.name != "admin":
             qs = qs.exclude(role__name="admin")
 
-        # Separate staff from customers
         if only == "staff":
             qs = qs.exclude(role__name="customer")
         elif only == "customers":
@@ -311,7 +445,6 @@ class CreateManagerView(APIView):
         )
         s.is_valid(raise_exception=True)
         user = s.save()
-        # TODO: send email with temp password
         return Response(UserSerializer(user).data, status=201)
 
 
@@ -353,12 +486,6 @@ class BlockCustomerView(APIView):
 # ADMIN: PERMISSIONS
 # ============================================================
 class PermissionCatalogView(APIView):
-    """
-    GET /api/auth/permissions/catalog/
-        → all permissions (for staff)
-    GET /api/auth/permissions/catalog/?scope=customer
-        → only customer.* permissions
-    """
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_permissions"
 
@@ -370,6 +497,7 @@ class PermissionCatalogView(APIView):
             qs = qs.filter(category=scope)
 
         return Response(PermissionCatalogSerializer(qs, many=True).data)
+
 
 class UserOverrideListView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -404,20 +532,10 @@ class OverrideDeleteView(APIView):
         return Response(status=204)
 
 
-
 # ============================================================
 # APPEALS (public — for blocked customers)
 # ============================================================
 class AccountAppealView(APIView):
-    """
-    Public endpoint. A blocked customer sends:
-      - email       (identifies them)
-      - message     (their explanation)
-      - document    (optional file: ID / passport / license)
-
-    Returns 201 regardless of whether the email matches a blocked user,
-    to avoid leaking which emails are blocked (prevents enumeration).
-    """
     permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser]
 
@@ -431,7 +549,6 @@ class AccountAppealView(APIView):
 
         user = User.objects.filter(email__iexact=email).first()
 
-        # Only store if the user exists AND is currently blocked
         if user and user.is_blocked:
             AccountAppeal.objects.create(
                 user=user,
@@ -449,13 +566,8 @@ class AccountAppealView(APIView):
 # APPEALS (admin — list + review)
 # ============================================================
 class AdminAppealListView(APIView):
-    """
-    Admin-only list of appeals. Query params:
-      ?status=pending|approved|rejected|all
-      ?only_blocked=true|false    (default: pending only)
-    """
     permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "block_customer"   # use block_customer as the gate
+    required_permission = "block_customer"
 
     def get(self, request):
         status_filter = request.query_params.get("status", "pending")
@@ -474,7 +586,6 @@ class AdminAppealListView(APIView):
 
 
 class AdminAppealReviewView(APIView):
-    """Admin approves or rejects an appeal."""
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
 
@@ -506,7 +617,6 @@ class AdminAppealReviewView(APIView):
 
 
 class AdminPendingAppealCountView(APIView):
-    """Quick count for the navbar / dashboard badge."""
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
 
@@ -514,13 +624,8 @@ class AdminPendingAppealCountView(APIView):
         count = AccountAppeal.objects.filter(status="pending").count()
         return Response({"pending": count})
 
+
 class ProfileUpdateView(APIView):
-    """
-    PATCH /auth/profile/
-    Body: { full_name?, phone?, location? }
-    - email is NOT accepted (read-only)
-    - phone / location cannot be changed while the user has an active order in shipping
-    """
     permission_classes = [IsAuthenticated]
 
     def patch(self, request):
@@ -534,18 +639,17 @@ class ProfileUpdateView(APIView):
         errors = {}
         updated = []
 
-        # --- full_name (always editable) ---
         if "full_name" in request.data:
             new_name = str(request.data.get("full_name", "")).strip()
             if new_name and new_name != user.full_name:
                 user.full_name = new_name
                 updated.append("full_name")
 
-        # --- phone (locked if active shipping) ---
         if "phone" in request.data:
             if "phone" in locked_fields:
                 errors["phone"] = (
-                    "Phone cannot be changed while you have an active order in shipping."
+                    "Phone cannot be changed while you have an active order "
+                    "in shipping."
                 )
             else:
                 new_phone = str(request.data.get("phone", "")).strip()
@@ -553,11 +657,11 @@ class ProfileUpdateView(APIView):
                     user.phone = new_phone
                     updated.append("phone")
 
-        # --- location (locked if active shipping) ---
         if "location" in request.data:
             if "location" in locked_fields:
                 errors["location"] = (
-                    "Shipping address cannot be changed while you have an active order in shipping."
+                    "Shipping address cannot be changed while you have an "
+                    "active order in shipping."
                 )
             else:
                 new_location = str(request.data.get("location", "")).strip()
@@ -578,4 +682,110 @@ class ProfileUpdateView(APIView):
             "updated": updated,
             "locked_fields": locked_fields,
             "user": UserSerializer(user).data,
+        })
+
+
+# ============================================================
+# SET PASSWORD (for Google users, on complete profile)
+# ============================================================
+class SetPasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        s = SetPasswordSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        if request.user.has_usable_password():
+            return error(
+                "You already have a password. Use change-password instead."
+            )
+
+        request.user.set_password(s.validated_data["password"])
+        request.user.save(update_fields=["password"])
+        return Response({"message": "Password set successfully."})
+
+
+# ============================================================
+# PASSWORD RESET VIA OTP
+# ============================================================
+class RequestPasswordResetView(APIView):
+    permission_classes = [AllowAny]
+    OTP_EXPIRY_MINUTES = 10
+
+    def post(self, request):
+        s = RequestPasswordResetSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        email = s.validated_data["email"]
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+
+        if user:
+            # Invalidate previous unused OTPs
+            PasswordResetOTP.objects.filter(
+                user=user, is_used=False
+            ).update(is_used=True)
+
+            code = f"{random.randint(0, 999999):06d}"
+            PasswordResetOTP.objects.create(
+                user=user,
+                code=code,
+                expires_at=timezone.now() + timedelta(
+                    minutes=self.OTP_EXPIRY_MINUTES
+                ),
+            )
+
+            sent = send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
+
+            # If we're actually trying to send email (local or prod) and
+            # it failed, tell the client. Console mode always "succeeds".
+            mode = getattr(settings, "EMAIL_MODE", "local").lower()
+            if not sent and mode in ("local", "production"):
+                logger.error(
+                    f"[OTP] Delivery failed for {user.email} — "
+                    "check EMAIL_HOST_USER / EMAIL_HOST_PASSWORD"
+                )
+                return Response(
+                    {
+                        "error": (
+                            "Could not send the reset email. "
+                            "Please check SMTP configuration or try again later."
+                        )
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
+
+        # Success (or unknown email — hide existence to prevent enumeration)
+        return Response({
+            "message": "If that email exists, a reset code has been sent."
+        })
+
+
+class VerifyOTPView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = VerifyOTPSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        return Response({"message": "OTP verified.", "valid": True})
+
+
+class ResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = ResetPasswordWithOTPSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        user = s.validated_data["user"]
+        otp = s.validated_data["otp"]
+
+        user.set_password(s.validated_data["new_password"])
+        user.must_change_password = False
+        user.save(update_fields=["password", "must_change_password"])
+
+        otp.is_used = True
+        otp.save(update_fields=["is_used"])
+
+        return Response({
+            "message": "Password reset successfully. You can now log in."
         })

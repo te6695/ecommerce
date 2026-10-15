@@ -12,7 +12,7 @@ urlpatterns = [
 
     # admin: products (write)
     path("products/create/", views.ProductCreateView.as_view()),
-    path("products/manage/<uuid:pk>/images/<int:image_id>/", views.ProductImageDeleteView.as_view()),
+    path("products/manage/<uuid:pk>/images/<uuid:image_id>/", views.ProductImageDeleteView.as_view()),
     path("products/manage/<uuid:pk>/images/", views.ProductImageUploadView.as_view()),
     path("products/manage/<uuid:pk>/", views.ProductWriteDetailView.as_view()),
 

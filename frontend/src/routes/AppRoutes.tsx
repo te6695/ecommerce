@@ -8,6 +8,7 @@ import StaffLayout from "../layouts/StaffLayout";
 import CustomerOnly from "../components/CustomerOnly";
 import StaffOnly from "../components/StaffOnly";
 import ProtectedRoute from "../components/ProtectedRoute";
+import RequireCompleteProfile from "../components/RequireCompleteProfile";
 
 // ---- Context ----
 import { useAuth } from "../context/AuthContext";
@@ -18,6 +19,9 @@ import Register from "../pages/auth/Register";
 import CompleteProfile from "../pages/auth/CompleteProfile";
 import Blocked from "../pages/auth/Blocked";
 import Profile from "../pages/auth/Profile";
+import ForgotPassword from "../pages/auth/ForgotPassword";
+import ResetPassword from "../pages/auth/ResetPassword";
+import VerifyOTP from "../pages/auth/VerifyOTP";
 
 // ---- Customer ----
 import HomePage from "../pages/customer/HomePage";
@@ -53,7 +57,11 @@ import ManageChats from "../pages/order-manager/ManageChats";
 export default function AppRoutes() {
   return (
     <Routes>
-      {/* ======================= PUBLIC STOREFRONT (guest allowed) ======================= */}
+      {/* ============================================================
+          PUBLIC STOREFRONT — guests AND customers can browse.
+          HomePage itself redirects logged-in-but-incomplete
+          customers to /complete-profile.
+          ============================================================ */}
       <Route element={<CustomerOnly />}>
         <Route element={<CustomerLayout />}>
           <Route path="/" element={<HomePage />} />
@@ -62,11 +70,23 @@ export default function AppRoutes() {
         </Route>
       </Route>
 
-      {/* ======================= AUTHENTICATED CUSTOMER ONLY ======================= */}
+      {/* ============================================================
+          GATED CUSTOMER AREA — requires login + complete profile.
+          RequireCompleteProfile handles:
+            • not logged in          → /login
+            • must_change_password   → /change-password
+            • profile incomplete     → /complete-profile
+            • staff on customer path → /staff/dashboard
+          ============================================================ */}
       <Route element={<ProtectedRoute />}>
         <Route element={<CustomerOnly />}>
-          <Route element={<CustomerLayout />}>
-            <Route path="/complete-profile" element={<CompleteProfile />} />
+          <Route
+            element={
+              <RequireCompleteProfile>
+                <CustomerLayout />
+              </RequireCompleteProfile>
+            }
+          >
             <Route path="/dashboard" element={<CustomerDashboard />} />
             <Route path="/orders" element={<MyOrdersPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
@@ -75,12 +95,22 @@ export default function AppRoutes() {
         </Route>
       </Route>
 
-      {/* ======================= AUTH PAGES (no layout) ======================= */}
+      {/* ============================================================
+          AUTH PAGES — no layout, no gate.
+          /complete-profile lives HERE so an incomplete customer can
+          reach it (putting it inside the gate would loop).
+          ============================================================ */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/blocked" element={<Blocked />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify-otp" element={<VerifyOTP />} />
+      <Route path="/complete-profile" element={<CompleteProfile />} />
 
-      {/* ======================= STAFF / ADMIN ======================= */}
+      {/* ============================================================
+          STAFF / ADMIN
+          ============================================================ */}
       <Route element={<StaffOnly />}>
         <Route path="/staff" element={<StaffLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
@@ -104,11 +134,13 @@ export default function AppRoutes() {
           <Route path="refunds" element={<ManageRefunds />} />
           <Route path="shipping/review" element={<ReviewShipping />} />
           <Route path="shipping/ensure" element={<EnsureShipping />} />
-          <Route path="/staff/chats" element={<ManageChats />} />
+          <Route path="chats" element={<ManageChats />} />
         </Route>
       </Route>
 
-      {/* ======================= FALLBACK ======================= */}
+      {/* ============================================================
+          FALLBACK
+          ============================================================ */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

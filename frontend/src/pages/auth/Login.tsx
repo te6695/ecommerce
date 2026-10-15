@@ -35,17 +35,24 @@ export default function Login() {
       handleUserNavigation(user);
     } catch (e: any) {
       const data = e.response?.data || {};
+
+      if (data.retryable) {
+        setErr(
+          "Google sign-in is temporarily unavailable. " +
+          "Please try again, or sign in with email."
+        );
+        return;
+      }
       if (data.blocked) {
         navigate("/blocked", {
           state: {
             reason: data.block_reason,
             support_email: data.support_email,
-            email,
           },
         });
         return;
       }
-      setErr(data.error || "Login failed");
+      setErr(data.error || "Google login failed");
     } finally {
       setLoading(false);
     }
@@ -129,6 +136,15 @@ export default function Login() {
               />
             </div>
           </label>
+
+          <div className="flex justify-end -mt-2">
+            <Link
+              to="/forgot-password"
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
 
           <button
             type="submit"

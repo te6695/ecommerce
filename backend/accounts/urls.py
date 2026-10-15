@@ -13,8 +13,12 @@ urlpatterns = [
     path("login/", views.LoginView.as_view()),
     path("token/refresh/", TokenRefreshView.as_view()),
     path("me/", views.MeView.as_view()),
+        # ---------- password ----------
     path("password/change/", views.ChangePasswordView.as_view()),
-    
+    path("password/set/", views.SetPasswordView.as_view()),
+    path("password/reset/request/", views.RequestPasswordResetView.as_view()),
+    path("password/reset/verify/", views.VerifyOTPView.as_view()),
+    path("password/reset/confirm/", views.ResetPasswordView.as_view()),
 
     # ---------- admin: users ----------
     path("users/", views.UserListView.as_view()),

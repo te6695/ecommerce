@@ -1,58 +1,167 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Lock } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
 export default function CompleteProfile() {
   const navigate = useNavigate();
-  const { user, refreshMe } = useAuth();
+  const { user, refreshMe, isProfileReady } = useAuth();
+
+  // Already onboarded? Bounce to dashboard.
+  useEffect(() => {
+    if (user && isProfileReady) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [user, isProfileReady, navigate]);
+
+  const needsPassword = !!user?.is_google_user;
+
   const [form, setForm] = useState({
     full_name: user?.full_name || "",
     phone: user?.phone || "",
     location: user?.location || "",
+    password: "",
+    confirm_password: "",
   });
   const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
+
+    if (needsPassword) {
+      if (form.password.length < 6) {
+        setErr("Password must be at least 6 characters.");
+        return;
+      }
+      if (form.password !== form.confirm_password) {
+        setErr("Passwords do not match.");
+        return;
+      }
+    }
+
+    setLoading(true);
     try {
-      await api.post("/auth/profile/complete/", form);
+      const payload: any = {
+        full_name: form.full_name,
+        phone: form.phone,
+        location: form.location,
+      };
+      if (needsPassword) payload.password = form.password;
+
+      await api.post("/auth/profile/complete/", payload);
       await refreshMe();
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Failed to save profile");
+      const data = e.response?.data;
+      const msg =
+        data?.error ||
+        (data?.password && data.password[0]) ||
+        (data?.full_name && data.full_name[0]) ||
+        (data?.phone && data.phone[0]) ||
+        (data?.location && data.location[0]) ||
+        "Failed to save profile";
+      setErr(msg);
+    } finally {
+      setLoading(false);
     }
   };
 
+  const fields: [keyof typeof form, string][] = [
+    ["full_name", "Full name"],
+    ["phone", "Phone number"],
+    ["location", "Location (city / address)"],
+  ];
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <form onSubmit={onSubmit} className="bg-white p-8 rounded-xl shadow w-full max-w-md">
-        <h1 className="text-2xl font-bold mb-2">Complete your profile</h1>
-        <p className="text-sm text-gray-500 mb-6">
+    // min-h-screen + overflow-y-auto ensures scroll on short viewports.
+    // items-start on mobile, items-center from md up.
+    <div className="min-h-screen w-full flex items-start md:items-center justify-center bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 px-4 py-8 md:py-12 overflow-y-auto transition-colors">
+      <form
+        onSubmit={onSubmit}
+        className="w-full max-w-md bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm p-6 md:p-8 my-auto"
+      >
+        <h4 className="text-2xl font-bold mb-1 text-gray-800 dark:text-gray-100">
+          Complete your profile
+        </h4>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
           We need these details before you can shop.
         </p>
 
-        {err && <p className="text-red-600 text-sm mb-3">{err}</p>}
+        {err && (
+          <p className="text-red-600 dark:text-red-400 text-sm mb-4 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
+            {err}
+          </p>
+        )}
 
-        {[
-          ["full_name", "Full name"],
-          ["phone", "Phone number"],
-          ["location", "Location (city / address)"],
-        ].map(([key, label]) => (
+        {fields.map(([key, label]) => (
           <label key={key} className="block mb-3">
-            <span className="text-sm text-gray-700">{label}</span>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              {label}
+            </span>
             <input
-              value={(form as any)[key]}
+              value={form[key]}
               onChange={(e) => setForm({ ...form, [key]: e.target.value })}
               required
-              className="mt-1 w-full border rounded px-3 py-2"
+              className="mt-1 w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
             />
           </label>
         ))}
 
-        <button className="w-full bg-blue-600 text-white py-2 rounded hover:bg-blue-700">
-          Save & continue
+        {needsPassword && (
+          <div className="mt-4 p-4 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900">
+            <p className="text-xs text-blue-700 dark:text-blue-300 mb-3">
+              set a password so you can also
+              log in with your email.
+            </p>
+
+            <label className="block mb-3">
+              <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Password
+              </span>
+              <div className="relative mt-1">
+                <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                <input
+                  type="password"
+                  value={form.password}
+                  onChange={(e) =>
+                    setForm({ ...form, password: e.target.value })
+                  }
+                  required
+                  minLength={6}
+                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+            </label>
+
+            <label className="block">
+              <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Confirm password
+              </span>
+              <div className="relative mt-1">
+                <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                <input
+                  type="password"
+                  value={form.confirm_password}
+                  onChange={(e) =>
+                    setForm({ ...form, confirm_password: e.target.value })
+                  }
+                  required
+                  minLength={6}
+                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+            </label>
+          </div>
+        )}
+
+        <button
+          disabled={loading}
+          className="mt-5 w-full bg-blue-600 text-white py-2.5 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
+        >
+          {loading ? "Saving..." : "Save & continue"}
         </button>
       </form>
     </div>

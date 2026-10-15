@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 export default function TopBar() {
-  const { user, logout } = useAuth();
+  const { user, isProfileReady, logout } = useAuth();
   const { theme, toggle } = useTheme();
   const { count } = useCart();
   const [q, setQ] = useState("");
@@ -24,6 +24,13 @@ export default function TopBar() {
   const menuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Guest OR fully onboarded customer can see the cart icon.
+  // A logged-in-but-incomplete customer is being redirected to
+  // /complete-profile, and CustomerLayout / TopBar won't show
+  // customer nav for them.
+  const showCustomerNav = user?.role === "customer" && isProfileReady;
+  const showGuestOrReady = !user || showCustomerNav;
 
   const onSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,7 +43,6 @@ export default function TopBar() {
     navigate({ pathname: "/", search: p.toString() });
   };
 
-  // Close the dropdown when clicking outside
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -73,24 +79,25 @@ export default function TopBar() {
 
         {/* Right group */}
         <div className="flex items-center gap-3 ml-auto">
-          {/* Cart */}
-          <Link
-            to="/cart"
-            className="relative w-9 h-9 flex items-center justify-center rounded-full border border-gray-300 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500"
-            title="Cart"
-          >
-            <ShoppingCart className="w-4 h-4" />
-            {count > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
-                {count}
-              </span>
-            )}
-          </Link>
+          {/* Cart — hidden for incomplete customers */}
+          {showGuestOrReady && (
+            <Link
+              to="/cart"
+              className="relative w-9 h-9 flex items-center justify-center rounded-full border border-gray-300 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500"
+              title="Cart"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              {count > 0 && (
+                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                  {count}
+                </span>
+              )}
+            </Link>
+          )}
 
           {/* Auth */}
           {user ? (
             <div className="relative" ref={menuRef}>
-              {/* Trigger button — user name with chevron */}
               <button
                 onClick={() => setMenuOpen((o) => !o)}
                 className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:text-blue-600 px-2 py-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
@@ -102,7 +109,6 @@ export default function TopBar() {
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
 
-              {/* Dropdown menu */}
               {menuOpen && (
                 <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-lg overflow-hidden z-50">
                   <div className="px-3 py-2 border-b border-gray-100 dark:border-gray-800">
@@ -114,17 +120,19 @@ export default function TopBar() {
                     </p>
                   </div>
 
-                  {/* Profile settings */}
-                  <Link
-                    to="/profile"
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800"
-                  >
-                    <User className="w-4 h-4" />
-                    Profile settings
-                  </Link>
+                  {/* Profile settings — only for fully onboarded customers
+                      and staff. Hidden while a customer is mid-onboarding. */}
+                  {(showCustomerNav || user.role !== "customer") && (
+                    <Link
+                      to={user.role === "customer" ? "/profile" : "/staff/profile"}
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800"
+                    >
+                      <User className="w-4 h-4" />
+                      Profile settings
+                    </Link>
+                  )}
 
-                  {/* Theme toggle — now inside dropdown */}
                   <button
                     onClick={toggle}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800"
@@ -142,7 +150,6 @@ export default function TopBar() {
                     )}
                   </button>
 
-                  {/* Logout */}
                   <button
                     onClick={() => {
                       setMenuOpen(false);

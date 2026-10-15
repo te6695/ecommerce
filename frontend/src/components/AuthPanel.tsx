@@ -30,14 +30,25 @@ export default function AuthPanel({
     setErr("");
   };
 
+  /**
+   * Where to send the user after any successful login/signup.
+   * Order matters:
+   *   1. Forced password change
+   *   2. Customer with incomplete profile
+   *   3. Customer with complete profile → stay / close panel
+   *   4. Staff → staff dashboard
+   */
   const goAfterLogin = (user: any) => {
     if (user.must_change_password) {
       navigate("/change-password");
       return;
     }
     if (user.role === "customer") {
-      if (!user.is_profile_complete) navigate("/complete-profile");
-      else onClose();
+      if (!user.is_profile_complete) {
+        navigate("/complete-profile", { replace: true });
+      } else {
+        onClose();
+      }
       return;
     }
     navigate("/staff/dashboard");
@@ -56,8 +67,8 @@ export default function AuthPanel({
         localStorage.setItem("access_token", data.tokens.access);
         localStorage.setItem("refresh_token", data.tokens.refresh);
         await refreshMe();
-        await mergeGuestCart(); // merge after signup too
-        navigate("/complete-profile");
+        await mergeGuestCart();
+        navigate("/complete-profile", { replace: true });
       }
     } catch (e: any) {
       const data = e.response?.data || {};
@@ -93,11 +104,23 @@ export default function AuthPanel({
       localStorage.setItem("access_token", data.tokens.access);
       localStorage.setItem("refresh_token", data.tokens.refresh);
       await refreshMe();
-      await mergeGuestCart(); // merge after Google login/signup
-      if (data.is_new) navigate("/complete-profile");
-      else goAfterLogin(data.user);
+      await mergeGuestCart();
+
+      if (data.is_new || !data.user?.is_profile_complete) {
+        navigate("/complete-profile", { replace: true });
+        return;
+      }
+      goAfterLogin(data.user);
     } catch (e: any) {
       const d = e.response?.data || {};
+
+      if (d.retryable) {
+        setErr(
+          "Google sign-in is temporarily unavailable. " +
+            "Please try again, or sign in with email."
+        );
+        return;
+      }
       if (d.blocked) {
         navigate("/blocked", {
           state: { reason: d.block_reason, support_email: d.support_email },
@@ -158,6 +181,18 @@ export default function AuthPanel({
             className="mt-1 w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"
           />
         </label>
+
+        {mode === "login" && (
+          <div className="flex justify-end -mt-2">
+            <button
+              type="button"
+              onClick={() => navigate("/forgot-password")}
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              Forgot password?
+            </button>
+          </div>
+        )}
 
         <button
           type="submit"

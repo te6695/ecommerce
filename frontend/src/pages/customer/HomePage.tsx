@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import api from "../../api/axios";
 import ProductCard from "../../components/ProductCard";
 import AuthPanel from "../../components/AuthPanel";
+import { useAuth } from "../../context/AuthContext";
 import { Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 
 export type Product = {
@@ -25,11 +26,12 @@ type Category = { id: string; name: string; slug: string };
 export default function HomePage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user, isProfileReady } = useAuth();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
-  
+
   // Pagination State
   const [totalCount, setTotalCount] = useState(0);
   const [showFilters, setShowFilters] = useState(false);
@@ -48,6 +50,23 @@ export default function HomePage() {
     p.delete("auth");
     setParams(p);
   };
+
+  // -----------------------------------------------------------------
+  // Redirect incomplete customers / forced-password users away.
+  // Guests and fully-onboarded customers stay here.
+  // -----------------------------------------------------------------
+  useEffect(() => {
+    if (!user) return;
+
+    if (user.must_change_password) {
+      navigate("/change-password", { replace: true });
+      return;
+    }
+
+    if (user.role === "customer" && !isProfileReady) {
+      navigate("/complete-profile", { replace: true });
+    }
+  }, [user, isProfileReady, navigate]);
 
   useEffect(() => {
     api.get("/store/categories/")
@@ -79,10 +98,10 @@ export default function HomePage() {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
-    
+
     // Reset to page 1 on filter change
     if (key !== "page") next.set("page", "1");
-    
+
     setParams(next);
   };
 
@@ -99,7 +118,7 @@ export default function HomePage() {
   return (
     <div className="max-w-[1600px] mx-auto px-4 py-4">
       <div className={`grid gap-6 ${authMode ? "grid-cols-1 md:grid-cols-[360px_1fr]" : "grid-cols-1"}`}>
-        
+
         {/* ---------- Auth panel ---------- */}
         {authMode && (
           <aside className="md:sticky md:top-20 md:self-start">
@@ -109,19 +128,19 @@ export default function HomePage() {
 
         {/* ---------- Main content ---------- */}
         <div className="w-full">
-          
+
           {/* TOOLBAR: Sticky Header for Filters & Sort */}
           {!authMode && (
             <div className="sticky top-0 z-20 bg-gray-50 dark:bg-gray-950 pt-2 pb-4 mb-4 border-b border-gray-200 dark:border-gray-800">
               <div className="flex flex-col gap-3">
-                
+
                 {/* Row 1: Categories Horizontal Scroll + Filter Toggle */}
                 <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide">
                   <button
                     onClick={() => update("category", "")}
                     className={`whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                      !category 
-                        ? "bg-blue-600 text-white" 
+                      !category
+                        ? "bg-blue-600 text-white"
                         : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
                     }`}
                   >
@@ -254,7 +273,7 @@ export default function HomePage() {
                     >
                       <ChevronLeft size={16} />
                     </button>
-                    
+
                     <span className="text-sm text-gray-600 dark:text-gray-400 px-2">
                       Page <strong>{page}</strong> of <strong>{totalPages}</strong>
                     </span>

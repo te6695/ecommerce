@@ -103,6 +103,9 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     stock = serializers.IntegerField(required=False, min_value=0)
     reorder_level = serializers.IntegerField(required=False, min_value=0)
 
+    # ✅ NEW: slug is optional — create() generates it
+    slug = serializers.SlugField(required=False, allow_blank=True)
+
     class Meta:
         model = Product
         fields = [
@@ -203,7 +206,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 
 # ============================================================
-# CHAT (must be defined before RefundSerializer)
+# CHAT
 # ============================================================
 class ChatMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source="sender.full_name", read_only=True)
@@ -250,11 +253,6 @@ class ChatThreadSerializer(serializers.ModelSerializer):
 # REFUND
 # ============================================================
 class RefundSerializer(serializers.ModelSerializer):
-    """
-    Restrictions enforced at the serializer level:
-      - reason_type must be one of the two allowed values.
-      - physical damage is NOT a valid refund reason (handled on Order).
-    """
     ALLOWED_REASON_TYPES = ["unfunctional", "wrong_item"]
 
     order_id = serializers.UUIDField(source="order.id", read_only=True)
@@ -306,7 +304,6 @@ class OrderSerializer(serializers.ModelSerializer):
         source="get_status_display", read_only=True
     )
 
-    # Delivery confirmation
     delivered_at = serializers.DateTimeField(read_only=True)
     confirmed_by_customer = serializers.BooleanField(read_only=True)
     delivery_condition = serializers.CharField(read_only=True)
@@ -315,11 +312,9 @@ class OrderSerializer(serializers.ModelSerializer):
     )
     delivery_condition_note = serializers.CharField(read_only=True)
 
-    # Warranty
     warranty_expires_at = serializers.DateTimeField(read_only=True)
     warranty_active = serializers.BooleanField(read_only=True)
 
-    # Nested refund (latest)
     refund = serializers.SerializerMethodField()
 
     class Meta:
