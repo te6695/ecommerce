@@ -98,13 +98,16 @@ class ChangePasswordSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
     effective_permissions = serializers.SerializerMethodField()
+    role_default_permissions = serializers.SerializerMethodField()   # ← new
 
     class Meta:
         model = User
         fields = [
             "id", "email", "full_name", "phone", "location",
             "role", "is_profile_complete", "is_blocked", "block_reason",
-            "must_change_password", "effective_permissions",
+            "must_change_password",
+            "effective_permissions",
+            "role_default_permissions",   # ← include
             "is_google_user",
         ]
 
@@ -114,14 +117,10 @@ class UserSerializer(serializers.ModelSerializer):
     def get_effective_permissions(self, obj):
         return obj.get_effective_permissions()
 
-    def get_locked_fields(self, obj):
-        # Avoid a DB hit on nested serialization
-        if not hasattr(obj, "orders"):
+    def get_role_default_permissions(self, obj):   # ← new
+        if not obj.role:
             return []
-        from store.models import Order
-        ACTIVE = ["pending", "paid", "processing", "shipped", "refund_requested"]
-        has_active = obj.orders.filter(status__in=ACTIVE).exists()
-        return ["phone", "location"] if has_active else []
+        return obj.role.default_permissions or []
 
 
 # ============================================================

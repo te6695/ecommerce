@@ -86,9 +86,9 @@ export default function ChangePassword() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors">
-        <h1 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
+        <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
           Change password
-        </h1>
+        </h4>
         <p className="text-xs text-center text-gray-500 dark:text-gray-400 mb-6">
           Your admin requires you to set a new password before continuing.
         </p>
