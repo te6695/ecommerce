@@ -8,6 +8,7 @@ export default function StaffOnly() {
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === "customer") return <Navigate to="/" replace />;
 
+  // If password change is required, bounce out of staff area.
   if (user.must_change_password) {
     return <Navigate to="/change-password" replace />;
   }

@@ -22,6 +22,7 @@ import Profile from "../pages/auth/Profile";
 import ForgotPassword from "../pages/auth/ForgotPassword";
 import ResetPassword from "../pages/auth/ResetPassword";
 import VerifyOTP from "../pages/auth/VerifyOTP";
+import ChangePassword from "../pages/auth/ChangePassword";
 
 // ---- Customer ----
 import HomePage from "../pages/customer/HomePage";
@@ -107,6 +108,7 @@ export default function AppRoutes() {
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-otp" element={<VerifyOTP />} />
       <Route path="/complete-profile" element={<CompleteProfile />} />
+      <Route path="/change-password" element={<ChangePassword />} />
 
       {/* ============================================================
           STAFF / ADMIN
