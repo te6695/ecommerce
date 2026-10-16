@@ -1,9 +1,12 @@
 import logging
 import random
-import socket
 import time
 from datetime import timedelta
-
+import socket
+import smtplib
+import ssl
+from django.core.mail import EmailMessage
+from django.core.mail.backends.smtp import EmailBackend
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.core.mail import send_mail
@@ -80,20 +83,53 @@ def get_customer_role():
         },
     )
     return role
-
-
-def send_otp_email(user, code: str, expiry_minutes: int = 10) -> bool:
+# ============================================================
+# OTP EMAIL — with typed errors + IPv4-first + full diagnostics
+# ============================================================
+class OTPDeliveryError(Exception):
     """
-    Single entry point for OTP delivery.
+    Raised when OTP delivery fails. Carries a `code` used by the
+    view to return a specific, user-safe message.
+    """
+    def __init__(self, code: str, user_msg: str, detail: str = ""):
+        super().__init__(detail or user_msg)
+        self.code = code              # machine-readable
+        self.user_msg = user_msg      # safe to show the user
+        self.detail = detail          # for logs only
 
-    - EMAIL_MODE == 'production' → send via Gmail SMTP.
-    - EMAIL_MODE == 'local'      → send via Gmail SMTP (same as prod).
-    - EMAIL_MODE == 'console'    → print to terminal (tests/offline).
 
-    Returns True on successful delivery, False otherwise.
+def _ipv4_first_getaddrinfo(orig):
+    """Return a getaddrinfo wrapper that prefers IPv4."""
+    def wrapper(host, port, family=0, type=0, proto=0, flags=0):
+        if family == 0:
+            try:
+                infos = orig(host, port, socket.AF_INET, type, proto, flags)
+                if infos:
+                    return infos
+            except socket.gaierror:
+                pass
+        return orig(host, port, family, type, proto, flags)
+    return wrapper
+
+
+def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
+    """
+    Send the OTP. Raises OTPDeliveryError with a specific code on
+    failure, or returns None on success.
+
+    Error codes:
+      - 'console_ok'          → console mode (dev), no email actually sent
+      - 'smtp_unreachable'    → couldn't open TCP to the SMTP server
+      - 'smtp_auth_failed'    → bad credentials / App Password
+      - 'smtp_tls_failed'     → STARTTLS/SSL handshake failed (AV/proxy)
+      - 'smtp_timeout'        → SMTP conversation timed out
+      - 'smtp_disconnected'   → server dropped the connection mid-flow
+      - 'smtp_sender_rejected'→ Gmail refused our From address
+      - 'smtp_recipient_rejected' → Gmail refused the recipient
+      - 'smtp_generic'        → anything else
     """
     subject = "Your password reset code"
-    message = (
+    body = (
         f"Hi {user.full_name or 'there'},\n\n"
         f"Your password reset code is: {code}\n"
         f"It expires in {expiry_minutes} minutes.\n\n"
@@ -102,55 +138,118 @@ def send_otp_email(user, code: str, expiry_minutes: int = 10) -> bool:
 
     mode = getattr(settings, "EMAIL_MODE", "local").lower()
 
+    # --- console mode: print + succeed ---
+    if mode == "console":
+        print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
+        logger.info(f"[OTP][CONSOLE] {user.email} → {code}")
+        return
+
+    # --- IPv4-first patch for the duration of the send ---
+    orig_gai = socket.getaddrinfo
+    socket.getaddrinfo = _ipv4_first_getaddrinfo(orig_gai)
+
     try:
-        send_mail(
-            subject=subject,
-            message=message,
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
+        backend = EmailBackend(
+            host=settings.EMAIL_HOST,
+            port=settings.EMAIL_PORT,
+            username=settings.EMAIL_HOST_USER,
+            password=settings.EMAIL_HOST_PASSWORD,
+            use_tls=settings.EMAIL_USE_TLS,
+            use_ssl=settings.EMAIL_USE_SSL,
+            timeout=settings.EMAIL_TIMEOUT,
             fail_silently=False,
         )
-        logger.info(f"[OTP][{mode.upper()}] Email sent to {user.email}")
-        if mode == "console":
-            print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
-        return True
-    except Exception as e:
-        logger.exception(
-            f"[OTP][{mode.upper()}] Failed to send email to {user.email}: {e}"
+
+        msg = EmailMessage(
+            subject=subject,
+            body=body,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[user.email],
+            connection=backend,
         )
-        if mode == "console":
-            print(f"\n=== [OTP][FALLBACK] {user.email} → {code} ===\n")
-        return False
 
-
-# ============================================================
-# GOOGLE TOKEN VERIFICATION (retry + IPv4 preference)
-# ============================================================
-_google_request = grequests.Request()
-
-# Some Windows/ISP combos resolve googleapis.com to IPv6 and drop it.
-# We try IPv4 first for the outbound TLS call.
-_orig_getaddrinfo = socket.getaddrinfo
-
-
-def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-    """
-    Force getaddrinfo to try IPv4 (AF_INET) first, then fall back to
-    the caller's request. Fixes intermittent ConnectionResetError
-    (WinError 10054) on Windows when Google's cert endpoint is reached
-    over a broken IPv6 route.
-    """
-    if family == 0:
         try:
-            infos = _orig_getaddrinfo(
-                host, port, socket.AF_INET, type, proto, flags
-            )
-            if infos:
-                return infos
-        except socket.gaierror:
-            pass
-    return _orig_getaddrinfo(host, port, family, type, proto, flags)
+            msg.send(fail_silently=False)
 
+        # ---------- classify every known failure ----------
+        except smtplib.SMTPAuthenticationError as e:
+            raise OTPDeliveryError(
+                "smtp_auth_failed",
+                "Could not authenticate with the email server. "
+                "The administrator has been notified.",
+                f"SMTP auth failed: {e}",
+            )
+
+        except smtplib.SMTPSenderRefused as e:
+            raise OTPDeliveryError(
+                "smtp_sender_rejected",
+                "The email server rejected the sender address.",
+                f"Sender refused: {e}",
+            )
+
+        except smtplib.SMTPRecipientsRefused as e:
+            raise OTPDeliveryError(
+                "smtp_recipient_rejected",
+                "That email address was rejected by the mail server.",
+                f"Recipient refused: {e}",
+            )
+
+        except smtplib.SMTPServerDisconnected as e:
+            # Happens when STARTTLS/SSL gets interrupted (AV, proxy,
+            # or port 587 filtered mid-handshake).
+            raise OTPDeliveryError(
+                "smtp_disconnected",
+                "The email server closed the connection unexpectedly. "
+                "Please try again in a moment.",
+                f"Server disconnected: {e}",
+            )
+
+        except smtplib.SMTPConnectError as e:
+            raise OTPDeliveryError(
+                "smtp_unreachable",
+                "Could not reach the email server. "
+                "Please try again in a moment.",
+                f"Connect error: {e}",
+            )
+
+        except (socket.timeout, TimeoutError) as e:
+            raise OTPDeliveryError(
+                "smtp_timeout",
+                "The email server did not respond in time. "
+                "Please try again in a moment.",
+                f"Timeout: {e}",
+            )
+
+        except ssl.SSLError as e:
+            raise OTPDeliveryError(
+                "smtp_tls_failed",
+                "Could not establish a secure connection to the "
+                "email server.",
+                f"SSL error: {e}",
+            )
+
+        except (ConnectionRefusedError, ConnectionResetError, OSError) as e:
+            raise OTPDeliveryError(
+                "smtp_unreachable",
+                "Could not reach the email server. "
+                "Please try again in a moment.",
+                f"Network error: {e}",
+            )
+
+        except smtplib.SMTPException as e:
+            raise OTPDeliveryError(
+                "smtp_generic",
+                "The email server reported an error. "
+                "Please try again in a moment.",
+                f"SMTP exception: {e}",
+            )
+
+        logger.info(
+            f"[OTP][{mode.upper()}] Email sent to {user.email}"
+        )
+
+    finally:
+        socket.getaddrinfo = orig_gai
 
 def _verify_google_token(raw_token: str, max_attempts: int = 3):
     """
@@ -703,11 +802,7 @@ class SetPasswordView(APIView):
         request.user.set_password(s.validated_data["password"])
         request.user.save(update_fields=["password"])
         return Response({"message": "Password set successfully."})
-
-
-# ============================================================
-# PASSWORD RESET VIA OTP
-# ============================================================
+        
 class RequestPasswordResetView(APIView):
     permission_classes = [AllowAny]
     OTP_EXPIRY_MINUTES = 10
@@ -717,10 +812,11 @@ class RequestPasswordResetView(APIView):
         s.is_valid(raise_exception=True)
         email = s.validated_data["email"]
 
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        user = User.objects.filter(
+            email__iexact=email, is_active=True
+        ).first()
 
         if user:
-            # Invalidate previous unused OTPs
             PasswordResetOTP.objects.filter(
                 user=user, is_used=False
             ).update(is_used=True)
@@ -734,31 +830,30 @@ class RequestPasswordResetView(APIView):
                 ),
             )
 
-            sent = send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
+            try:
+                send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
 
-            # If we're actually trying to send email (local or prod) and
-            # it failed, tell the client. Console mode always "succeeds".
-            mode = getattr(settings, "EMAIL_MODE", "local").lower()
-            if not sent and mode in ("local", "production"):
+            except OTPDeliveryError as e:
+                # Log the diagnostic detail, but send a *specific*
+                # user-facing message based on the error code.
                 logger.error(
-                    f"[OTP] Delivery failed for {user.email} — "
-                    "check EMAIL_HOST_USER / EMAIL_HOST_PASSWORD"
+                    f"[OTP] Delivery failed ({e.code}) for {user.email}: "
+                    f"{e.detail}"
                 )
                 return Response(
                     {
-                        "error": (
-                            "Could not send the reset email. "
-                            "Please check SMTP configuration or try again later."
-                        )
+                        "error": e.user_msg,
+                        "code": e.code,          # frontend can branch on this
                     },
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    status=status.HTTP_502_BAD_GATEWAY,
                 )
 
-        # Success (or unknown email — hide existence to prevent enumeration)
+        # Success OR unknown email → same generic response
         return Response({
-            "message": "If that email exists, a reset code has been sent."
+            "message": (
+                "If that email exists, a reset code has been sent."
+            )
         })
-
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]

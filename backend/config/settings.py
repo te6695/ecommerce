@@ -241,33 +241,27 @@ CSRF_TRUSTED_ORIGINS = [
 # ------------------------------------------------------------------
 # EMAIL CONFIG
 # ------------------------------------------------------------------
-# Modes:
-#   "local"      → send via Gmail SMTP (uses .env values)
-#   "production" → send via Gmail SMTP (uses Render env vars)
-#   "console"    → don't send; print to terminal (tests / offline dev)
-#
-# NOTE: local and production use the SAME variable names.
-#       Only the values differ. That way Render env vars are a
-#       drop-in copy of your local .env.
-# ------------------------------------------------------------------
-
 EMAIL_MODE = os.getenv("EMAIL_MODE", "local").lower()
 
-# --- Sender identity (used in both local and production) ---
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL", "AI Store <no-reply@aistore.local>"
 )
 
-# --- Gmail SMTP credentials (used in both local and production) ---
+# SMTP server + credentials (same var names in local and Render)
 EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() == "true"
-EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() == "true"
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "465"))
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "True").lower() == "true"
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "False").lower() == "true"
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "20"))
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "30"))
 
-# --- Pick backend based on mode ---
+if EMAIL_USE_SSL and EMAIL_USE_TLS:
+    raise RuntimeError(
+        "EMAIL_USE_SSL and EMAIL_USE_TLS cannot both be True. "
+        "Use 465+SSL, or 587+TLS, not both."
+    )
+
 if EMAIL_MODE == "console":
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
@@ -277,10 +271,8 @@ elif EMAIL_MODE in ("local", "production"):
     if not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD:
         raise RuntimeError(
             f"EMAIL_MODE={EMAIL_MODE} requires EMAIL_HOST_USER and "
-            "EMAIL_HOST_PASSWORD to be set. Add them to .env (local) "
-            "or to your Render environment variables (production)."
+            "EMAIL_HOST_PASSWORD."
         )
-
 else:
     raise RuntimeError(
         f"Unknown EMAIL_MODE='{EMAIL_MODE}'. "

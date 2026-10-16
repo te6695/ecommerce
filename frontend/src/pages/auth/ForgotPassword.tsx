@@ -10,19 +10,27 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr("");
-    setLoading(true);
-    try {
-      await api.post("/auth/password/reset/request/", { email });
-      // → go to OTP verification page, NOT reset page
-      navigate("/verify-otp", { state: { email } });
-    } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not send reset code.");
-    } finally {
-      setLoading(false);
+  e.preventDefault();
+  setErr("");
+  setLoading(true);
+  try {
+    await api.post("/auth/password/reset/request/", { email });
+    navigate("/verify-otp", { state: { email } });
+  } catch (e: any) {
+    const data = e.response?.data || {};
+
+    // Server gave us a specific, user-friendly message
+    if (data.error) {
+      setErr(data.error);
+    } else if (e.response?.status === 429) {
+      setErr("Too many attempts. Please wait a few minutes.");
+    } else {
+      setErr("Something went wrong. Please try again.");
     }
-  };
+  } finally {
+    setLoading(false);
+  }
+};
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
@@ -30,9 +38,9 @@ export default function ForgotPassword() {
         onSubmit={onSubmit}
         className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors"
       >
-        <h1 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
+        <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
           Forgot password?
-        </h1>
+        </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
           Enter your email and we'll send you a 6-digit reset code.
         </p>
