@@ -20,7 +20,7 @@ export default function ManageSettings() {
 
   return (
     <div className="p-8 max-w-2xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">System Settings</h1>
+      <h5 className="text-2xl font-bold mb-6">System Settings</h5>
 
       <form onSubmit={save} className="space-y-5">
         <Field

@@ -122,7 +122,7 @@ export default function ManageCategories() {
   return (
     <div className="p-6 max-w-6xl mx-auto">
       <div className="flex justify-between items-center mb-4">
-        <h1 className="text-xl font-bold">Categories</h1>
+        <h5 className="text-xl font-bold">Categories</h5>
         {!showForm && (
           <button
             onClick={() => {
@@ -131,7 +131,7 @@ export default function ManageCategories() {
             }}
             className="flex items-center gap-1 bg-blue-600 text-white px-3 py-1.5 rounded text-sm hover:bg-blue-700 transition-colors"
           >
-            <Plus size={16} /> Create Category
+            <Plus size={20} /> Create Category
           </button>
         )}
       </div>

@@ -76,7 +76,7 @@ export default function ManageChats() {
     <div className="w-full">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold">Chat Queue</h1>
+          <h4 className="text-xl font-bold">Chat Queue</h4>
           <span className="text-xs bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-400 px-2 py-0.5 rounded-full">
             {threads.length}
           </span>

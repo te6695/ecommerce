@@ -59,9 +59,9 @@ export default function VerifyOTP() {
         onSubmit={onVerify}
         className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors"
       >
-        <h1 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
+        <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
           Verify your code
-        </h1>
+        </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
           We sent a 6-digit code to <strong>{email}</strong>.
         </p>

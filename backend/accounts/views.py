@@ -1,15 +1,12 @@
 import logging
 import random
+import socket
 import time
 from datetime import timedelta
-import socket
-import smtplib
-import ssl
-from django.core.mail import EmailMessage
-from django.core.mail.backends.smtp import EmailBackend
+
+import resend
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
-from django.core.mail import send_mail
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -83,8 +80,10 @@ def get_customer_role():
         },
     )
     return role
+
+
 # ============================================================
-# OTP EMAIL — with typed errors + IPv4-first + full diagnostics
+# OTP EMAIL — via Resend (HTTPS)
 # ============================================================
 class OTPDeliveryError(Exception):
     """
@@ -98,158 +97,116 @@ class OTPDeliveryError(Exception):
         self.detail = detail          # for logs only
 
 
-def _ipv4_first_getaddrinfo(orig):
-    """Return a getaddrinfo wrapper that prefers IPv4."""
-    def wrapper(host, port, family=0, type=0, proto=0, flags=0):
-        if family == 0:
-            try:
-                infos = orig(host, port, socket.AF_INET, type, proto, flags)
-                if infos:
-                    return infos
-            except socket.gaierror:
-                pass
-        return orig(host, port, family, type, proto, flags)
-    return wrapper
-
-
 def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
     """
-    Send the OTP. Raises OTPDeliveryError with a specific code on
-    failure, or returns None on success.
-
-    Error codes:
-      - 'console_ok'          → console mode (dev), no email actually sent
-      - 'smtp_unreachable'    → couldn't open TCP to the SMTP server
-      - 'smtp_auth_failed'    → bad credentials / App Password
-      - 'smtp_tls_failed'     → STARTTLS/SSL handshake failed (AV/proxy)
-      - 'smtp_timeout'        → SMTP conversation timed out
-      - 'smtp_disconnected'   → server dropped the connection mid-flow
-      - 'smtp_sender_rejected'→ Gmail refused our From address
-      - 'smtp_recipient_rejected' → Gmail refused the recipient
-      - 'smtp_generic'        → anything else
+    Send OTP via Resend (HTTPS, port 443). Works on Windows, Linux,
+    Render, Vercel — anywhere with internet.
     """
-    subject = "Your password reset code"
-    body = (
-        f"Hi {user.full_name or 'there'},\n\n"
-        f"Your password reset code is: {code}\n"
-        f"It expires in {expiry_minutes} minutes.\n\n"
-        "If you didn't request this, you can safely ignore this email."
-    )
-
     mode = getattr(settings, "EMAIL_MODE", "local").lower()
 
-    # --- console mode: print + succeed ---
+    # --- console mode: print to terminal, don't call Resend ---
     if mode == "console":
         print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
         logger.info(f"[OTP][CONSOLE] {user.email} → {code}")
         return
 
-    # --- IPv4-first patch for the duration of the send ---
-    orig_gai = socket.getaddrinfo
-    socket.getaddrinfo = _ipv4_first_getaddrinfo(orig_gai)
+    api_key = getattr(settings, "RESEND_API_KEY", "")
+    if not api_key:
+        raise OTPDeliveryError(
+            "no_api_key",
+            "Email delivery is not configured. Please contact support.",
+            "RESEND_API_KEY is empty",
+        )
+
+    html_body = f"""
+        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
+          <h2 style="color:#111;margin:0 0 8px">Password reset code</h2>
+          <p style="color:#444">Hi {user.full_name or 'there'},</p>
+          <p style="color:#444">Your password reset code is:</p>
+          <p style="font-size:32px;font-weight:bold;letter-spacing:6px;
+                    background:#f3f4f6;padding:16px 24px;border-radius:8px;
+                    text-align:center;color:#111;margin:16px 0">{code}</p>
+          <p style="color:#666">This code expires in {expiry_minutes} minutes.</p>
+          <p style="color:#999;font-size:12px;margin-top:24px">
+            If you didn't request this, ignore this email.
+          </p>
+        </div>
+    """
+
+    text_body = (
+        f"Hi {user.full_name or 'there'},\n\n"
+        f"Your password reset code is: {code}\n"
+        f"It expires in {expiry_minutes} minutes.\n\n"
+        "If you didn't request this, ignore this email."
+    )
 
     try:
-        backend = EmailBackend(
-            host=settings.EMAIL_HOST,
-            port=settings.EMAIL_PORT,
-            username=settings.EMAIL_HOST_USER,
-            password=settings.EMAIL_HOST_PASSWORD,
-            use_tls=settings.EMAIL_USE_TLS,
-            use_ssl=settings.EMAIL_USE_SSL,
-            timeout=settings.EMAIL_TIMEOUT,
-            fail_silently=False,
-        )
-
-        msg = EmailMessage(
-            subject=subject,
-            body=body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[user.email],
-            connection=backend,
-        )
-
-        try:
-            msg.send(fail_silently=False)
-
-        # ---------- classify every known failure ----------
-        except smtplib.SMTPAuthenticationError as e:
-            raise OTPDeliveryError(
-                "smtp_auth_failed",
-                "Could not authenticate with the email server. "
-                "The administrator has been notified.",
-                f"SMTP auth failed: {e}",
-            )
-
-        except smtplib.SMTPSenderRefused as e:
-            raise OTPDeliveryError(
-                "smtp_sender_rejected",
-                "The email server rejected the sender address.",
-                f"Sender refused: {e}",
-            )
-
-        except smtplib.SMTPRecipientsRefused as e:
-            raise OTPDeliveryError(
-                "smtp_recipient_rejected",
-                "That email address was rejected by the mail server.",
-                f"Recipient refused: {e}",
-            )
-
-        except smtplib.SMTPServerDisconnected as e:
-            # Happens when STARTTLS/SSL gets interrupted (AV, proxy,
-            # or port 587 filtered mid-handshake).
-            raise OTPDeliveryError(
-                "smtp_disconnected",
-                "The email server closed the connection unexpectedly. "
-                "Please try again in a moment.",
-                f"Server disconnected: {e}",
-            )
-
-        except smtplib.SMTPConnectError as e:
-            raise OTPDeliveryError(
-                "smtp_unreachable",
-                "Could not reach the email server. "
-                "Please try again in a moment.",
-                f"Connect error: {e}",
-            )
-
-        except (socket.timeout, TimeoutError) as e:
-            raise OTPDeliveryError(
-                "smtp_timeout",
-                "The email server did not respond in time. "
-                "Please try again in a moment.",
-                f"Timeout: {e}",
-            )
-
-        except ssl.SSLError as e:
-            raise OTPDeliveryError(
-                "smtp_tls_failed",
-                "Could not establish a secure connection to the "
-                "email server.",
-                f"SSL error: {e}",
-            )
-
-        except (ConnectionRefusedError, ConnectionResetError, OSError) as e:
-            raise OTPDeliveryError(
-                "smtp_unreachable",
-                "Could not reach the email server. "
-                "Please try again in a moment.",
-                f"Network error: {e}",
-            )
-
-        except smtplib.SMTPException as e:
-            raise OTPDeliveryError(
-                "smtp_generic",
-                "The email server reported an error. "
-                "Please try again in a moment.",
-                f"SMTP exception: {e}",
-            )
-
+        resend.api_key = api_key
+        response = resend.Emails.send({
+            "from": settings.DEFAULT_FROM_EMAIL,
+            "to": user.email,
+            "subject": "Your password reset code",
+            "html": html_body,
+            "text": text_body,
+        })
         logger.info(
-            f"[OTP][{mode.upper()}] Email sent to {user.email}"
+            f"[OTP][RESEND] Sent to {user.email} "
+            f"(id={response.get('id', '?')})"
+        )
+        return
+
+    except Exception as e:
+        err_str = str(e).lower()
+
+        if "401" in err_str or "api key" in err_str or "unauthorized" in err_str:
+            raise OTPDeliveryError(
+                "resend_auth",
+                "Email service misconfigured. Please contact support.",
+                f"Resend auth failed: {e}",
+            )
+        if "422" in err_str or "validation" in err_str:
+            raise OTPDeliveryError(
+                "resend_validation",
+                "Invalid recipient email address.",
+                f"Resend validation error: {e}",
+            )
+        if "429" in err_str or "rate" in err_str:
+            raise OTPDeliveryError(
+                "resend_rate_limit",
+                "Too many emails sent recently. Please try again later.",
+                f"Resend rate limit: {e}",
+            )
+
+        raise OTPDeliveryError(
+            "resend_generic",
+            "Could not send the reset email. Please try again in a moment.",
+            f"Resend error: {e}",
         )
 
-    finally:
-        socket.getaddrinfo = orig_gai
+
+# ============================================================
+# GOOGLE TOKEN VERIFICATION — module-level helpers + retry
+# ============================================================
+_google_request = grequests.Request()
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    """
+    Prefer IPv4 to avoid intermittent WinError 10054 on Windows
+    when Google's cert endpoint is reached over a broken IPv6 route.
+    """
+    if family == 0:
+        try:
+            infos = _orig_getaddrinfo(
+                host, port, socket.AF_INET, type, proto, flags
+            )
+            if infos:
+                return infos
+        except socket.gaierror:
+            pass
+    return _orig_getaddrinfo(host, port, family, type, proto, flags)
+
 
 def _verify_google_token(raw_token: str, max_attempts: int = 3):
     """
@@ -277,7 +234,8 @@ def _verify_google_token(raw_token: str, max_attempts: int = 3):
                 # Network-level failure — retryable
                 last_err = e
                 logger.warning(
-                    f"[Google] transport error (attempt {attempt}/{max_attempts}): {e}"
+                    f"[Google] transport error "
+                    f"(attempt {attempt}/{max_attempts}): {e}"
                 )
                 if attempt < max_attempts:
                     time.sleep(1.5 * attempt)
@@ -289,7 +247,8 @@ def _verify_google_token(raw_token: str, max_attempts: int = 3):
 
     # All retries exhausted
     raise gexceptions.TransportError(
-        f"Google verification failed after {max_attempts} attempts: {last_err}"
+        f"Google verification failed after {max_attempts} attempts: "
+        f"{last_err}"
     )
 
 
@@ -418,7 +377,6 @@ class GoogleAuthView(APIView):
         try:
             info = _verify_google_token(token)
         except gexceptions.TransportError as e:
-            # Network problem — NOT the user's fault. 503 + retryable.
             logger.error(f"[Google] network failure: {e}")
             return Response(
                 {
@@ -431,7 +389,6 @@ class GoogleAuthView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception as e:
-            # Bad/expired token — user needs to retry the flow.
             logger.warning(f"[Google] token verification failed: {e}")
             return error(f"Invalid Google token: {e}")
 
@@ -802,7 +759,11 @@ class SetPasswordView(APIView):
         request.user.set_password(s.validated_data["password"])
         request.user.save(update_fields=["password"])
         return Response({"message": "Password set successfully."})
-        
+
+
+# ============================================================
+# PASSWORD RESET VIA OTP
+# ============================================================
 class RequestPasswordResetView(APIView):
     permission_classes = [AllowAny]
     OTP_EXPIRY_MINUTES = 10
@@ -834,8 +795,6 @@ class RequestPasswordResetView(APIView):
                 send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
 
             except OTPDeliveryError as e:
-                # Log the diagnostic detail, but send a *specific*
-                # user-facing message based on the error code.
                 logger.error(
                     f"[OTP] Delivery failed ({e.code}) for {user.email}: "
                     f"{e.detail}"
@@ -843,7 +802,7 @@ class RequestPasswordResetView(APIView):
                 return Response(
                     {
                         "error": e.user_msg,
-                        "code": e.code,          # frontend can branch on this
+                        "code": e.code,
                     },
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
@@ -854,6 +813,7 @@ class RequestPasswordResetView(APIView):
                 "If that email exists, a reset code has been sent."
             )
         })
+
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]

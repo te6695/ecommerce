@@ -46,7 +46,7 @@ export default function EnsureShipping() {
 
   return (
     <div className="w-full">
-      <h1 className="text-xl font-bold mb-1">Ensure Shipping</h1>
+      <h5 className="text-xl font-bold mb-1">Ensure Shipping</h5>
       <p className="text-xs text-gray-500 mb-4">
         Orders currently in transit. Confirm delivery once they arrive.
       </p>

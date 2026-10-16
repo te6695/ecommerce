@@ -67,7 +67,7 @@ export default function ManageInventory() {
   return (
     <div className="p-4 md:p-6 w-full">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold">Inventory</h1>
+        <h5 className="text-xl font-bold">Inventory</h5>
         <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer">
           <input
             type="checkbox"

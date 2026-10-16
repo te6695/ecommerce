@@ -95,7 +95,7 @@ export default function ManageUsers() {
   return (
     <div className="p-8 max-w-6xl mx-auto">
       <div className="flex items-start justify-between mb-6">
-        <h1 className="text-2xl font-bold">Manage Users</h1>
+        <h5 className="text-2xl font-bold">Manage Users</h5>
         {tab === "staff" && (
           <button
             onClick={() => setShowCreate(true)}

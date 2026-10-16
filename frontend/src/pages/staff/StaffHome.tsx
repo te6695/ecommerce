@@ -137,9 +137,9 @@ export default function StaffHome() {
   return (
     <div className="w-full max-w-6xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold">
+        <h4 className="text-2xl font-bold">
           Welcome, {user?.full_name || user?.email}
-        </h1>
+        </h4>
         <p className="text-gray-500 text-sm">
           {user?.role
             ? `${user.role.replace("_", " ")} dashboard`

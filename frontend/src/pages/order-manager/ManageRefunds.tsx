@@ -96,7 +96,7 @@ export default function ManageRefunds() {
   return (
     <div className="w-full">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold">Refunds</h1>
+        <h5 className="text-xl font-bold">Refunds</h5>
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value as any)}

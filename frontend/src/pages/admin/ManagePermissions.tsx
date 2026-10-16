@@ -155,7 +155,7 @@ export default function ManagePermissions() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">Permissions & Roles</h1>
+      <h4 className="text-2xl font-bold mb-6">Permissions & Roles</h4>
 
       {err && (
         <p className="text-red-600 text-sm bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900 mb-3">

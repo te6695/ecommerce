@@ -48,7 +48,7 @@ export default function ReviewShipping() {
   return (
     <div className="w-full">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold">Review Shipping</h1>
+        <h5 className="text-xl font-bold">Review Shipping</h5>
         <label className="flex items-center gap-2 text-xs">
           Older than
           <select

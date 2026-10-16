@@ -127,7 +127,7 @@ export default function ManageOrders() {
   return (
     <div className="w-full text-sm">
       <div className="flex items-center justify-between mb-3">
-        <h1 className="text-lg font-bold">Customer Orders</h1>
+        <h5 className="text-lg font-bold">Customer Orders</h5>
         <button
           onClick={load}
           className="border rounded px-2.5 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800 dark:border-gray-700 flex items-center gap-1"

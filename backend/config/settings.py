@@ -239,45 +239,33 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 # ------------------------------------------------------------------
-# EMAIL CONFIG
+# EMAIL CONFIG — Resend (HTTPS API), not SMTP
 # ------------------------------------------------------------------
 EMAIL_MODE = os.getenv("EMAIL_MODE", "local").lower()
 
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+
 DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", "AI Store <no-reply@aistore.local>"
+    "DEFAULT_FROM_EMAIL", "AI Store <onboarding@resend.dev>"
 )
 
-# SMTP server + credentials (same var names in local and Render)
-EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "465"))
-EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "True").lower() == "true"
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "False").lower() == "true"
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "30"))
+# Django's mail backend is not used (we call Resend directly),
+# but Django expects this setting to exist. Point it at console.
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-if EMAIL_USE_SSL and EMAIL_USE_TLS:
+# Fail fast if Resend is expected but not configured.
+if EMAIL_MODE in ("local", "production") and not RESEND_API_KEY:
     raise RuntimeError(
-        "EMAIL_USE_SSL and EMAIL_USE_TLS cannot both be True. "
-        "Use 465+SSL, or 587+TLS, not both."
+        f"EMAIL_MODE={EMAIL_MODE} requires RESEND_API_KEY to be set "
+        "in your environment variables."
     )
 
-if EMAIL_MODE == "console":
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-
-elif EMAIL_MODE in ("local", "production"):
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-
-    if not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD:
-        raise RuntimeError(
-            f"EMAIL_MODE={EMAIL_MODE} requires EMAIL_HOST_USER and "
-            "EMAIL_HOST_PASSWORD."
-        )
-else:
+if EMAIL_MODE not in ("local", "production", "console"):
     raise RuntimeError(
         f"Unknown EMAIL_MODE='{EMAIL_MODE}'. "
         "Use 'local', 'production', or 'console'."
     )
+
 # ============================================================
 # GOOGLE OAUTH
 # ============================================================
