@@ -1,10 +1,12 @@
+import base64
 import logging
 import random
 import socket
 import time
 from datetime import timedelta
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
-import resend
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.shortcuts import get_object_or_404
@@ -12,7 +14,9 @@ from django.utils import timezone
 
 from google.auth import exceptions as gexceptions
 from google.oauth2 import id_token
+from google.oauth2.credentials import Credentials
 from google.auth.transport import requests as grequests
+from googleapiclient.discovery import build
 
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -83,7 +87,7 @@ def get_customer_role():
 
 
 # ============================================================
-# OTP EMAIL — via Resend (HTTPS)
+# OTP EMAIL — via Gmail API (HTTPS)
 # ============================================================
 class OTPDeliveryError(Exception):
     """
@@ -97,26 +101,64 @@ class OTPDeliveryError(Exception):
         self.detail = detail          # for logs only
 
 
+def _gmail_service():
+    """
+    Build a Gmail API service client from the stored refresh token.
+    Uses HTTPS (port 443) — works on Windows, Linux, Render, anywhere.
+    """
+    creds = Credentials(
+        token=None,
+        refresh_token=settings.GOOGLE_REFRESH_TOKEN,
+        client_id=settings.GOOGLE_CLIENT_ID,
+        client_secret=settings.GOOGLE_CLIENT_SECRET,
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=["https://www.googleapis.com/auth/gmail.send"],
+    )
+    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+
 def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
     """
-    Send OTP via Resend (HTTPS, port 443). Works on Windows, Linux,
-    Render, Vercel — anywhere with internet.
+    Send the OTP via the Gmail API (HTTPS).
+    Raises OTPDeliveryError with a specific code on failure.
     """
     mode = getattr(settings, "EMAIL_MODE", "local").lower()
 
-    # --- console mode: print to terminal, don't call Resend ---
+    # --- console mode: print to terminal, don't call Gmail ---
     if mode == "console":
         print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
         logger.info(f"[OTP][CONSOLE] {user.email} → {code}")
         return
 
-    api_key = getattr(settings, "RESEND_API_KEY", "")
-    if not api_key:
-        raise OTPDeliveryError(
-            "no_api_key",
-            "Email delivery is not configured. Please contact support.",
-            "RESEND_API_KEY is empty",
+    # --- sanity check: credentials must be present ---
+    missing = [
+        name for name in (
+            "GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_SECRET",
+            "GOOGLE_REFRESH_TOKEN",
+            "GOOGLE_SENDER_EMAIL",
         )
+        if not getattr(settings, name, None)
+    ]
+    if missing:
+        raise OTPDeliveryError(
+            "no_credentials",
+            "Email delivery is not configured. Please contact support.",
+            f"Missing settings: {', '.join(missing)}",
+        )
+
+    # --- build the MIME message ---
+    msg = MIMEMultipart("alternative")
+    msg["To"] = user.email
+    msg["From"] = settings.GOOGLE_SENDER_EMAIL
+    msg["Subject"] = "Your password reset code"
+
+    text_body = (
+        f"Hi {user.full_name or 'there'},\n\n"
+        f"Your password reset code is: {code}\n"
+        f"It expires in {expiry_minutes} minutes.\n\n"
+        "If you didn't request this, ignore this email."
+    )
 
     html_body = f"""
         <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
@@ -133,54 +175,52 @@ def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
         </div>
     """
 
-    text_body = (
-        f"Hi {user.full_name or 'there'},\n\n"
-        f"Your password reset code is: {code}\n"
-        f"It expires in {expiry_minutes} minutes.\n\n"
-        "If you didn't request this, ignore this email."
-    )
+    msg.attach(MIMEText(text_body, "plain"))
+    msg.attach(MIMEText(html_body, "html"))
 
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
+
+    # --- send via Gmail API ---
     try:
-        resend.api_key = api_key
-        response = resend.Emails.send({
-            "from": settings.DEFAULT_FROM_EMAIL,
-            "to": user.email,
-            "subject": "Your password reset code",
-            "html": html_body,
-            "text": text_body,
-        })
-        logger.info(
-            f"[OTP][RESEND] Sent to {user.email} "
-            f"(id={response.get('id', '?')})"
-        )
+        service = _gmail_service()
+        service.users().messages().send(
+            userId="me", body={"raw": raw}
+        ).execute()
+        logger.info(f"[OTP][GMAIL_API] Sent to {user.email}")
         return
 
     except Exception as e:
         err_str = str(e).lower()
 
-        if "401" in err_str or "api key" in err_str or "unauthorized" in err_str:
+        if "invalid_grant" in err_str:
             raise OTPDeliveryError(
-                "resend_auth",
-                "Email service misconfigured. Please contact support.",
-                f"Resend auth failed: {e}",
+                "gmail_invalid_grant",
+                "Email service needs re-authentication. Please contact support.",
+                f"Refresh token invalid or revoked: {e}",
             )
-        if "422" in err_str or "validation" in err_str:
+        if "insufficient" in err_str or "forbidden" in err_str or "403" in err_str:
             raise OTPDeliveryError(
-                "resend_validation",
-                "Invalid recipient email address.",
-                f"Resend validation error: {e}",
+                "gmail_forbidden",
+                "Email service is not authorized to send. Please contact support.",
+                f"Gmail API forbidden: {e}",
             )
-        if "429" in err_str or "rate" in err_str:
+        if "quota" in err_str or "rate" in err_str or "429" in err_str:
             raise OTPDeliveryError(
-                "resend_rate_limit",
+                "gmail_rate_limit",
                 "Too many emails sent recently. Please try again later.",
-                f"Resend rate limit: {e}",
+                f"Gmail rate limit: {e}",
+            )
+        if "invalid to" in err_str or "invalid recipient" in err_str:
+            raise OTPDeliveryError(
+                "gmail_recipient",
+                "Invalid recipient email address.",
+                f"Gmail recipient error: {e}",
             )
 
         raise OTPDeliveryError(
-            "resend_generic",
+            "gmail_generic",
             "Could not send the reset email. Please try again in a moment.",
-            f"Resend error: {e}",
+            f"Gmail API error: {e}",
         )
 
 
@@ -211,14 +251,9 @@ def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 def _verify_google_token(raw_token: str, max_attempts: int = 3):
     """
     Verify a Google ID token with retries on transient network errors.
-
-    Raises:
-        gexceptions.TransportError → if all retries fail (network problem)
-        ValueError / GoogleAuthError → if the token itself is invalid
     """
     last_err = None
 
-    # Temporarily prefer IPv4 for the duration of the verification
     original = socket.getaddrinfo
     socket.getaddrinfo = _ipv4_first_getaddrinfo
     try:
@@ -231,7 +266,6 @@ def _verify_google_token(raw_token: str, max_attempts: int = 3):
                     clock_skew_in_seconds=10,
                 )
             except gexceptions.TransportError as e:
-                # Network-level failure — retryable
                 last_err = e
                 logger.warning(
                     f"[Google] transport error "
@@ -240,12 +274,10 @@ def _verify_google_token(raw_token: str, max_attempts: int = 3):
                 if attempt < max_attempts:
                     time.sleep(1.5 * attempt)
             except (ValueError, gexceptions.GoogleAuthError):
-                # Token is bad — do NOT retry; re-raise to caller
                 raise
     finally:
         socket.getaddrinfo = original
 
-    # All retries exhausted
     raise gexceptions.TransportError(
         f"Google verification failed after {max_attempts} attempts: "
         f"{last_err}"
@@ -361,12 +393,6 @@ class ChangePasswordView(APIView):
 # GOOGLE AUTH
 # ============================================================
 class GoogleAuthView(APIView):
-    """
-    Verifies a Google ID token and logs the user in.
-      - New email            → create customer
-      - Existing customer    → link Google ID, log in
-      - Existing staff/admin → refuse (use password)
-    """
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -410,7 +436,6 @@ class GoogleAuthView(APIView):
         customer_role = get_customer_role()
         user = User.objects.filter(email__iexact=email).first()
 
-        # ---------- New user ----------
         if user is None:
             try:
                 user = User.objects.create_user(
@@ -425,8 +450,6 @@ class GoogleAuthView(APIView):
             except Exception as e:
                 logger.exception("[Google] failed to create user")
                 return error(f"Could not create account: {e}", 500)
-
-        # ---------- Existing user ----------
         else:
             if user.role and user.role.name != "customer":
                 return error(
@@ -807,7 +830,6 @@ class RequestPasswordResetView(APIView):
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
 
-        # Success OR unknown email → same generic response
         return Response({
             "message": (
                 "If that email exists, a reset code has been sent."

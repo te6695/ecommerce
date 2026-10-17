@@ -239,26 +239,31 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 # ------------------------------------------------------------------
-# EMAIL CONFIG — Resend (HTTPS API), not SMTP
+# EMAIL CONFIG — Gmail API (HTTPS), not SMTP
 # ------------------------------------------------------------------
 EMAIL_MODE = os.getenv("EMAIL_MODE", "local").lower()
 
-RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
+GOOGLE_REFRESH_TOKEN = os.getenv("GOOGLE_REFRESH_TOKEN", "")
+GOOGLE_SENDER_EMAIL = os.getenv("GOOGLE_SENDER_EMAIL", "")
 
-DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", "AI Store <onboarding@resend.dev>"
-)
-
-# Django's mail backend is not used (we call Resend directly),
-# but Django expects this setting to exist. Point it at console.
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-# Fail fast if Resend is expected but not configured.
-if EMAIL_MODE in ("local", "production") and not RESEND_API_KEY:
-    raise RuntimeError(
-        f"EMAIL_MODE={EMAIL_MODE} requires RESEND_API_KEY to be set "
-        "in your environment variables."
-    )
+if EMAIL_MODE in ("local", "production"):
+    missing = [
+        n for n in (
+            "GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_SECRET",
+            "GOOGLE_REFRESH_TOKEN",
+            "GOOGLE_SENDER_EMAIL",
+        )
+        if not os.getenv(n)
+    ]
+    if missing:
+        raise RuntimeError(
+            f"EMAIL_MODE={EMAIL_MODE} requires: {', '.join(missing)}"
+        )
 
 if EMAIL_MODE not in ("local", "production", "console"):
     raise RuntimeError(
