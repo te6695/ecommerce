@@ -155,11 +155,11 @@ export default function ManagePermissions() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      <h4 className="text-2xl font-bold mb-6">Permissions & Roles</h4>
+      <h4 className="text-2xl font-bold mb-6">Permissions</h4>
 
       {err && (
-        <p className="text-red-600 text-sm bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900 mb-3">
-          {err}
+        <p className="text-yellow-600 text-sm bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900 mb-3">
+          These are not removable permissions!
         </p>
       )}
       {success && (
@@ -202,8 +202,7 @@ export default function ManagePermissions() {
             )}
           </ul>
         </aside>
-
-        {/* ---- Permission editor ---- */}
+      
         <main>
           {!selected ? (
             <p className="text-gray-500 py-12 text-center">
@@ -213,11 +212,7 @@ export default function ManagePermissions() {
             <>
               <div className="mb-4">
                 <h2 className="text-lg font-semibold">{selected.email}</h2>
-                <p className="text-sm text-gray-500">Role: {selected.role}</p>
-                <p className="text-xs text-gray-400 mt-1">
-                  <b>Checked</b> = granted. <b>Unchecked</b> = denied.{" "}
-                  <b>reset</b> removes the override and restores role default.
-                </p>
+                
               </div>
 
               {sortedCategories.map((cat) => (

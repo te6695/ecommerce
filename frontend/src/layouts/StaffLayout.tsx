@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { usePermissions } from "../hooks/usePermissions";
+import { usePermissions } from "../hooks/usePermissions"; // <-- Add this
 import { useTheme } from "../context/ThemeContext";
 
 import {
@@ -32,52 +32,45 @@ type Item = {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  /** Visibility is driven solely by this permission code.
-   *  If undefined, the item is visible to all staff. */
   perm?: string;
 };
 
 const ALL_ITEMS: Item[] = [
-  // ----- All staff -----
   { to: "/staff/dashboard", label: "Dashboard", icon: LayoutDashboard },
-
-  // ----- Admin -----
   { to: "/staff/users", label: "Manage Users", icon: Users, perm: "manage_users" },
   { to: "/staff/permissions", label: "Permissions & Roles", icon: Key, perm: "manage_permissions" },
   { to: "/staff/appeals", label: "Appeals", icon: Mail, perm: "block_customer" },
   { to: "/staff/settings", label: "System Settings", icon: Settings, perm: "manage_system_settings" },
-
-  // ----- Store -----
+  
   { to: "/staff/categories", label: "Categories", icon: FolderOpen, perm: "manage_categories" },
   { to: "/staff/products", label: "Products", icon: Package, perm: "manage_products" },
   { to: "/staff/inventory", label: "Inventory", icon: Tag, perm: "manage_inventory" },
   { to: "/staff/supplier", label: "Supplier API", icon: Truck, perm: "buy_via_supplier_api" },
 
-  // ----- Orders -----
   { to: "/staff/orders", label: "Customer Orders", icon: Receipt, perm: "manage_orders" },
   { to: "/staff/refunds", label: "Refunds", icon: CircleDollarSign, perm: "manage_refunds" },
   { to: "/staff/chats", label: "Chat Queue", icon: MessageSquare, perm: "manage_refunds" },
-  { to: "/staff/shipping/review", label: "Review Shipping", icon: Clock, perm: "manage_orders" },
-  { to: "/staff/shipping/ensure", label: "Ensure Shipping", icon: CheckCircle, perm: "manage_orders" },
+  { to: "/staff/shipping/review", label: "Review Shipping Delay", icon: Clock, perm: "manage_orders" },
+  { to: "/staff/shipping/ensure", label: "Ensure Shipping Success", icon: CheckCircle, perm: "manage_orders" },
 
-  // ----- Shared -----
-  { to: "/staff/reports", label: "Reports", icon: TrendingUp, perm: "view_reports" },
+  { to: "/staff/reports", label: "View reports", icon: TrendingUp, perm: "view_reports" },
 ];
 
 export default function StaffLayout() {
   const { user, logout } = useAuth();
-  const { hasPerm } = usePermissions();
+  const { hasPerm } = usePermissions(); // <-- Add this
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const role = user?.role || "";
+  const email = user?.email || "";
 
-  // Permission-driven filter. No role checks — grants and denies
-  // from admin overrides are reflected instantly.
+  // 🔴 FIX: Rely purely on effective permissions (hasPerm).
+  // If it's checked for them (whether by role or grant), they see it.
   const items = ALL_ITEMS.filter((it) => {
-    if (!it.perm) return true;
+    if (!it.perm) return true; // Dashboard is always visible
     return hasPerm(it.perm);
   });
 
@@ -98,6 +91,7 @@ export default function StaffLayout() {
                 <Wrench className="w-5 h-5 text-amber-500" /> Shop Admin
               </Link>
               <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
+                <span className="font-medium">{email}</span> <br />
                 Role: <span className="font-medium">{role}</span>
               </p>
             </div>

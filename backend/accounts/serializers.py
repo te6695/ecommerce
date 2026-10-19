@@ -10,7 +10,7 @@ from django.core.mail import send_mail
 from django.conf import settings
 User = get_user_model()
 
-ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager"]
+ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager","supplier"]
 
 
 # ============================================================
@@ -98,7 +98,8 @@ class ChangePasswordSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
     effective_permissions = serializers.SerializerMethodField()
-    role_default_permissions = serializers.SerializerMethodField()   # ← new
+    role_default_permissions = serializers.SerializerMethodField()
+    explicit_grants = serializers.SerializerMethodField()   # <-- NEW
 
     class Meta:
         model = User
@@ -107,7 +108,8 @@ class UserSerializer(serializers.ModelSerializer):
             "role", "is_profile_complete", "is_blocked", "block_reason",
             "must_change_password",
             "effective_permissions",
-            "role_default_permissions",   # ← include
+            "role_default_permissions",
+            "explicit_grants",   # <-- NEW
             "is_google_user",
         ]
 
@@ -117,12 +119,19 @@ class UserSerializer(serializers.ModelSerializer):
     def get_effective_permissions(self, obj):
         return obj.get_effective_permissions()
 
-    def get_role_default_permissions(self, obj):   # ← new
+    def get_role_default_permissions(self, obj):
         if not obj.role:
             return []
         return obj.role.default_permissions or []
 
-
+    def get_explicit_grants(self, obj):
+        """Returns only the permissions explicitly granted via a checkbox (override)."""
+        defaults = set(obj.role.default_permissions or []) if obj.role else set()
+        return [
+            ov.permission_code
+            for ov in obj.permission_overrides.all()
+            if ov.granted and ov.permission_code not in defaults
+        ]
 # ============================================================
 # ADMIN: CREATE MANAGER
 # ============================================================

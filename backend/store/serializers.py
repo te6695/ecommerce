@@ -37,7 +37,7 @@ class ProductListSerializer(serializers.ModelSerializer):
         model = Product
         fields = [
             "id", "name", "slug", "price", "discount_price", "current_price",
-            "category", "category_slug", "brand",
+            "category", "category_slug", "brand", "tags", 
             "primary_image", "average_rating", "stock",
         ]
 
@@ -55,8 +55,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     def get_stock(self, obj):
         inv = getattr(obj, "inventory", None)
         return inv.stock if inv else 0
-
-
+        
 class ProductDetailSerializer(ProductListSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
     description = serializers.CharField()

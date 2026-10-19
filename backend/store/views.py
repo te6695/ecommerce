@@ -7,11 +7,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, Avg, Count
 from django.shortcuts import get_object_or_404
-
+import requests
 from .models import (
     Category, Product, ProductImage, Inventory, Review,
     Cart, CartItem, Order, OrderItem, Refund,
-    ChatThread, ChatMessage,
+    ChatThread, ChatMessage,ProductView
 )
 from .serializers import (
     CategorySerializer, CategoryWriteSerializer,
@@ -107,16 +107,19 @@ class ProductDetailView(APIView):
 
     def get(self, request, slug):
         try:
-            product = Product.objects.select_related(
-                "category"
-            ).prefetch_related("images", "reviews__user").get(slug=slug, is_active=True)
+            product = Product.objects.select_related("category").prefetch_related("images", "reviews__user").get(slug=slug, is_active=True)
         except Product.DoesNotExist:
             return Response({"error": "Product not found."}, status=404)
 
+        # ---- LOG THE VIEW (Browsing History) ----
+        if request.user.is_authenticated:
+            # Prevent spamming by only logging if not viewed in the last 10 mins
+            last_view = ProductView.objects.filter(user=request.user, product=product).first()
+            if not last_view or (timezone.now() - last_view.viewed_at).seconds > 600:
+                ProductView.objects.create(user=request.user, product=product)
+
         data = ProductDetailSerializer(product, context={"request": request}).data
-        data["reviews"] = ReviewSerializer(
-            product.reviews.all(), many=True
-        ).data
+        data["reviews"] = ReviewSerializer(product.reviews.all(), many=True).data
         return Response(data)
 
 
@@ -1116,3 +1119,93 @@ class RefundChatReopenView(APIView):
         return Response(
             ChatThreadSerializer(thread, context={"request": request}).data
         )
+class RecommendationProxyView(APIView):
+    """Calls the FastAPI service to get recommendations."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        # Pass the user's ID to the AI engine
+        user_id = request.user.id
+        ai_url = f"{settings.AI_ENGINE_URL}/api/v1/recommendations?user_id={user_id}"
+        
+        try:
+            res = requests.get(ai_url, timeout=5)
+            res.raise_for_status()
+            data = res.json()
+            rec_ids = data.get("recommendations", [])
+        except Exception as e:
+            # Fallback if AI engine is down: Top-rated products
+            print(f"AI Engine error: {e}")
+            fallback = Product.objects.filter(is_active=True).order_by("-reviews__rating")[:8]
+            rec_ids = [str(p.id) for p in fallback]
+
+        # Fetch full product details for the recommended IDs
+        products = Product.objects.filter(id__in=rec_ids, is_active=True)
+        
+        # Serialize and return
+        return Response(
+            ProductListSerializer(products, many=True, context={"request": request}).data
+        )
+class OrdersByUserView(APIView):
+    """
+    Internal endpoint used by the AI engine to read a user's order history.
+    Protect it with a shared secret or leave open for local dev.
+    """
+    permission_classes = [AllowAny]  # tighten in production
+
+    def get(self, request):
+        user_id = request.query_params.get("user_id")
+        if not user_id:
+            return Response({"error": "user_id required"}, status=400)
+
+        qs = (
+            Order.objects.filter(user_id=user_id)
+            .prefetch_related("items")
+            .order_by("-created_at")[:50]
+        )
+
+        data = []
+        for o in qs:
+            data.append({
+                "id": str(o.id),
+                "status": o.status,
+                "items": [
+                    {
+                        "product": str(item.product_id) if item.product_id else None,
+                        "product_name": item.product_name,
+                        "quantity": item.quantity,
+                    }
+                    for item in o.items.all()
+                ],
+            })
+        return Response(data)
+
+from .models import Order, OrderItem, ProductView
+
+class AIUserDataView(APIView):
+    """Internal endpoint for the AI engine to fetch user behavior."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        user_id = request.query_params.get("user_id")
+        if not user_id:
+            return Response({"error": "user_id required"}, status=400)
+
+        # 1. Purchase History (based on OrderItems)
+        purchased_ids = list(
+            OrderItem.objects.filter(order__user_id=user_id)
+            .values_list("product_id", flat=True)
+        )
+
+        # 2. Browsing History (based on ProductViews)
+        viewed_ids = list(
+            ProductView.objects.filter(user_id=user_id)
+            .order_by("-viewed_at")
+            .values_list("product_id", flat=True)
+            .distinct()[:20]
+        )
+
+        return Response({
+            "purchases": [str(pid) for pid in purchased_ids if pid],
+            "views": [str(pid) for pid in viewed_ids if pid],
+        })

@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import {
+  Lock,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Eye,
+  EyeOff,
+} from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
@@ -11,6 +18,11 @@ export default function ChangePassword() {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+
+  const [showOld, setShowOld] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+
   const [err, setErr] = useState("");
   const [success, setSuccess] = useState("");
   const [saving, setSaving] = useState(false);
@@ -36,12 +48,10 @@ export default function ChangePassword() {
         new_password: newPassword,
       });
 
-      // Refresh the user so must_change_password flips to false
       await refreshMe();
 
       setSuccess("Password changed. Redirecting…");
 
-      // Small delay so the user sees the success message, then navigate
       setTimeout(() => {
         if (!user) {
           navigate("/login");
@@ -64,7 +74,6 @@ export default function ChangePassword() {
     }
   };
 
-  // Guard: if somehow the user has no token, bounce to login
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4">
@@ -105,55 +114,29 @@ export default function ChangePassword() {
         )}
 
         <form onSubmit={onSubmit} className="space-y-4">
-          <label className="block">
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Current password
-            </span>
-            <div className="relative mt-1">
-              <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-              <input
-                type="password"
-                value={oldPassword}
-                onChange={(e) => setOldPassword(e.target.value)}
-                required
-                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
-              />
-            </div>
-          </label>
-
-          <label className="block">
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              New password
-            </span>
-            <div className="relative mt-1">
-              <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-                minLength={6}
-                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
-              />
-            </div>
-          </label>
-
-          <label className="block">
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Confirm new password
-            </span>
-            <div className="relative mt-1">
-              <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-                minLength={6}
-                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
-              />
-            </div>
-          </label>
+          <PasswordField
+            label="Current password"
+            value={oldPassword}
+            onChange={setOldPassword}
+            show={showOld}
+            onToggle={() => setShowOld((v) => !v)}
+          />
+          <PasswordField
+            label="New password"
+            value={newPassword}
+            onChange={setNewPassword}
+            show={showNew}
+            onToggle={() => setShowNew((v) => !v)}
+            minLength={6}
+          />
+          <PasswordField
+            label="Confirm new password"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            show={showConfirm}
+            onToggle={() => setShowConfirm((v) => !v)}
+            minLength={6}
+          />
 
           <button
             type="submit"
@@ -181,5 +164,52 @@ export default function ChangePassword() {
         </button>
       </div>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Reusable password field with show/hide                              */
+/* ------------------------------------------------------------------ */
+function PasswordField({
+  label,
+  value,
+  onChange,
+  show,
+  onToggle,
+  minLength,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  show: boolean;
+  onToggle: () => void;
+  minLength?: number;
+}) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+        {label}
+      </span>
+      <div className="relative mt-1">
+        <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+        <input
+          type={show ? "text" : "password"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          required
+          minLength={minLength}
+          className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-10 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+        />
+        <button
+          type="button"
+          onClick={onToggle}
+          className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+          title={show ? "Hide password" : "Show password"}
+          aria-label={show ? "Hide password" : "Show password"}
+        >
+          {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        </button>
+      </div>
+    </label>
   );
 }

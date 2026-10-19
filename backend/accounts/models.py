@@ -19,14 +19,15 @@ class Role(models.Model):
         ("store_manager", "Store Manager"),
         ("order_manager", "Order Manager"),
         ("admin", "Admin"),
+        ("supplier","Supplier")
     ]
 
-    name = models.CharField(max_length=50, choices=ROLE_CHOICES, unique=True)
+    name = models.TextField(max_length=50, unique=True)
     description = models.TextField(blank=True)
 
     # List of permission codes granted by default.
     # Example: ["manage_products", "manage_inventory", "view_reports"]
-    default_permissions = models.JSONField(default=list)
+    default_permissions = models.JSONField(default=list, blank=True)
 
     # System roles cannot be deleted from the admin UI
     is_system_role = models.BooleanField(default=True)
@@ -37,8 +38,7 @@ class Role(models.Model):
         ordering = ["name"]
 
     def __str__(self):
-        return self.get_name_display()
-
+        return self.name   # <-- ADD THIS LINE
 
 # ============================================================
 # USER MANAGER
@@ -67,7 +67,13 @@ class UserManager(BaseUserManager):
             name="admin",
             defaults={
                 "description": "Full system access",
-                "default_permissions": ["*"],
+                "default_permissions": [
+                    "manage_users",
+                    "manage_permissions",
+                    "block_customer",
+                    "manage_system_settings",
+                    "view_reports"
+                ],
                 "is_system_role": True,
             },
         )
@@ -134,28 +140,22 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return f"{self.email} [{self.role.name if self.role else 'no role'}]"
 
-    # ------------------------------------------------------------
-    # PERMISSION LOGIC (the flexible part)
-    # ------------------------------------------------------------
     def has_perm_code(self, perm_code: str) -> bool:
-        """
-        Priority:
-          1. Superuser → always allowed
-          2. Per-user override wins (grant OR deny)
-          3. Role defaults
-        """
+        # 1. Superuser → always allowed
         if self.is_superuser:
             return True
 
+        # 2. Per-user override wins (grant OR deny)
         override = self.permission_overrides.filter(
             permission_code=perm_code
         ).first()
         if override is not None:
             return override.granted
 
+        # 3. Role defaults
         if self.role:
             defaults = self.role.default_permissions or []
-            if "*" in defaults or perm_code in defaults:
+            if perm_code in defaults:
                 return True
 
         return False

@@ -40,41 +40,40 @@ export default function Blocked() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4 py-4">
-      <div className="bg-white p-5 rounded-xl shadow border border-gray-200 w-full max-w-md">
-        
-        {/* Compact Header Block */}
-        <h1 className="text-xl font-extrabold text-red-600 text-center tracking-tight mb-2">
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-4 transition-colors">
+      <div className="bg-white dark:bg-gray-900 p-5 rounded-xl shadow border border-gray-200 dark:border-gray-800 w-full max-w-md transition-colors">
+
+        <h1 className="text-xl font-extrabold text-red-600 dark:text-red-400 text-center tracking-tight mb-2">
           Your account is blocked
         </h1>
 
-        {/* Shrunk Info Box */}
-        <div className="bg-gray-50 p-3 rounded-lg border border-gray-200 mb-3 space-y-1 text-xs">
-          <p className="text-gray-800">
-            <span className="font-bold text-gray-900">Reason:</span> {reason}
+        <div className="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-800 mb-3 space-y-1 text-xs">
+          <p className="text-gray-800 dark:text-gray-200">
+            <span className="font-bold text-gray-900 dark:text-gray-100">Reason:</span> {reason}
           </p>
-          <p className="text-gray-600 leading-normal">
+          <p className="text-gray-600 dark:text-gray-400 leading-normal">
             To appeal, send a message with a supporting document (national ID,
             passport, license). Our admin will review it at{" "}
-            <span className="font-semibold text-blue-600 underline">{supportEmail}</span>.
+            <span className="font-semibold text-blue-600 dark:text-blue-400 underline">
+              {supportEmail}
+            </span>.
           </p>
         </div>
 
         {sent ? (
-          <div className="bg-green-50 border border-green-200 text-green-800 p-3 rounded-lg text-xs font-medium flex items-center gap-2">
+          <div className="bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 text-green-800 dark:text-green-300 p-3 rounded-lg text-xs font-medium flex items-center gap-2">
             ✔ Your appeal has been sent. Please wait for admin approval.
           </div>
         ) : (
           <form onSubmit={onSubmit} className="space-y-3">
             {err && (
-              <p className="text-red-600 text-xs bg-red-50 p-2 rounded-lg border border-red-200 font-medium">
+              <p className="text-red-600 dark:text-red-400 text-xs bg-red-50 dark:bg-red-950/40 p-2 rounded-lg border border-red-200 dark:border-red-900 font-medium">
                 {err}
               </p>
             )}
 
-            {/* Email Field Wrapper */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-0.5">
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
                 Your email
               </label>
               <input
@@ -83,13 +82,12 @@ export default function Blocked() {
                 placeholder="Enter your registration email"
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition"
+                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg px-3 py-1.5 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition"
               />
             </div>
 
-            {/* Message Block Wrapper - Shrunk from rows={4} to rows={2} */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-0.5">
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
                 Message to admin
               </label>
               <textarea
@@ -98,24 +96,22 @@ export default function Blocked() {
                 onChange={(e) => setMessage(e.target.value)}
                 required
                 rows={2}
-                className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition resize-none"
+                className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg px-3 py-1.5 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition resize-none"
               />
             </div>
 
-            {/* Styled File Upload Interface */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-0.5">
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
                 Supporting document
               </label>
               <input
                 type="file"
                 accept="image/*,.pdf"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200 file:cursor-pointer transition"
+                className="w-full text-xs text-gray-500 dark:text-gray-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-gray-100 dark:file:bg-gray-800 file:text-gray-700 dark:file:text-gray-200 hover:file:bg-gray-200 dark:hover:file:bg-gray-700 file:cursor-pointer transition"
               />
             </div>
 
-            {/* Compact Submit Button Node */}
             <button
               type="submit"
               disabled={loading}
@@ -126,16 +122,14 @@ export default function Blocked() {
           </form>
         )}
 
-        {/* Tight Navigation Footer Element */}
-        <div className="mt-4 flex justify-center border-t border-gray-100 pt-3">
+        <div className="mt-4 flex justify-center border-t border-gray-100 dark:border-gray-800 pt-3">
           <button
             onClick={() => navigate("/login")}
-            className="flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-blue-600 hover:underline transition"
+            className="flex items-center gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition"
           >
             ← Back to login
           </button>
         </div>
-
       </div>
     </div>
   );

@@ -59,4 +59,8 @@ urlpatterns = [
     path(
     "refunds/<uuid:refund_id>/chat/close/",views.RefundChatCloseView.as_view()),
     path("refunds/<uuid:refund_id>/chat/reopen/",views.RefundChatReopenView.as_view()),
+    # recommendation
+    path("recommendations/", views.RecommendationProxyView.as_view()),
+    path("orders/by-user/", views.OrdersByUserView.as_view()),
+    path("ai/user-data/", views.AIUserDataView.as_view())
 ]

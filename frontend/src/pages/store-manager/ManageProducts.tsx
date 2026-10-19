@@ -40,7 +40,7 @@ export default function ManageProducts() {
   const page = parseInt(params.get("page") || "1", 10);
   const categoryFilter = params.get("category") || "";
   const searchFilter = params.get("search") || "";
-  const pageSize = 20;  // ↑ from 15 — fits more since rows are smaller
+  const pageSize = 20;
 
   const [form, setForm] = useState({
     name: "",
@@ -140,7 +140,6 @@ export default function ManageProducts() {
     e.preventDefault();
     setErr("");
 
-    // ✅ VALIDATION: discount_price <= price
     if (form.discount_price) {
       const price = parseFloat(form.price);
       const discount = parseFloat(form.discount_price);
@@ -227,14 +226,10 @@ export default function ManageProducts() {
     if (!confirm("Remove this image? This cannot be undone.")) return;
 
     try {
-      // 1. Delete on the backend
       await api.delete(
         `/store/products/manage/${editing.id}/images/${imageId}/`
       );
-
       const { data } = await api.get(`/store/products/${editing.slug}/`);
-
-      // 3. Update editing state — this also updates `editing.images`
       setEditing(data);
     } catch (e: any) {
       setErr(e.response?.data?.error || "Could not remove image.");
@@ -247,7 +242,6 @@ export default function ManageProducts() {
       {/* ---------- TOOLBAR ---------- */}
       <div className="pb-3 border-b border-gray-200 dark:border-gray-800 shrink-0">
         <div className="flex flex-col gap-2">
-          {/* Row 1 */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h4 className="text-lg font-bold">Products</h4>
@@ -266,7 +260,6 @@ export default function ManageProducts() {
             </button>
           </div>
 
-          {/* Row 2: Search + Categories */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px] max-w-xs">
               <Search
@@ -286,8 +279,8 @@ export default function ManageProducts() {
               <button
                 onClick={() => updateParam("category", "")}
                 className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${!categoryFilter
-                    ? "bg-blue-600 text-white"
-                    : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
+                  ? "bg-blue-600 text-white"
+                  : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
                   }`}
               >
                 All
@@ -297,8 +290,8 @@ export default function ManageProducts() {
                   key={c.id}
                   onClick={() => updateParam("category", c.slug)}
                   className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${categoryFilter === c.slug
-                      ? "bg-blue-600 text-white"
-                      : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
+                    ? "bg-blue-600 text-white"
+                    : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
                     }`}
                 >
                   {c.name}
@@ -353,7 +346,6 @@ export default function ManageProducts() {
                       key={p.id}
                       className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
                     >
-                      {/* ✅ Numbering — continuous across pages */}
                       <td className="p-2 text-center text-gray-500 text-[11px] font-mono">
                         {(page - 1) * pageSize + idx + 1}
                       </td>
@@ -388,13 +380,20 @@ export default function ManageProducts() {
                         </span>
                       </td>
 
+                      {/* ✅ FIXED: Bold = discounted (current) price. Strikethrough = original price. */}
                       <td className="p-2 text-right">
-                        <div className="font-medium text-gray-900 dark:text-gray-100">
-                          {p.price}
-                        </div>
-                        {p.discount_price && (
-                          <div className="text-[10px] text-red-500 line-through">
-                            {p.discount_price}
+                        {p.discount_price ? (
+                          <>
+                            <div className="font-medium text-gray-900 dark:text-gray-100">
+                              {p.discount_price}
+                            </div>
+                            <div className="text-[10px] text-gray-500 line-through">
+                              {p.price}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="font-medium text-gray-900 dark:text-gray-100">
+                            {p.price}
                           </div>
                         )}
                       </td>
@@ -402,10 +401,10 @@ export default function ManageProducts() {
                       <td className="p-2 text-right">
                         <span
                           className={`inline-flex items-center justify-center min-w-[1.75rem] px-1.5 py-0.5 rounded text-[11px] font-bold ${p.stock === 0
-                              ? "bg-red-100 text-red-700"
-                              : p.stock < 10
-                                ? "bg-yellow-100 text-yellow-700"
-                                : "bg-green-100 text-green-700"
+                            ? "bg-red-100 text-red-700"
+                            : p.stock < 10
+                              ? "bg-yellow-100 text-yellow-700"
+                              : "bg-green-100 text-green-700"
                             }`}
                         >
                           {p.stock}
@@ -433,7 +432,6 @@ export default function ManageProducts() {
             </div>
           )}
 
-          {/* PAGINATION */}
           {!loading && totalPages > 1 && (
             <div className="flex items-center justify-between pt-3 pb-1 shrink-0">
               <span className="text-[11px] text-gray-500">
@@ -600,7 +598,6 @@ export default function ManageProducts() {
                               alt="product"
                               className="w-full h-full object-cover rounded border border-gray-200 dark:border-gray-700"
                               onError={(e) => {
-                                // Show a placeholder if the URL is broken (orphaned Cloudinary file)
                                 (e.target as HTMLImageElement).src =
                                   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23f3f4f6'/%3E%3Ctext x='50%25' y='50%25' font-size='10' text-anchor='middle' dy='.3em' fill='%23999'%3ENo image%3C/text%3E%3C/svg%3E";
                               }}

@@ -623,8 +623,8 @@ class AccountAppealView(APIView):
         message = (request.data.get("message") or "").strip()
         document = request.FILES.get("document")
 
-        if not email or not message:
-            return error("Email and message are required.")
+        if not email or not message or not document:
+            return error("All fields are required.")
 
         user = User.objects.filter(email__iexact=email).first()
 
@@ -662,8 +662,6 @@ class AdminAppealListView(APIView):
                 qs, many=True, context={"request": request}
             ).data
         )
-
-
 class AdminAppealReviewView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
@@ -693,8 +691,6 @@ class AdminAppealReviewView(APIView):
                 appeal, context={"request": request}
             ).data
         )
-
-
 class AdminPendingAppealCountView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
@@ -702,8 +698,6 @@ class AdminPendingAppealCountView(APIView):
     def get(self, request):
         count = AccountAppeal.objects.filter(status="pending").count()
         return Response({"pending": count})
-
-
 class ProfileUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -762,8 +756,6 @@ class ProfileUpdateView(APIView):
             "locked_fields": locked_fields,
             "user": UserSerializer(user).data,
         })
-
-
 # ============================================================
 # SET PASSWORD (for Google users, on complete profile)
 # ============================================================
@@ -782,8 +774,6 @@ class SetPasswordView(APIView):
         request.user.set_password(s.validated_data["password"])
         request.user.save(update_fields=["password"])
         return Response({"message": "Password set successfully."})
-
-
 # ============================================================
 # PASSWORD RESET VIA OTP
 # ============================================================
@@ -835,8 +825,6 @@ class RequestPasswordResetView(APIView):
                 "If that email exists, a reset code has been sent."
             )
         })
-
-
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]
 
@@ -844,8 +832,6 @@ class VerifyOTPView(APIView):
         s = VerifyOTPSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         return Response({"message": "OTP verified.", "valid": True})
-
-
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
 
