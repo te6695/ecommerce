@@ -302,6 +302,8 @@ class OrderSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(
         source="get_status_display", read_only=True
     )
+    # Add this line to pull the email from the User model
+    user_email = serializers.EmailField(source="user.email", read_only=True)
 
     delivered_at = serializers.DateTimeField(read_only=True)
     confirmed_by_customer = serializers.BooleanField(read_only=True)
@@ -321,6 +323,7 @@ class OrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "status", "status_display",
             "full_name", "phone", "shipping_address", "note",
+            "user_email",  # <--- Add it here
             "total_amount", "chapa_checkout_url",
             "created_at", "paid_at",
             "delivered_at", "confirmed_by_customer",

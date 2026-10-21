@@ -29,7 +29,7 @@ import CustomerDashboard from "../pages/customer/Dashboard";
 import CartPage from "../pages/customer/CartPage";
 import MyOrdersPage from "../pages/customer/MyOrdersPage";
 import CheckoutPage from "../pages/customer/CheckoutPage";
-
+import OrderReceipt from "../pages/customer/OrderReceipt";
 // ---- Admin ----
 import ManageUsers from "../pages/admin/ManageUsers";
 import ManagePermissions from "../pages/admin/ManagePermissions";
@@ -83,6 +83,7 @@ export default function AppRoutes() {
             <Route path="/orders" element={<MyOrdersPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/profile" element={<Profile />} />
+            <Route path="/orders/:id/receipt" element={<OrderReceipt />} />
           </Route>
         </Route>
       </Route>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ReceiptText,
   Clock,
@@ -13,6 +14,7 @@ import {
   Truck,
   Trash2,
   MessageSquare,
+  FileText,
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "./RefundChat";
@@ -63,6 +65,7 @@ type Order = {
 const HISTORY_STATUSES = ["delivered", "refunded", "canceled"];
 
 export default function MyOrdersPage() {
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -274,10 +277,19 @@ export default function MyOrdersPage() {
                 ))}
               </div>
 
-              {/* Row 3: Total */}
+              {/* Row 3: Total + Receipt Button */}
               <div className="flex items-center justify-between pt-2 border-t border-gray-200 dark:border-gray-800 text-sm">
                 <span className="text-gray-500 text-xs">Total</span>
-                <span className="font-bold">{o.total_amount} ETB</span>
+                <div className="flex items-center gap-3">
+                  <span className="font-bold">{o.total_amount} ETB</span>
+                  <button
+                    onClick={() => navigate(`/orders/${o.id}/receipt`)}
+                    className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-medium"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Receipt
+                  </button>
+                </div>
               </div>
 
               {/* Inline notices */}

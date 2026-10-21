@@ -1183,7 +1183,6 @@ class OrdersByUserView(APIView):
 from .models import Order, OrderItem, ProductView
 
 class AIUserDataView(APIView):
-    """Internal endpoint for the AI engine to fetch user behavior."""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -1191,13 +1190,13 @@ class AIUserDataView(APIView):
         if not user_id:
             return Response({"error": "user_id required"}, status=400)
 
-        # 1. Purchase History (based on OrderItems)
+        # 1. What they BOUGHT (highest priority)
         purchased_ids = list(
             OrderItem.objects.filter(order__user_id=user_id)
             .values_list("product_id", flat=True)
         )
 
-        # 2. Browsing History (based on ProductViews)
+        # 2. What they VIEWED (lower priority)
         viewed_ids = list(
             ProductView.objects.filter(user_id=user_id)
             .order_by("-viewed_at")

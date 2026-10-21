@@ -1,7 +1,6 @@
 import os
 import requests
 import pandas as pd
-import numpy as np
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -10,7 +9,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 load_dotenv()
 
-app = FastAPI(title="Hybrid Recommendation Engine")
+app = FastAPI(title="Preference-Based Recommender")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
@@ -24,8 +23,7 @@ def fetch_data(endpoint):
         print(f"[AI] Error fetching {endpoint}: {e}")
         return []
 
-def get_hybrid_recommendations(user_id: str):
-    # 1. Fetch Data
+def get_preference_recommendations(user_id: str):
     products = fetch_data("products/?page_size=1000").get("results", [])
     if not products:
         return []
@@ -38,65 +36,58 @@ def get_hybrid_recommendations(user_id: str):
     purchases = user_data.get("purchases", [])
     views = user_data.get("views", [])
 
-    # 2. If brand new user (no history) → Top Rated
+    # If brand new user, return Top Rated
     if not purchases and not views:
         return sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)[:8]
 
-    df_products = pd.DataFrame(products)
-    df_products["id"] = df_products["id"].astype(str)
+    df = pd.DataFrame(products)
+    df["id"] = df["id"].astype(str)
     
-    # Map IDs to indices
-    indices = pd.Series(df_products.index, index=df_products["id"]).drop_duplicates()
+    # ---------------------------------------------------------
+    # Build the "Preference Soup" (Category + Brand + Tags)
+    # ---------------------------------------------------------
+    def build_soup(row):
+        category = str(row.get("category", ""))
+        brand = str(row.get("brand", ""))
+        tags = str(row.get("tags", ""))
+        return f"{category} {brand} {tags}"
 
-    # ---------------------------------------------------------
-    # A. CONTENT-BASED FILTERING (TF-IDF)
-    # Based on product attributes: name, category, tags
-    # ---------------------------------------------------------
-    df_products["soup"] = (
-        df_products["name"].fillna("") + " " +
-        df_products["category"].fillna("") + " " +
-        df_products["tags"].fillna("")
-    )
+    df["soup"] = df.apply(build_soup, axis=1)
+
     tfidf = TfidfVectorizer(stop_words="english")
-    tfidf_matrix = tfidf.fit_transform(df_products["soup"])
-    content_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
+    tfidf_matrix = tfidf.fit_transform(df["soup"])
+    cosine_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
 
-  
-    all_orders = fetch_data("orders/by-user/?all=true") # We need all orders for CF
-    
-    user_history = list(set(purchases + views))
-    
+    indices = pd.Series(df.index, index=df["id"]).drop_duplicates()
+
     # ---------------------------------------------------------
-    # C. SCORING AND MERGING (The Hybrid Approach)
+    # Score products based on user's exact history
     # ---------------------------------------------------------
     scores = {}
     
-    for pid in user_history:
-        if pid not in indices: continue
-        idx = indices[pid]
-        
-        # Get content similarity scores
-        for i, score in enumerate(content_sim[idx]):
-            target_pid = df_products.iloc[i]["id"]
-            
-            # Weighting: 
-            # Purchases are worth 2x more than views
-            weight = 2.0 if pid in purchases else 1.0
-            
-            if target_pid not in scores:
-                scores[target_pid] = 0
-            scores[target_pid] += (score * weight)
-
-    # Remove items the user already bought
+    # 1. Process Purchases (Weight = 2.0)
     for pid in purchases:
-        if pid in scores:
-            del scores[pid]
+        if pid in indices:
+            idx = indices[pid]
+            for i, sim_score in enumerate(cosine_sim[idx]):
+                target_id = df.iloc[i]["id"]
+                if target_id not in purchases: # Don't recommend what they already bought
+                    scores[target_id] = scores.get(target_id, 0) + (sim_score * 2.0)
 
-    # Sort by highest score
+    # 2. Process Views (Weight = 1.0)
+    for pid in views:
+        if pid in indices and pid not in purchases: # Avoid double counting
+            idx = indices[pid]
+            for i, sim_score in enumerate(cosine_sim[idx]):
+                target_id = df.iloc[i]["id"]
+                if target_id not in purchases:
+                    scores[target_id] = scores.get(target_id, 0) + (sim_score * 1.0)
+
+    # Sort by highest relevance score
     sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)
     recommended_ids = [item[0] for item in sorted_items[:8]]
 
-    # If we still have empty slots, fill with top-rated items
+    # Fallback: if we still don't have 8 items, fill with top-rated
     if len(recommended_ids) < 8:
         top_rated = sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)
         for p in top_rated:
@@ -105,10 +96,9 @@ def get_hybrid_recommendations(user_id: str):
             if len(recommended_ids) >= 8:
                 break
 
-    # Return the full product objects for the frontend
+    # Return the full product objects
     return [p for p in products if p["id"] in recommended_ids]
-
 
 @app.get("/api/v1/recommendations")
 def recommendations(user_id: str = Query(None)):
-    return {"recommendations": get_hybrid_recommendations(user_id)}
+    return {"recommendations": get_preference_recommendations(user_id)}

@@ -1,6 +1,5 @@
 @import "tailwindcss";
 
-/* Tailwind v4 uses @custom-variant to enable class-based dark mode */
 @custom-variant dark (&:where(.dark, .dark *));
 
 html, body, #root {
@@ -35,7 +34,7 @@ body {
   --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
-  font: 16px/145% var(--sans);    /* ← reduced from 18px to 16px (standard) */
+  font: 16px/145% var(--sans);
   letter-spacing: 0.18px;
   color-scheme: light dark;
   color: var(--text);
@@ -66,21 +65,19 @@ body {
   }
 }
 
-/* ✅ FIXED: #root now fills the full width — no more 1126px cap */
 #root {
-  width: 100%;              /* ← was 1126px */
+  width: 100%;
   max-width: 100%;
-  margin: 0;                /* ← was 0 auto (centering) */
-  text-align: left;         /* ← was center (was forcing everything centered) */
-  border-inline: none;      /* ← was 1px solid — THIS WAS THE VERTICAL LINE */
+  margin: 0;
+  text-align: left;
+  border-inline: none;
   min-height: 100svh;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
 }
 
-h1,
-h2 {
+h1, h2 {
   font-family: var(--heading);
   font-weight: 500;
   color: var(--text-h);
@@ -95,6 +92,7 @@ h1 {
     margin: 20px 0;
   }
 }
+
 h2 {
   font-size: 24px;
   line-height: 118%;
@@ -104,12 +102,12 @@ h2 {
     font-size: 20px;
   }
 }
+
 p {
   margin: 0;
 }
 
-code,
-.counter {
+code, .counter {
   font-family: var(--mono);
   display: inline-flex;
   border-radius: 4px;
@@ -121,4 +119,59 @@ code {
   line-height: 135%;
   padding: 4px 8px;
   background: var(--code-bg);
+}
+
+/* =========================================
+   PRINT STYLES (FIXED)
+   ========================================= */
+@media print {
+  /* 1. Force Light Mode styles for printing */
+  html, body {
+    background: white !important;
+    color: black !important;
+    height: auto !important;
+  }
+
+  /* 2. Override the flexbox layout on #root so it flows like a normal document */
+  #root {
+    display: block !important;
+    min-height: auto !important;
+    height: auto !important;
+  }
+
+  /* 3. Hide everything by default */
+  body * {
+    visibility: hidden;
+  }
+
+  /* 4. Reveal only the print section and its children */
+  .print-only, .print-only * {
+    visibility: visible;
+  }
+
+  /* 5. Position it at the top left of the page */
+  .print-only {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    direction: ltr !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: white !important;
+    color: black !important;
+  }
+
+  /* 6. Hide specific UI elements */
+  .print\:hidden {
+    display: none !important;
+  }
+
+  /* 7. Set page margins */
+  @page {
+    margin: 1.5cm;
+    size: auto;
+  }
 }
