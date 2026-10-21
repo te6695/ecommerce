@@ -52,7 +52,7 @@ export default function Register() {
       localStorage.setItem("refresh_token", data.tokens.refresh);
       await refreshMe();
       await mergeGuestCart();
-      navigate(data.is_new ? "/complete-profile" : "/");
+      navigate(data.is_new ? "/complete-profile" : "/dashboard");
     } catch (e: any) {
       const msg =
         e.response?.data?.error ||

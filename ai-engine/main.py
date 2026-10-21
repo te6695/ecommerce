@@ -25,27 +25,23 @@ def fetch_data(endpoint):
 
 def get_preference_recommendations(user_id: str):
     products = fetch_data("products/?page_size=1000").get("results", [])
+    print(f"--- AI DEBUG: Found {len(products)} total products in DB")
+    
     if not products:
         return []
-
-    # If no user, return Top Rated
-    if not user_id:
-        return sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)[:8]
 
     user_data = fetch_data(f"ai/user-data/?user_id={user_id}")
     purchases = user_data.get("purchases", [])
     views = user_data.get("views", [])
+    print(f"--- AI DEBUG: User {user_id} purchased {len(purchases)} items, viewed {len(views)} items")
 
-    # If brand new user, return Top Rated
     if not purchases and not views:
+        print("--- AI DEBUG: No history found. Falling back to Top Rated.")
         return sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)[:8]
 
     df = pd.DataFrame(products)
     df["id"] = df["id"].astype(str)
     
-    # ---------------------------------------------------------
-    # Build the "Preference Soup" (Category + Brand + Tags)
-    # ---------------------------------------------------------
     def build_soup(row):
         category = str(row.get("category", ""))
         brand = str(row.get("brand", ""))
@@ -57,37 +53,30 @@ def get_preference_recommendations(user_id: str):
     tfidf = TfidfVectorizer(stop_words="english")
     tfidf_matrix = tfidf.fit_transform(df["soup"])
     cosine_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
-
     indices = pd.Series(df.index, index=df["id"]).drop_duplicates()
 
-    # ---------------------------------------------------------
-    # Score products based on user's exact history
-    # ---------------------------------------------------------
     scores = {}
-    
-    # 1. Process Purchases (Weight = 2.0)
     for pid in purchases:
         if pid in indices:
             idx = indices[pid]
             for i, sim_score in enumerate(cosine_sim[idx]):
                 target_id = df.iloc[i]["id"]
-                if target_id not in purchases: # Don't recommend what they already bought
+                if target_id not in purchases:
                     scores[target_id] = scores.get(target_id, 0) + (sim_score * 2.0)
 
-    # 2. Process Views (Weight = 1.0)
     for pid in views:
-        if pid in indices and pid not in purchases: # Avoid double counting
+        if pid in indices and pid not in purchases:
             idx = indices[pid]
             for i, sim_score in enumerate(cosine_sim[idx]):
                 target_id = df.iloc[i]["id"]
                 if target_id not in purchases:
                     scores[target_id] = scores.get(target_id, 0) + (sim_score * 1.0)
 
-    # Sort by highest relevance score
     sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)
     recommended_ids = [item[0] for item in sorted_items[:8]]
+    
+    print(f"--- AI DEBUG: Scored {len(scores)} products. Top IDs: {recommended_ids}")
 
-    # Fallback: if we still don't have 8 items, fill with top-rated
     if len(recommended_ids) < 8:
         top_rated = sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)
         for p in top_rated:
@@ -96,8 +85,9 @@ def get_preference_recommendations(user_id: str):
             if len(recommended_ids) >= 8:
                 break
 
-    # Return the full product objects
-    return [p for p in products if p["id"] in recommended_ids]
+    final_products = [p for p in products if p["id"] in recommended_ids]
+    print(f"--- AI DEBUG: Returning {len(final_products)} products.")
+    return final_products
 
 @app.get("/api/v1/recommendations")
 def recommendations(user_id: str = Query(None)):

@@ -1120,11 +1120,9 @@ class RefundChatReopenView(APIView):
             ChatThreadSerializer(thread, context={"request": request}).data
         )
 class RecommendationProxyView(APIView):
-    """Calls the FastAPI service to get recommendations."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # Pass the user's ID to the AI engine
         user_id = request.user.id
         ai_url = f"{settings.AI_ENGINE_URL}/api/v1/recommendations?user_id={user_id}"
         
@@ -1132,17 +1130,28 @@ class RecommendationProxyView(APIView):
             res = requests.get(ai_url, timeout=5)
             res.raise_for_status()
             data = res.json()
-            rec_ids = data.get("recommendations", [])
+            
+            # Extract the list of products from the AI response
+            ai_products = data.get("recommendations", [])
+            
+            # Extract just the UUIDs
+            rec_ids = [p.get("id") for p in ai_products if isinstance(p, dict) and p.get("id")]
+            
         except Exception as e:
-            # Fallback if AI engine is down: Top-rated products
             print(f"AI Engine error: {e}")
-            fallback = Product.objects.filter(is_active=True).order_by("-reviews__rating")[:8]
-            rec_ids = [str(p.id) for p in fallback]
+            rec_ids = []
 
-        # Fetch full product details for the recommended IDs
+        # If no IDs, fallback
+        if not rec_ids:
+            fallback = Product.objects.filter(is_active=True).order_by("-reviews__rating")[:8]
+            return Response(
+                ProductListSerializer(fallback, many=True, context={"request": request}).data
+            )
+
+        # Fetch actual Django model instances using the IDs
+        # We preserve the AI's order using a Python sort if needed, but .filter() is fine for now
         products = Product.objects.filter(id__in=rec_ids, is_active=True)
         
-        # Serialize and return
         return Response(
             ProductListSerializer(products, many=True, context={"request": request}).data
         )

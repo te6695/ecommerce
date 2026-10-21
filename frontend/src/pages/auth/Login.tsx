@@ -21,7 +21,7 @@ export default function Login() {
     }
     if (user.role === "customer") {
       if (!user.is_profile_complete) navigate("/complete-profile");
-      else navigate("/");
+      else navigate("/dashboard");
       return;
     }
     navigate("/staff/dashboard");
