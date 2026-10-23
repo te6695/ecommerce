@@ -16,7 +16,11 @@ BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 
 def fetch_data(endpoint):
     try:
-        res = requests.get(f"{BACKEND_URL}/api/store/{endpoint}", timeout=10)
+        # Ensure we don't double-slash the URL
+        base_url = BACKEND_URL.rstrip("/")
+        url = f"{base_url}/api/store/{endpoint}"
+        
+        res = requests.get(url, timeout=10)
         res.raise_for_status()
         return res.json()
     except Exception as e:
@@ -24,21 +28,41 @@ def fetch_data(endpoint):
         return []
 
 def get_preference_recommendations(user_id: str):
-    products = fetch_data("products/?page_size=1000").get("results", [])
-    print(f"--- AI DEBUG: Found {len(products)} total products in DB")
+    # 1. Fetch Products
+    raw_products = fetch_data("products/?page_size=1000")
     
+    # --- FIX: Handle both Paginated Dict and Flat List ---
+    if isinstance(raw_products, dict):
+        products = raw_products.get("results", [])
+    elif isinstance(raw_products, list):
+        products = raw_products
+    else:
+        products = []
+
     if not products:
+        print("[AI] No products found.")
         return []
 
-    user_data = fetch_data(f"ai/user-data/?user_id={user_id}")
-    purchases = user_data.get("purchases", [])
-    views = user_data.get("views", [])
-    print(f"--- AI DEBUG: User {user_id} purchased {len(purchases)} items, viewed {len(views)} items")
-
-    if not purchases and not views:
-        print("--- AI DEBUG: No history found. Falling back to Top Rated.")
+    # If no user, return Top Rated
+    if not user_id:
         return sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)[:8]
 
+    # 2. Fetch User History
+    user_data = fetch_data(f"ai/user-data/?user_id={user_id}")
+    
+    # --- FIX: Handle user history just in case ---
+    if isinstance(user_data, dict):
+        purchases = user_data.get("purchases", [])
+        views = user_data.get("views", [])
+    else:
+        purchases = []
+        views = []
+
+    # If brand new user, return Top Rated
+    if not purchases and not views:
+        return sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)[:8]
+
+    # ... (The rest of your code for building the DataFrame stays exactly the same) ...
     df = pd.DataFrame(products)
     df["id"] = df["id"].astype(str)
     
@@ -74,8 +98,6 @@ def get_preference_recommendations(user_id: str):
 
     sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)
     recommended_ids = [item[0] for item in sorted_items[:8]]
-    
-    print(f"--- AI DEBUG: Scored {len(scores)} products. Top IDs: {recommended_ids}")
 
     if len(recommended_ids) < 8:
         top_rated = sorted(products, key=lambda x: x.get("average_rating", {}).get("average", 0), reverse=True)
@@ -85,9 +107,7 @@ def get_preference_recommendations(user_id: str):
             if len(recommended_ids) >= 8:
                 break
 
-    final_products = [p for p in products if p["id"] in recommended_ids]
-    print(f"--- AI DEBUG: Returning {len(final_products)} products.")
-    return final_products
+    return [p for p in products if p["id"] in recommended_ids]
 
 @app.get("/api/v1/recommendations")
 def recommendations(user_id: str = Query(None)):
