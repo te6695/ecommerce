@@ -81,12 +81,7 @@ export default function ManageChats() {
             {threads.length}
           </span>
         </div>
-        <button
-          onClick={load}
-          className="border rounded px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800 dark:border-gray-700 flex items-center gap-1"
-        >
-          <RefreshCw size={12} /> Refresh
-        </button>
+    
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4">
