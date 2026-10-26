@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 type Item = {
   to: string;
@@ -22,14 +23,9 @@ type Item = {
   badgeKey?: "cart";
 };
 
-const CUSTOMER_ITEMS: Item[] = [
-  { to: "/dashboard", label: "Dashboard", icon: Home },
-  { to: "/", label: "Browse products", icon: ShoppingBag },
-  { to: "/cart", label: "My cart", icon: ShoppingCart, badgeKey: "cart" },
-  { to: "/orders", label: "My orders", icon: Receipt },
-];
 
 export default function CustomerLayout() {
+  const { t } = useTranslation();
   const { user, isProfileReady, logout } = useAuth();
   const { count: guestCount } = useCart();
   const location = useLocation();
@@ -40,6 +36,12 @@ export default function CustomerLayout() {
 
   // Sidebar only for a fully onboarded customer.
   const showSidebar = !!user && user.role === "customer" && isProfileReady;
+const CUSTOMER_ITEMS: Item[] = [
+  { to: "/dashboard", label: t("nav.dashboard"), icon: Home },
+  { to: "/", label: t("nav.browse"), icon: ShoppingBag },
+  { to: "/cart", label:  t("nav.cart"), icon: ShoppingCart, badgeKey: "cart" },
+  { to: "/orders", label: t("nav.orders"), icon: Receipt },
+];
 
   useEffect(() => {
     // Don't poll the cart until the customer is fully onboarded.
@@ -165,7 +167,8 @@ export default function CustomerLayout() {
               title="Logout"
             >
               <LogOut className="w-4 h-4 shrink-0" />
-              {!isCollapsed && <span>Logout</span>}
+              {!isCollapsed && <span></span>}
+               {t("nav.logout")}
             </button>
           </div>
         </aside>

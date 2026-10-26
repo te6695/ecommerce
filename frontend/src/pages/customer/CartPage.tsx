@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../hooks/useCart";
@@ -16,8 +17,9 @@ type CartItem = {
 };
 
 export default function CartPage() {
+  const { t } = useTranslation();
   const { user } = useAuth();
-  const guestCart = useCart(); // Access guest items from Local Storage
+  const guestCart = useCart();
   const navigate = useNavigate();
 
   const [items, setItems] = useState<CartItem[]>([]);
@@ -26,7 +28,6 @@ export default function CartPage() {
 
   const isLoggedIn = !!user;
 
-  // Load DB cart for logged-in users
   const load = async () => {
     if (!isLoggedIn) return;
     setLoading(true);
@@ -39,7 +40,6 @@ export default function CartPage() {
     }
   };
 
-  // --- THE FIX: Merge guest cart into DB on mount/login ---
   useEffect(() => {
     const syncAndLoad = async () => {
       if (!isLoggedIn) {
@@ -47,30 +47,20 @@ export default function CartPage() {
         return;
       }
 
-      // 1. Check if there are items in the guest cart (Local Storage)
       if (guestCart.items.length > 0) {
         try {
-          // 2. Format the payload for the backend merge endpoint
           const mergePayload = guestCart.items.map((i) => ({
             productId: i.productId,
             quantity: i.quantity,
           }));
-
-          // 3. Send the merge request (POST /store/cart/)
           await api.post("/store/cart/", { items: mergePayload });
-          
-          // 4. Clear the local guest cart after successful merge
-          guestCart.clear(); 
+          guestCart.clear();
         } catch (err) {
           console.error("Failed to merge guest cart", err);
-          // Even if merge fails, we should still try to load the DB cart
         }
       }
-
-      // 5. Now load the official cart from the backend
       load();
     };
-
     syncAndLoad();
     // eslint-disable-next-line
   }, [isLoggedIn]);
@@ -82,7 +72,7 @@ export default function CartPage() {
 
     return (
       <div className="p-8 max-w-4xl mx-auto">
-        <h1 className="text-2xl font-bold mb-6">Your cart</h1>
+        <h1 className="text-2xl font-bold mb-6">{t("cart.title")}</h1>
 
         {g.length === 0 ? (
           <EmptyCart />
@@ -107,7 +97,7 @@ export default function CartPage() {
                       {it.name}
                     </Link>
                     <p className="text-sm text-gray-500">
-                      {it.price} ETB each
+                      {it.price} ETB {t("cart.each")}
                     </p>
                   </div>
                   <input
@@ -126,7 +116,7 @@ export default function CartPage() {
                     onClick={() => guestCart.remove(it.productId)}
                     className="text-red-600 hover:underline text-sm"
                   >
-                    Remove
+                    {t("cart.remove")}
                   </button>
                 </div>
               ))}
@@ -142,10 +132,10 @@ export default function CartPage() {
   // ----- Logged-in view -----
   return (
     <div className="p-8 max-w-4xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">Your cart</h1>
+      <h1 className="text-2xl font-bold mb-6">{t("cart.title")}</h1>
 
       {loading ? (
-        <p className="text-gray-500">Loading…</p>
+        <p className="text-gray-500">{t("cart.loading")}</p>
       ) : items.length === 0 ? (
         <EmptyCart />
       ) : (
@@ -168,7 +158,9 @@ export default function CartPage() {
                   >
                     {it.product_name}
                   </Link>
-                  <p className="text-sm text-gray-500">{it.unit_price} ETB each</p>
+                  <p className="text-sm text-gray-500">
+                    {it.unit_price} ETB {t("cart.each")}
+                  </p>
                 </div>
                 <input
                   type="number"
@@ -191,7 +183,7 @@ export default function CartPage() {
                   }}
                   className="text-red-600 hover:underline text-sm"
                 >
-                  Remove
+                  {t("cart.remove")}
                 </button>
               </div>
             ))}
@@ -205,16 +197,17 @@ export default function CartPage() {
 }
 
 function Summary({ total, onCheckout }: { total: number; onCheckout: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="border-t pt-6 flex justify-between items-center">
-      <span className="text-lg">Total</span>
+      <span className="text-lg">{t("cart.total")}</span>
       <div className="text-right">
         <div className="text-2xl font-bold mb-2">{total} ETB</div>
         <button
           onClick={onCheckout}
           className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700"
         >
-          Continue to checkout
+          {t("cart.checkout")}
         </button>
       </div>
     </div>
@@ -222,14 +215,12 @@ function Summary({ total, onCheckout }: { total: number; onCheckout: () => void 
 }
 
 function EmptyCart() {
+  const { t } = useTranslation();
   return (
     <div className="text-center py-16">
-      <p className="text-gray-500 mb-4">Your cart is empty.</p>
-      <Link
-        to="/"
-        className="text-blue-600 hover:underline font-medium"
-      >
-        Browse products
+      <p className="text-gray-500 mb-4">{t("cart.empty")}</p>
+      <Link to="/" className="text-blue-600 hover:underline font-medium">
+        {t("cart.browse_products")}
       </Link>
     </div>
   );

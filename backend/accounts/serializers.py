@@ -140,7 +140,7 @@ class CreateManagerSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=150)
     phone = serializers.CharField(max_length=20)
     role_name = serializers.ChoiceField(choices=ADMIN_CREATABLE_ROLES)
-    temp_password = serializers.CharField(write_only=True, min_length=6)
+    temp_password = serializers.CharField(write_only=True, min_length=8 )
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():

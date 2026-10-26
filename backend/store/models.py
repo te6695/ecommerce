@@ -9,6 +9,8 @@ class Category(models.Model):
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=140, unique=True)
     description = models.TextField(blank=True)
+    name_am = models.CharField(max_length=255, blank=True, default="")
+    description_am = models.TextField(blank=True, default="")
     image = models.ImageField(upload_to="categories/", null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -26,7 +28,8 @@ class Product(models.Model):
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=220, unique=True)
     description = models.TextField(blank=True)
-
+    name_am = models.CharField(max_length=255, blank=True, default="")
+    description_am = models.TextField(blank=True, default="")
     category = models.ForeignKey(
         Category, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="products",

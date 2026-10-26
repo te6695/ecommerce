@@ -44,7 +44,9 @@ export default function ManageProducts() {
 
   const [form, setForm] = useState({
     name: "",
+    name_am: "",              // ← added
     description: "",
+    description_am: "", 
     price: "",
     discount_price: "",
     brand: "",
@@ -99,7 +101,9 @@ export default function ManageProducts() {
     setEditing(null);
     setForm({
       name: "",
+      name_am: "",              
       description: "",
+      description_am: "", 
       price: "",
       discount_price: "",
       brand: "",
@@ -117,7 +121,9 @@ export default function ManageProducts() {
     try {
       const { data } = await api.get(`/store/products/${p.slug}/`);
       setEditing(data);
-      setForm({
+      setForm({  
+        name_am:data.name_am,
+        description_am:data.description_am,      
         name: data.name,
         description: data.description || "",
         price: data.price,
@@ -162,6 +168,8 @@ export default function ManageProducts() {
       const fd = new FormData();
       fd.append("name", form.name);
       fd.append("description", form.description);
+      fd.append("name_am", form.name_am);
+      fd.append("description_am", form.description_am);
       fd.append("price", form.price);
       if (form.discount_price) fd.append("discount_price", form.discount_price);
       fd.append("brand", form.brand);
@@ -486,6 +494,12 @@ export default function ManageProducts() {
                   onChange={(v) => setForm({ ...form, name: v })}
                   required
                 />
+                <Field
+  label="ስም (አማርኛ)"
+  value={form.name_am}
+  onChange={(v) => setForm({ ...form, name_am: v })}
+  placeholder="ለምሳሌ፡ ስልክ"
+/>
 
                 <div className="grid grid-cols-2 gap-2">
                   <Field
@@ -568,6 +582,15 @@ export default function ManageProducts() {
                     className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none"
                   />
                 </label>
+                <label className="block">
+  <span className="text-xs font-medium text-gray-600 dark:text-gray-400">መግለጫ (አማርኛ)</span>
+  <textarea
+    rows={2}
+    value={form.description_am}
+    onChange={(e) => setForm({ ...form, description_am: e.target.value })}
+    className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none"
+  />
+</label>
 
                 <div className="border-t border-gray-100 dark:border-gray-800 pt-3">
                   <label className="block mb-2">

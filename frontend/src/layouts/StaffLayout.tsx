@@ -83,13 +83,10 @@ export default function StaffLayout() {
       >
         <div className="px-2 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between overflow-hidden h-[73px]">
           {!isCollapsed && (
-            <div>
-              <Link
-                to="/staff/dashboard"
-                className="text-lg font-extrabold text-blue-600 dark:text-blue-400 flex items-center gap-2 whitespace-nowrap"
-              >
-                <Wrench className="w-5 h-5 text-amber-500" /> Shop Admin
-              </Link>
+            <div>           
+      
+                <Wrench className="w-5 h-5 text-amber-500" />
+              
               <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
                 <span className="font-medium">{email}</span> <br />
                 Role: <span className="font-medium">{role}</span>

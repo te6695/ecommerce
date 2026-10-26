@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Sparkles, ImageOff } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 
@@ -14,6 +15,7 @@ type Product = {
 };
 
 export default function CustomerDashboard() {
+  const { t } = useTranslation();
   const { user, isProfileReady } = useAuth();
   const navigate = useNavigate();
 
@@ -21,7 +23,6 @@ export default function CustomerDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Redirect if profile incomplete
   useEffect(() => {
     if (user && user.role === "customer" && !isProfileReady) {
       navigate("/complete-profile", { replace: true });
@@ -31,24 +32,16 @@ export default function CustomerDashboard() {
   const fetchRecommendations = () => {
     setLoading(true);
     setError("");
-    
     api
       .get("/store/recommendations/")
       .then(({ data }) => {
-        // Log the raw data so we can see exactly what Django sends
-        console.log("Raw recommendations data:", data);
         let list = [];
-        if (Array.isArray(data)) {
-          list = data;
-        } else if (data && Array.isArray(data.recommendations)) {
-          list = data.recommendations;
-        }
-
+        if (Array.isArray(data)) list = data;
+        else if (data && Array.isArray(data.recommendations)) list = data.recommendations;
         setProducts(list);
       })
       .catch((e: any) => {
-        console.error("Recommendations failed:", e.response?.data);
-        setError(e.response?.data?.error || "Could not load recommendations.");
+        setError(e.response?.data?.error || t("dashboard.error"));
         setProducts([]);
       })
       .finally(() => setLoading(false));
@@ -62,39 +55,33 @@ export default function CustomerDashboard() {
     <div className="w-full">
       <div className="mb-6">
         <h5 className="text-2xl md:text-3xl font-bold mb-1">
-          Welcome back, {user?.full_name?.split(" ")[0] || "Customer"}!
+          {t("dashboard.welcome")}, {user?.full_name?.split(" ")[0] || "Customer"}!
         </h5>
-        <p className="text-gray-500 text-sm">
-          Here are some picks we think you'll love.
-        </p>
+        <p className="text-gray-500 text-sm">{t("dashboard.subtitle")}</p>
       </div>
 
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-amber-500" /> Recommended for you
+          <Sparkles className="w-5 h-5 text-amber-500" /> {t("dashboard.recommended")}
         </h2>
-        
       </div>
 
       {error && (
-        <p className="text-red-600 text-sm bg-red-50 p-2 rounded mb-4">
-          {error}
-        </p>
+        <p className="text-red-600 text-sm bg-red-50 p-2 rounded mb-4">{error}</p>
       )}
 
       {loading ? (
-        <p className="text-gray-500">Loading recommendations…</p>
+        <p className="text-gray-500">{t("dashboard.loading")}</p>
       ) : products.length === 0 ? (
         <div className="text-center py-12 bg-gray-50 dark:bg-gray-900 rounded-lg border border-dashed border-gray-300 dark:border-gray-700">
-          <p className="text-gray-500 font-medium mb-2">No recommendations yet</p>
-          <p className="text-sm text-gray-400">
-            Try buying a product or browsing our catalog to train the AI!
+          <p className="text-gray-500 font-medium mb-2">
+            {t("dashboard.no_recommendations")}
           </p>
           <Link
             to="/"
             className="inline-block mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
           >
-            Browse Products
+            {t("dashboard.browse_products")}
           </Link>
         </div>
       ) : (
