@@ -17,24 +17,26 @@ export default function ProductCard({
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // ---------- availability ----------
+  const stock = product.stock ?? 0;
+  const reorderLevel = product.reorder_level ?? 5; // ⚠️ fallback if backend not updated
+  const isComingSoon = stock === 0;
+  const isLowStock = stock > 0 && stock <= reorderLevel;
+  const canBuy = !isComingSoon;
+
   const onAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-
-    if (added || loading) return;
+    if (!canBuy || added || loading) return;
     setLoading(true);
 
     try {
       if (user) {
-        // ---------- LOGGED IN: hit the backend directly ----------
-        // Assumes your API supports this endpoint. If not, use the merge approach
-        // but ONLY for a single product right after login.
         await api.post("/store/cart/add/", {
           product: product.id,
           quantity: 1,
         });
       } else {
-        // ---------- GUEST: use localStorage ----------
         add(
           {
             productId: product.id,
@@ -46,7 +48,6 @@ export default function ProductCard({
           1
         );
       }
-
       setAdded(true);
       setTimeout(() => setAdded(false), 1200);
     } catch (err) {
@@ -74,6 +75,18 @@ export default function ProductCard({
           <div className="w-full h-full flex items-center justify-center text-gray-400">
             <ImageOff className="w-10 h-10" />
           </div>
+        )}
+
+        {/* state badge */}
+        {isComingSoon && (
+          <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
+            Coming Soon
+          </span>
+        )}
+        {isLowStock && (
+          <span className="absolute top-2 left-2 bg-orange-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
+            Only {stock} left
+          </span>
         )}
       </div>
 
@@ -108,18 +121,18 @@ export default function ProductCard({
 
           <button
             onClick={onAdd}
-            disabled={product.stock === 0 || added || loading}
+            disabled={!canBuy || added || loading}
             className={
               "text-xs px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1 " +
-              (product.stock === 0
-                ? "bg-gray-200 dark:bg-gray-700 text-gray-400 cursor-not-allowed"
+              (!canBuy
+                ? "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 cursor-not-allowed"
                 : added
                 ? "bg-green-600 text-white"
                 : "bg-blue-600 text-white hover:bg-blue-700")
             }
           >
-            {product.stock === 0 ? (
-              "Out"
+            {!canBuy ? (
+              "Soon"
             ) : added ? (
               <>
                 <Check className="w-3 h-3" /> Added

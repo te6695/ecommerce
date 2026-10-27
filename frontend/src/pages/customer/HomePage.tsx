@@ -8,6 +8,7 @@ import { useAuth } from "../../context/AuthContext";
 import { Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 
 export type Product = {
+  is_coming_soon: any;
   id: string;
   name: string;
   slug: string;

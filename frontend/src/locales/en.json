@@ -110,7 +110,9 @@
     "write_review": "Write a review…",
     "submit_review": "Submit review",
     "loading": "Loading…",
-    "not_found": "Product not found."
+    "not_found": "Product not found.",
+    "coming_soon": "Coming Soon",
+    "low_stock": "Almost gone"
   },
   "receipt": {
     "loading": "Loading receipt...",

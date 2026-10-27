@@ -43,7 +43,7 @@ class ProductListView(APIView):
 
     def get(self, request):
         qs = Product.objects.filter(is_active=True).select_related(
-            "category"
+            "category", "inventory"
         ).prefetch_related("images", "reviews")
 
         q = request.query_params.get("search")
@@ -107,7 +107,7 @@ class ProductDetailView(APIView):
 
     def get(self, request, slug):
         try:
-            product = Product.objects.select_related("category").prefetch_related("images", "reviews__user").get(slug=slug, is_active=True)
+            product = Product.objects.select_related("category","inventory").prefetch_related("images", "reviews__user").get(slug=slug, is_active=True)
         except Product.DoesNotExist:
             return Response({"error": "Product not found."}, status=404)
 

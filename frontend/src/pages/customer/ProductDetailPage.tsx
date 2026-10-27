@@ -17,7 +17,9 @@ type ProductDetail = {
   images: { id: string; image: string; alt_text: string; is_primary: boolean }[];
   primary_image: string | null;
   average_rating: { average: number; count: number };
-  stock: number; reviews?: Review[];
+  stock: number;
+  reorder_level?: number;   // ← NEW (optional, backend-optional)
+  reviews?: Review[];
 };
 
 export default function ProductDetailPage() {
@@ -51,8 +53,15 @@ export default function ProductDetailPage() {
   if (loading) return <p className="p-8">{t("product.loading")}</p>;
   if (!product) return <p className="p-8">{t("product.not_found")}</p>;
 
+  // ---------- availability ----------
+  const stock = product.stock ?? 0;
+  const reorderLevel = product.reorder_level ?? 5; // ⚠️ fallback if backend not updated
+  const isComingSoon = stock === 0;
+  const isLowStock = stock > 0 && stock <= reorderLevel;
+  const canBuy = !isComingSoon;
+
   const onAdd = async () => {
-    if (adding) return;
+    if (!canBuy || adding) return;
     setAdding(true);
     try {
       if (user) {
@@ -104,13 +113,18 @@ export default function ProductDetailPage() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
         <div>
-          <div className="aspect-square rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800">
+          <div className="aspect-square rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800 relative">
             {product.primary_image ? (
               <img src={product.primary_image} alt={product.name} className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-gray-400">
                 <ImageOff className="w-16 h-16" />
               </div>
+            )}
+            {isComingSoon && (
+              <span className="absolute top-3 left-3 bg-amber-500 text-white text-xs font-semibold uppercase tracking-wide px-3 py-1 rounded">
+                {t("product.coming_soon")}
+              </span>
             )}
           </div>
           {product.images.length > 1 && (
@@ -146,26 +160,57 @@ export default function ProductDetailPage() {
             {product.description || t("product.no_description")}
           </p>
 
+          {/* ---------- stock / availability ---------- */}
           <div className="mb-6">
-            <span className="text-sm text-gray-500">
-              {product.stock > 0 ? `${t("product.in_stock")}: ${product.stock}` : t("product.out_of_stock")}
+            <span
+              className={`text-sm ${
+                isComingSoon
+                  ? "text-amber-600 font-medium"
+                  : isLowStock
+                  ? "text-orange-600 font-medium"
+                  : "text-gray-500"
+              }`}
+            >
+              {isComingSoon && t("product.coming_soon")}
+              {isLowStock && `${t("product.in_stock")}: ${stock} (${t("product.low_stock")})`}
+              {!isComingSoon && !isLowStock && `${t("product.in_stock")}: ${stock}`}
             </span>
           </div>
 
           <div className="flex items-center gap-3 mb-6">
             <div className="flex items-center border rounded-lg">
-              <button onClick={() => setQty(Math.max(1, qty - 1))} className="px-3 py-2 text-lg">−</button>
+              <button
+                onClick={() => setQty(Math.max(1, qty - 1))}
+                className="px-3 py-2 text-lg"
+                disabled={!canBuy}
+              >
+                −
+              </button>
               <span className="px-4">{qty}</span>
-              <button onClick={() => setQty(qty + 1)} className="px-3 py-2 text-lg">+</button>
+              <button
+                onClick={() => setQty(qty + 1)}
+                className="px-3 py-2 text-lg"
+                disabled={!canBuy}
+              >
+                +
+              </button>
             </div>
 
             <button
               onClick={onAdd}
-              disabled={product.stock === 0 || adding}
-              className="flex-1 bg-blue-600 text-white py-3 rounded-lg font-medium hover:bg-blue-700 disabled:bg-gray-400 flex items-center justify-center gap-2"
+              disabled={!canBuy || adding}
+              className={`flex-1 py-3 rounded-lg font-medium flex items-center justify-center gap-2 ${
+                !canBuy
+                  ? "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 cursor-not-allowed"
+                  : "bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400"
+              }`}
             >
-              {adding ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> {t("product.adding")}</>
+              {!canBuy ? (
+                t("product.coming_soon")
+              ) : adding ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> {t("product.adding")}
+                </>
               ) : (
                 t("product.add_to_cart")
               )}

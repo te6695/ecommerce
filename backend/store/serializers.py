@@ -31,15 +31,20 @@ class ProductListSerializer(serializers.ModelSerializer):
         max_digits=10, decimal_places=2, read_only=True
     )
     average_rating = serializers.SerializerMethodField()
-    stock = serializers.SerializerMethodField()
-
+    availability = serializers.SerializerMethodField()   # ← replaces `stock`
+    reorder_level = serializers.SerializerMethodField()
     class Meta:
         model = Product
         fields = [
             "id", "name", "slug", "price", "discount_price", "current_price",
-            "category", "category_slug", "brand", "tags", 
-            "primary_image", "average_rating", "stock",
+            "category", "category_slug", "brand", "tags",
+            "primary_image", "average_rating",
+            "availability",                                # ← single field
         ]
+
+    # ---------- helpers ----------
+    def _inv(self, obj):
+        return getattr(obj, "inventory", None)
 
     def get_primary_image(self, obj):
         img = obj.images.filter(is_primary=True).first() or obj.images.first()
@@ -52,9 +57,34 @@ class ProductListSerializer(serializers.ModelSerializer):
     def get_average_rating(self, obj):
         return obj.average_rating
 
-    def get_stock(self, obj):
+    def get_availability(self, obj):
+        """
+        state:
+          - "out"        → stock == 0                → Coming Soon
+          - "low"        → stock <= reorder_level    → low-stock badge (still buyable)
+          - "in"         → otherwise                 → In Stock
+        can_buy: False only when stock == 0
+        """
+        inv = self._inv(obj)
+        stock = inv.stock if inv else 0
+        reorder = inv.reorder_level if inv else 0
+
+        if stock == 0:
+            state = "out"
+        elif stock <= reorder:
+            state = "low"
+        else:
+            state = "in"
+
+        return {
+            "state": state,            # "in" | "low" | "out"
+            "stock": stock,
+            "reorder_level": reorder,
+            "can_buy": stock > 0,       # ← frontend disables button on this
+        }
+    def get_reorder_level(self, obj):
         inv = getattr(obj, "inventory", None)
-        return inv.stock if inv else 0
+        return inv.reorder_level if inv else 0
         
 class ProductDetailSerializer(ProductListSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
@@ -148,6 +178,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             inv.save()
 
         return instance
+    
 
 
 class InventorySerializer(serializers.ModelSerializer):

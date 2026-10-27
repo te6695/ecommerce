@@ -110,7 +110,9 @@
     "write_review": "ግምገማ ይጻፉ…",
     "submit_review": "ግምገማ አስገባ",
     "loading": "በመጫን ላይ…",
-    "not_found": "ምርት አልተገኘም።"
+    "not_found": "ምርት አልተገኘም።",
+    "low_stock":"አነስተኛ ክምችት",
+    "coming_soon":"በቅርቡ ይመጣል"
   },
   "receipt": {
     "loading": "ደረሰኝ በመጫን ላይ...",
