@@ -123,10 +123,12 @@ export default function ManageProducts() {
     });
     setImageFiles([]);
     setShowForm(false);
+    setErr("");
   };
 
   const startEdit = async (p: Product) => {
     try {
+      setErr("");
       const { data } = await api.get(`/store/products/${p.slug}/`);
       setEditing(data);
       setForm({
@@ -139,15 +141,14 @@ export default function ManageProducts() {
         brand: data.brand || "",
         tags: data.tags || "",
         category: categories.find((c) => c.slug === data.category_slug)?.id || "",
-        // ✅ Correctly read stock and reorder_level from availability object
         stock: String(data.availability?.stock ?? data.stock ?? 0),
         reorder_level: String(data.availability?.reorder_level ?? 5),
         is_active: data.is_active ?? true,
       });
       setImageFiles([]);
       setShowForm(true);
-    } catch {
-      setErr("Could not load product detail.");
+    } catch (e: any) {
+      setErr(e.response?.data?.error || "Could not load product detail.");
     }
   };
 
@@ -187,7 +188,7 @@ export default function ManageProducts() {
       fd.append("stock", form.stock);
       fd.append("reorder_level", form.reorder_level);
       
-      // ✅ Use "1" / "0" instead of "true" / "false" to guarantee backend parsing
+      // Send "1" or "0" for reliable backend boolean parsing
       fd.append("is_active", form.is_active ? "1" : "0");
 
       let saved: ProductDetail;

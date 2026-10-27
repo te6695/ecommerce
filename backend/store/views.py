@@ -114,21 +114,36 @@ class ProductListView(APIView):
                 items, many=True, context={"request": request}
             ).data,
         })
+# ============================================================
+# PUBLIC READ
+# ============================================================
 class ProductDetailView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, slug):
         try:
-            product = Product.objects.select_related(
-                "category", "inventory"
-            ).prefetch_related("images", "reviews__user").get(
-                slug=slug, is_active=True
+            # 1. Check if the user is a manager
+            is_manager = (
+                request.user.is_authenticated 
+                and request.user.role 
+                and request.user.role.name in ["admin", "store_manager", "order_manager"]
             )
+            
+            # 2. Build the query
+            qs = Product.objects.select_related("category", "inventory").prefetch_related("images", "reviews__user")
+            
+            if is_manager:
+                # Managers can view ANY product (active or inactive)
+                product = qs.get(slug=slug)
+            else:
+                # Customers can only view ACTIVE products
+                product = qs.get(slug=slug, is_active=True)
+
         except Product.DoesNotExist:
             return Response({"error": "Product not found."}, status=404)
 
         # ---- LOG THE VIEW (Browsing History) ----
-        if request.user.is_authenticated:
+        if request.user.is_authenticated and not is_manager:
             last_view = ProductView.objects.filter(
                 user=request.user, product=product
             ).first()
@@ -138,7 +153,6 @@ class ProductDetailView(APIView):
         data = ProductDetailSerializer(product, context={"request": request}).data
         data["reviews"] = ReviewSerializer(product.reviews.all(), many=True).data
         return Response(data)
-
 
 class ReviewCreateView(APIView):
     permission_classes = [IsAuthenticated]
