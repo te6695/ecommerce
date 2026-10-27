@@ -203,12 +203,14 @@ class CartItemSerializer(serializers.ModelSerializer):
     )
     image = serializers.SerializerMethodField()
     subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    stock = serializers.SerializerMethodField()              # ← NEW
 
     class Meta:
         model = CartItem
         fields = [
             "id", "product_id", "product_slug", "product_name",
             "unit_price", "image", "quantity", "subtotal",
+            "stock",                                          # ← NEW
         ]
 
     def get_image(self, obj):
@@ -219,7 +221,9 @@ class CartItemSerializer(serializers.ModelSerializer):
         url = img.image.url
         return request.build_absolute_uri(url) if request else url
 
-
+    def get_stock(self, obj):
+        inv = getattr(obj.product, "inventory", None)
+        return inv.stock if inv else 0
 # ============================================================
 # ORDER ITEMS
 # ============================================================

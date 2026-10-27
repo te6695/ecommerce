@@ -16,24 +16,26 @@ export default function ProductCard({
   const { user } = useAuth();
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
 
- // ---------- availability ----------
-const availability = product.availability ?? {
-  state: "out" as const,
-  stock: 0,
-  reorder_level: 0,
-  can_buy: false,
-};
-const stock = availability.stock;
-const isComingSoon = availability.state === "out";
-const isLowStock = availability.state === "low";
-const canBuy = availability.can_buy;
+  // ---------- availability ----------
+  const availability = product.availability ?? {
+    state: "out" as const,
+    stock: 0,
+    reorder_level: 0,
+    can_buy: false,
+  };
+  const stock = availability.stock;
+  const isComingSoon = availability.state === "out";
+  const isLowStock = availability.state === "low";
+  const canBuy = availability.can_buy;
 
   const onAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (!canBuy || added || loading) return;
     setLoading(true);
+    setErr("");
 
     try {
       if (user) {
@@ -42,21 +44,29 @@ const canBuy = availability.can_buy;
           quantity: 1,
         });
       } else {
-        add(
+        const addedQty = add(
           {
             productId: product.id,
             slug: product.slug,
             name: product.name,
-            price: Number(product.current_price),
+            price: Math.round(Number(product.current_price) * 100), // cents
             image: product.primary_image,
+            stock: stock,
           },
           1
         );
+        if (addedQty === 0) {
+          setErr("Max stock in cart");
+          setTimeout(() => setErr(""), 2000);
+          return;
+        }
       }
       setAdded(true);
       setTimeout(() => setAdded(false), 1200);
-    } catch (err) {
-      console.error("Add to cart failed", err);
+    } catch (err: any) {
+      // Backend may return { error: "Only N available in stock." }
+      setErr(err?.response?.data?.error || "Could not add");
+      setTimeout(() => setErr(""), 2000);
     } finally {
       setLoading(false);
     }
@@ -82,7 +92,6 @@ const canBuy = availability.can_buy;
           </div>
         )}
 
-        {/* state badge */}
         {isComingSoon && (
           <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
             Coming Soon
@@ -111,15 +120,15 @@ const canBuy = availability.can_buy;
             {product.discount_price ? (
               <>
                 <span className="font-bold text-blue-600">
-                  {product.current_price} ETB
+                  {Number(product.current_price).toFixed(2)} ETB
                 </span>
                 <span className="text-xs line-through text-gray-400 ml-2">
-                  {product.price}
+                  {Number(product.price).toFixed(2)}
                 </span>
               </>
             ) : (
               <span className="font-bold text-blue-600">
-                {product.current_price} ETB
+                {Number(product.current_price).toFixed(2)} ETB
               </span>
             )}
           </div>
@@ -149,6 +158,7 @@ const canBuy = availability.can_buy;
             )}
           </button>
         </div>
+        {err && <p className="text-xs text-red-500 mt-2">{err}</p>}
       </div>
     </div>
   );

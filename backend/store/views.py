@@ -367,17 +367,32 @@ class CartItemAddView(APIView):
         cart = get_or_create_cart(request.user)
         pid = request.data.get("product")
         qty = int(request.data.get("quantity", 1))
+        if qty < 1:
+            return Response({"error": "Quantity must be at least 1."}, status=400)
+
         try:
-            product = Product.objects.get(pk=pid, is_active=True)
+            product = Product.objects.select_related("inventory").get(
+                pk=pid, is_active=True
+            )
         except Product.DoesNotExist:
             return Response({"error": "Product not found."}, status=404)
 
+        inv = getattr(product, "inventory", None)
+        stock = inv.stock if inv else 0
+        if stock == 0:
+            return Response({"error": "Product is out of stock."}, status=400)
+
         ci, created = CartItem.objects.get_or_create(
-            cart=cart, product=product, defaults={"quantity": qty}
+            cart=cart, product=product, defaults={"quantity": 0}
         )
-        if not created:
-            ci.quantity += qty
-            ci.save()
+        new_qty = ci.quantity + qty
+        if new_qty > stock:
+            return Response(
+                {"error": f"Only {stock} available in stock."},
+                status=400,
+            )
+        ci.quantity = new_qty
+        ci.save()
 
         items = cart.items.select_related("product").all()
         return Response({
@@ -392,7 +407,7 @@ class CartItemUpdateView(APIView):
     def patch(self, request, item_id):
         cart = get_or_create_cart(request.user)
         try:
-            ci = CartItem.objects.get(pk=item_id, cart=cart)
+            ci = CartItem.objects.select_related("product").get(pk=item_id, cart=cart)
         except CartItem.DoesNotExist:
             return Response({"error": "Item not in cart."}, status=404)
 
@@ -402,6 +417,14 @@ class CartItemUpdateView(APIView):
             if qty < 1:
                 ci.delete()
                 return Response(status=204)
+
+            inv = getattr(ci.product, "inventory", None)
+            stock = inv.stock if inv else 0
+            if qty > stock:
+                return Response(
+                    {"error": f"Only {stock} available in stock."},
+                    status=400,
+                )
             ci.quantity = qty
             ci.save()
 
@@ -415,7 +438,6 @@ class CartItemUpdateView(APIView):
         cart = get_or_create_cart(request.user)
         CartItem.objects.filter(pk=item_id, cart=cart).delete()
         return Response(status=204)
-
 
 # ============================================================
 # ORDERS (customer)

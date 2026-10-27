@@ -41,6 +41,7 @@ export default function ProductDetailPage() {
   const [myRating, setMyRating] = useState(5);
   const [myComment, setMyComment] = useState("");
   const [reviewErr, setReviewErr] = useState("");
+  const [addErr, setAddErr] = useState("");
 
   const load = () => {
     setLoading(true);
@@ -71,7 +72,13 @@ export default function ProductDetailPage() {
 
   const onAdd = async () => {
     if (!canBuy || adding) return;
+    if (qty > stock) {
+      setAddErr(`Only ${stock} available in stock.`);
+      setTimeout(() => setAddErr(""), 2500);
+      return;
+    }
     setAdding(true);
+    setAddErr("");
     try {
       if (user) {
         await api.post("/store/cart/add/", {
@@ -80,20 +87,27 @@ export default function ProductDetailPage() {
         });
         window.dispatchEvent(new Event("cart-updated"));
       } else {
-        add(
+        const addedQty = add(
           {
             productId: product.id,
             slug: product.slug,
             name: product.name,
-            price: Number(product.current_price),
+            price: Math.round(Number(product.current_price) * 100),
             image: product.primary_image,
+            stock: stock,
           },
           Math.max(1, qty)
         );
+        if (addedQty === 0) {
+          setAddErr("Max stock in cart.");
+          setTimeout(() => setAddErr(""), 2500);
+          return;
+        }
       }
       navigate("/cart");
-    } catch (err) {
-      console.error("Add to cart failed", err);
+    } catch (err: any) {
+      setAddErr(err?.response?.data?.error || "Could not add to cart.");
+      setTimeout(() => setAddErr(""), 2500);
     } finally {
       setAdding(false);
     }
@@ -135,6 +149,11 @@ export default function ProductDetailPage() {
                 {t("product.coming_soon")}
               </span>
             )}
+            {isLowStock && (
+              <span className="absolute top-3 left-3 bg-orange-500 text-white text-xs font-semibold uppercase tracking-wide px-3 py-1 rounded">
+                Only {stock} left
+              </span>
+            )}
           </div>
           {product.images.length > 1 && (
             <div className="grid grid-cols-5 gap-2 mt-3">
@@ -159,9 +178,11 @@ export default function ProductDetailPage() {
           </div>
 
           <div className="text-3xl font-bold text-blue-600 mb-4">
-            {product.current_price} ETB
+            {Number(product.current_price).toFixed(2)} ETB
             {product.discount_price && (
-              <span className="text-base line-through text-gray-400 ml-3">{product.price}</span>
+              <span className="text-base line-through text-gray-400 ml-3">
+                {Number(product.price).toFixed(2)}
+              </span>
             )}
           </div>
 
@@ -169,7 +190,6 @@ export default function ProductDetailPage() {
             {product.description || t("product.no_description")}
           </p>
 
-          {/* ---------- stock / availability ---------- */}
           <div className="mb-6">
             <span
               className={`text-sm ${
@@ -190,20 +210,23 @@ export default function ProductDetailPage() {
             <div className="flex items-center border rounded-lg">
               <button
                 onClick={() => setQty(Math.max(1, qty - 1))}
-                className="px-3 py-2 text-lg"
-                disabled={!canBuy}
+                className="px-3 py-2 text-lg disabled:opacity-40"
+                disabled={!canBuy || qty <= 1}
               >
                 −
               </button>
-              <span className="px-4">{qty}</span>
+              <span className="px-4 min-w-[2.5rem] text-center">{qty}</span>
               <button
-                onClick={() => setQty(qty + 1)}
-                className="px-3 py-2 text-lg"
-                disabled={!canBuy}
+                onClick={() => setQty(Math.min(qty + 1, stock))}
+                className="px-3 py-2 text-lg disabled:opacity-40"
+                disabled={!canBuy || qty >= stock}
               >
                 +
               </button>
             </div>
+            {canBuy && stock > 1 && (
+              <span className="text-xs text-gray-500">max {stock}</span>
+            )}
 
             <button
               onClick={onAdd}
@@ -225,6 +248,7 @@ export default function ProductDetailPage() {
               )}
             </button>
           </div>
+          {addErr && <p className="text-sm text-red-600 mb-4">{addErr}</p>}
         </div>
       </div>
 
