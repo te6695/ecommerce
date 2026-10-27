@@ -17,8 +17,12 @@ type ProductDetail = {
   images: { id: string; image: string; alt_text: string; is_primary: boolean }[];
   primary_image: string | null;
   average_rating: { average: number; count: number };
-  stock: number;
-  reorder_level?: number;   // ← NEW (optional, backend-optional)
+  availability: {
+    state: "in" | "low" | "out";
+    stock: number;
+    reorder_level: number;
+    can_buy: boolean;
+  };
   reviews?: Review[];
 };
 
@@ -54,11 +58,16 @@ export default function ProductDetailPage() {
   if (!product) return <p className="p-8">{t("product.not_found")}</p>;
 
   // ---------- availability ----------
-  const stock = product.stock ?? 0;
-  const reorderLevel = product.reorder_level ?? 5; // ⚠️ fallback if backend not updated
-  const isComingSoon = stock === 0;
-  const isLowStock = stock > 0 && stock <= reorderLevel;
-  const canBuy = !isComingSoon;
+  const availability = product.availability ?? {
+    state: "out" as const,
+    stock: 0,
+    reorder_level: 0,
+    can_buy: false,
+  };
+  const stock = availability.stock;
+  const isComingSoon = availability.state === "out";
+  const isLowStock = availability.state === "low";
+  const canBuy = availability.can_buy;
 
   const onAdd = async () => {
     if (!canBuy || adding) return;

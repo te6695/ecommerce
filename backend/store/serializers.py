@@ -31,15 +31,15 @@ class ProductListSerializer(serializers.ModelSerializer):
         max_digits=10, decimal_places=2, read_only=True
     )
     average_rating = serializers.SerializerMethodField()
-    availability = serializers.SerializerMethodField()   # ← replaces `stock`
-    reorder_level = serializers.SerializerMethodField()
+    availability = serializers.SerializerMethodField()
+
     class Meta:
         model = Product
         fields = [
             "id", "name", "slug", "price", "discount_price", "current_price",
             "category", "category_slug", "brand", "tags",
             "primary_image", "average_rating",
-            "availability",                                # ← single field
+            "availability",
         ]
 
     # ---------- helpers ----------
@@ -60,9 +60,9 @@ class ProductListSerializer(serializers.ModelSerializer):
     def get_availability(self, obj):
         """
         state:
-          - "out"        → stock == 0                → Coming Soon
-          - "low"        → stock <= reorder_level    → low-stock badge (still buyable)
-          - "in"         → otherwise                 → In Stock
+          - "out"  → stock == 0              → Coming Soon
+          - "low"  → stock <= reorder_level  → low-stock badge (still buyable)
+          - "in"   → otherwise               → In Stock
         can_buy: False only when stock == 0
         """
         inv = self._inv(obj)
@@ -77,15 +77,13 @@ class ProductListSerializer(serializers.ModelSerializer):
             state = "in"
 
         return {
-            "state": state,            # "in" | "low" | "out"
+            "state": state,
             "stock": stock,
             "reorder_level": reorder,
-            "can_buy": stock > 0,       # ← frontend disables button on this
+            "can_buy": stock > 0,
         }
-    def get_reorder_level(self, obj):
-        inv = getattr(obj, "inventory", None)
-        return inv.reorder_level if inv else 0
-        
+
+
 class ProductDetailSerializer(ProductListSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
     description = serializers.CharField()
@@ -132,7 +130,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     stock = serializers.IntegerField(required=False, min_value=0)
     reorder_level = serializers.IntegerField(required=False, min_value=0)
 
-    # ✅ NEW: slug is optional — create() generates it
     slug = serializers.SlugField(required=False, allow_blank=True)
 
     class Meta:
@@ -178,7 +175,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             inv.save()
 
         return instance
-    
 
 
 class InventorySerializer(serializers.ModelSerializer):
@@ -333,7 +329,6 @@ class OrderSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(
         source="get_status_display", read_only=True
     )
-    # Add this line to pull the email from the User model
     user_email = serializers.EmailField(source="user.email", read_only=True)
 
     delivered_at = serializers.DateTimeField(read_only=True)
@@ -354,7 +349,7 @@ class OrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "status", "status_display",
             "full_name", "phone", "shipping_address", "note",
-            "user_email",  # <--- Add it here
+            "user_email",
             "total_amount", "chapa_checkout_url",
             "created_at", "paid_at",
             "delivered_at", "confirmed_by_customer",

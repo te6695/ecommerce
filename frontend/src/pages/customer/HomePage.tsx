@@ -8,7 +8,6 @@ import { useAuth } from "../../context/AuthContext";
 import { Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 
 export type Product = {
-  is_coming_soon: any;
   id: string;
   name: string;
   slug: string;
@@ -20,9 +19,13 @@ export type Product = {
   brand: string;
   primary_image: string | null;
   average_rating: { average: number; count: number };
-  stock: number;
+  availability: {
+    state: "in" | "low" | "out";
+    stock: number;
+    reorder_level: number;
+    can_buy: boolean;
+  };
 };
-
 type Category = { id: string; name: string; slug: string };
 
 export default function HomePage() {

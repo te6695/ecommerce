@@ -17,12 +17,17 @@ export default function ProductCard({
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // ---------- availability ----------
-  const stock = product.stock ?? 0;
-  const reorderLevel = product.reorder_level ?? 5; // ⚠️ fallback if backend not updated
-  const isComingSoon = stock === 0;
-  const isLowStock = stock > 0 && stock <= reorderLevel;
-  const canBuy = !isComingSoon;
+ // ---------- availability ----------
+const availability = product.availability ?? {
+  state: "out" as const,
+  stock: 0,
+  reorder_level: 0,
+  can_buy: false,
+};
+const stock = availability.stock;
+const isComingSoon = availability.state === "out";
+const isLowStock = availability.state === "low";
+const canBuy = availability.can_buy;
 
   const onAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
