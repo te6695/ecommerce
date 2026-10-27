@@ -27,6 +27,8 @@ class ProductListSerializer(serializers.ModelSerializer):
     category = serializers.CharField(source="category.name", read_only=True)
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     primary_image = serializers.SerializerMethodField()
+    
+    stock = serializers.SerializerMethodField()  
     current_price = serializers.DecimalField(
         max_digits=10, decimal_places=2, read_only=True
     )
@@ -40,9 +42,13 @@ class ProductListSerializer(serializers.ModelSerializer):
             "category", "category_slug", "brand", "tags",
             "primary_image", "average_rating",
             "availability",
+            "is_active", 
+            "stock",                              # ← NEW
         ]
 
-    # ---------- helpers ----------
+    def get_stock(self, obj):
+        inv = getattr(obj, "inventory", None)
+        return inv.stock if inv else 0
     def _inv(self, obj):
         return getattr(obj, "inventory", None)
 
@@ -129,13 +135,14 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     )
     stock = serializers.IntegerField(required=False, min_value=0)
     reorder_level = serializers.IntegerField(required=False, min_value=0)
-
+    is_active = serializers.BooleanField(default=True)
     slug = serializers.SlugField(required=False, allow_blank=True)
 
     class Meta:
         model = Product
         fields = [
-            "id", "name", "slug", "description",
+            "id", "name", "name_am",                   
+            "slug", "description", "description_am",
             "category", "price", "discount_price",
             "brand", "tags", "is_active",
             "stock", "reorder_level",

@@ -17,12 +17,20 @@ type Product = {
   category_slug: string | null;
   primary_image: string | null;
   stock: number;
-  is_active?: boolean;
+  is_active: boolean;
+  availability?: {
+    state: "in" | "low" | "out";
+    stock: number;
+    reorder_level: number;
+    can_buy: boolean;
+  };
 };
 
 type ProductDetail = Product & {
   images: { id: string; image: string; is_primary: boolean }[];
   category?: string | null;
+  name_am?: string;
+  description_am?: string;
 };
 
 export default function ManageProducts() {
@@ -44,9 +52,9 @@ export default function ManageProducts() {
 
   const [form, setForm] = useState({
     name: "",
-    name_am: "",              // ← added
+    name_am: "",
     description: "",
-    description_am: "", 
+    description_am: "",
     price: "",
     discount_price: "",
     brand: "",
@@ -101,9 +109,9 @@ export default function ManageProducts() {
     setEditing(null);
     setForm({
       name: "",
-      name_am: "",              
+      name_am: "",
       description: "",
-      description_am: "", 
+      description_am: "",
       price: "",
       discount_price: "",
       brand: "",
@@ -121,9 +129,9 @@ export default function ManageProducts() {
     try {
       const { data } = await api.get(`/store/products/${p.slug}/`);
       setEditing(data);
-      setForm({  
-        name_am:data.name_am,
-        description_am:data.description_am,      
+      setForm({
+        name_am: data.name_am ?? "",
+        description_am: data.description_am ?? "",
         name: data.name,
         description: data.description || "",
         price: data.price,
@@ -131,8 +139,9 @@ export default function ManageProducts() {
         brand: data.brand || "",
         tags: data.tags || "",
         category: categories.find((c) => c.slug === data.category_slug)?.id || "",
-        stock: String(data.stock ?? 0),
-        reorder_level: "5",
+        // ✅ Correctly read stock and reorder_level from availability object
+        stock: String(data.availability?.stock ?? data.stock ?? 0),
+        reorder_level: String(data.availability?.reorder_level ?? 5),
         is_active: data.is_active ?? true,
       });
       setImageFiles([]);
@@ -177,7 +186,9 @@ export default function ManageProducts() {
       if (form.category) fd.append("category", form.category);
       fd.append("stock", form.stock);
       fd.append("reorder_level", form.reorder_level);
-      fd.append("is_active", form.is_active ? "true" : "false");
+      
+      // ✅ Use "1" / "0" instead of "true" / "false" to guarantee backend parsing
+      fd.append("is_active", form.is_active ? "1" : "0");
 
       let saved: ProductDetail;
       if (editing) {
@@ -243,6 +254,7 @@ export default function ManageProducts() {
       setErr(e.response?.data?.error || "Could not remove image.");
     }
   };
+
   const totalPages = Math.ceil(totalCount / pageSize);
 
   return (
@@ -286,10 +298,11 @@ export default function ManageProducts() {
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 scrollbar-hide">
               <button
                 onClick={() => updateParam("category", "")}
-                className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${!categoryFilter
-                  ? "bg-blue-600 text-white"
-                  : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
-                  }`}
+                className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                  !categoryFilter
+                    ? "bg-blue-600 text-white"
+                    : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
+                }`}
               >
                 All
               </button>
@@ -297,10 +310,11 @@ export default function ManageProducts() {
                 <button
                   key={c.id}
                   onClick={() => updateParam("category", c.slug)}
-                  className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${categoryFilter === c.slug
-                    ? "bg-blue-600 text-white"
-                    : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
-                    }`}
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                    categoryFilter === c.slug
+                      ? "bg-blue-600 text-white"
+                      : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700"
+                  }`}
                 >
                   {c.name}
                 </button>
@@ -312,8 +326,9 @@ export default function ManageProducts() {
 
       {/* ---------- MAIN CONTENT ---------- */}
       <div
-        className={`flex-1 overflow-hidden grid gap-4 mt-3 ${showForm ? "lg:grid-cols-[1fr_360px]" : "grid-cols-1"
-          }`}
+        className={`flex-1 overflow-hidden grid gap-4 mt-3 ${
+          showForm ? "lg:grid-cols-[1fr_360px]" : "grid-cols-1"
+        }`}
       >
         {/* TABLE */}
         <div className="flex flex-col h-full overflow-hidden">
@@ -352,7 +367,11 @@ export default function ManageProducts() {
                   {products.map((p, idx) => (
                     <tr
                       key={p.id}
-                      className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                      className={`transition-colors ${
+                        p.is_active === false
+                          ? "opacity-60 bg-gray-50 dark:bg-gray-800/30"
+                          : "hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                      }`}
                     >
                       <td className="p-2 text-center text-gray-500 text-[11px] font-mono">
                         {(page - 1) * pageSize + idx + 1}
@@ -372,8 +391,15 @@ export default function ManageProducts() {
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="font-medium text-gray-900 dark:text-gray-100 truncate">
-                              {p.name}
+                            <div className="flex items-center gap-1">
+                              <span className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                                {p.name}
+                              </span>
+                              {p.is_active === false && (
+                                <span className="text-[9px] bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 px-1 py-0.5 rounded uppercase">
+                                  Inactive
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] text-gray-500 truncate">
                               {p.brand || "—"}
@@ -388,7 +414,6 @@ export default function ManageProducts() {
                         </span>
                       </td>
 
-                      {/* ✅ FIXED: Bold = discounted (current) price. Strikethrough = original price. */}
                       <td className="p-2 text-right">
                         {p.discount_price ? (
                           <>
@@ -408,12 +433,13 @@ export default function ManageProducts() {
 
                       <td className="p-2 text-right">
                         <span
-                          className={`inline-flex items-center justify-center min-w-[1.75rem] px-1.5 py-0.5 rounded text-[11px] font-bold ${p.stock === 0
-                            ? "bg-red-100 text-red-700"
-                            : p.stock < 10
+                          className={`inline-flex items-center justify-center min-w-[1.75rem] px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                            p.stock === 0
+                              ? "bg-red-100 text-red-700"
+                              : p.stock < 10
                               ? "bg-yellow-100 text-yellow-700"
                               : "bg-green-100 text-green-700"
-                            }`}
+                          }`}
                         >
                           {p.stock}
                         </span>
@@ -495,11 +521,11 @@ export default function ManageProducts() {
                   required
                 />
                 <Field
-  label="ስም (አማርኛ)"
-  value={form.name_am}
-  onChange={(v) => setForm({ ...form, name_am: v })}
-  placeholder="ለምሳሌ፡ ስልክ"
-/>
+                  label="ስም (አማርኛ)"
+                  value={form.name_am}
+                  onChange={(v) => setForm({ ...form, name_am: v })}
+                  placeholder="ለምሳሌ፡ ስልክ"
+                />
 
                 <div className="grid grid-cols-2 gap-2">
                   <Field
@@ -556,7 +582,7 @@ export default function ManageProducts() {
 
                 <div className="grid grid-cols-2 gap-2">
                   <Field
-                    label="Initial Stock"
+                    label="Stock"
                     type="number"
                     value={form.stock}
                     onChange={(v) => setForm({ ...form, stock: v })}
@@ -583,14 +609,18 @@ export default function ManageProducts() {
                   />
                 </label>
                 <label className="block">
-  <span className="text-xs font-medium text-gray-600 dark:text-gray-400">መግለጫ (አማርኛ)</span>
-  <textarea
-    rows={2}
-    value={form.description_am}
-    onChange={(e) => setForm({ ...form, description_am: e.target.value })}
-    className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none"
-  />
-</label>
+                  <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    መግለጫ (አማርኛ)
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={form.description_am}
+                    onChange={(e) =>
+                      setForm({ ...form, description_am: e.target.value })
+                    }
+                    className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none"
+                  />
+                </label>
 
                 <div className="border-t border-gray-100 dark:border-gray-800 pt-3">
                   <label className="block mb-2">
@@ -649,7 +679,7 @@ export default function ManageProducts() {
                     onChange={(e) =>
                       setForm({ ...form, is_active: e.target.checked })
                     }
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
                   />
                   <label
                     htmlFor="isActive"
