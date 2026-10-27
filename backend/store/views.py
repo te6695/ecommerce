@@ -37,14 +37,29 @@ class CategoryListView(APIView):
         return Response(CategorySerializer(qs, many=True).data)
 
 
+
+
 class ProductListView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        qs = Product.objects.filter(is_active=True).select_related(
+        # 1. Base queryset (include inventory for availability)
+        qs = Product.objects.all().select_related(
             "category", "inventory"
         ).prefetch_related("images", "reviews")
 
+        # 2. ONLY show inactive products to managers
+        is_manager = (
+            request.user.is_authenticated 
+            and request.user.role 
+            and request.user.role.name in ["admin", "store_manager", "order_manager"]
+        )
+        
+        if not is_manager:
+            # Customers only see active products
+            qs = qs.filter(is_active=True)
+
+        # 3. Apply existing filters
         q = request.query_params.get("search")
         if q:
             qs = qs.filter(
@@ -99,8 +114,6 @@ class ProductListView(APIView):
                 items, many=True, context={"request": request}
             ).data,
         })
-
-
 class ProductDetailView(APIView):
     permission_classes = [AllowAny]
 
