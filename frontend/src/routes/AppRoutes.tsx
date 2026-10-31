@@ -47,11 +47,12 @@ import SupplierApi from "../pages/store-manager/SupplierApi";
 import ManageOrders from "../pages/order-manager/ManageOrders";
 import ManageRefunds from "../pages/order-manager/ManageRefunds";
 import ReviewShipping from "../pages/order-manager/ReviewShipping";
-import EnsureShipping from "../pages/order-manager/EnsureShipping";
+// import EnsureShipping from "../pages/order-manager/EnsureShipping";
 import ManageChats from "../pages/order-manager/ManageChats";
 
 // ---- Staff dashboard (permission-driven) ----
 import StaffHome from "../pages/staff/StaffHome";
+import StaffProfile from "../pages/staff/StaffProfile";
 
 export default function AppRoutes() {
   return (
@@ -112,6 +113,7 @@ export default function AppRoutes() {
 
           {/* Permission-driven dashboard for every staff role */}
           <Route path="dashboard" element={<StaffHome />} />
+          <Route path="/staff/profile" element={<StaffProfile />} />
 
           {/* ----- Admin pages ----- */}
           <Route element={<PermGuard code="manage_users" />}>
@@ -145,7 +147,7 @@ export default function AppRoutes() {
           <Route element={<PermGuard code="manage_orders" />}>
             <Route path="orders" element={<ManageOrders />} />
             <Route path="shipping/review" element={<ReviewShipping />} />
-            <Route path="shipping/ensure" element={<EnsureShipping />} />
+            {/* <Route path="shipping/ensure" element={<EnsureShipping />} /> */}
           </Route>
           <Route element={<PermGuard code="manage_refunds" />}>
             <Route path="refunds" element={<ManageRefunds />} />

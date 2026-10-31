@@ -1,7 +1,7 @@
 {
   "nav": {
     "dashboard": "Dashboard",
-    "browse": "Browse products",
+    "browse": "All",
     "cart": "My cart",
     "orders": "My orders",
     "recommendations": "Recommendations",
@@ -11,7 +11,10 @@
     "light_mode": "Light mode",
     "dark_mode": "Dark mode",
     "sign_in": "Sign in",
-    "sign_up": "Sign up"
+    "sign_up": "Sign up",
+    "logout_confirm_title": "Log out?",
+    "logout_confirm_message": "Are you sure you want to log out of your account?",
+    "cancel": "Cancel"
   },
   "dashboard": {
     "welcome": "Welcome back",

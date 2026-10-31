@@ -2,6 +2,12 @@ from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.conf import settings
 import uuid
+import imagehash
+from PIL import Image
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+import requests
+from io import BytesIO
 
 
 class Category(models.Model):
@@ -49,6 +55,12 @@ class Product(models.Model):
         max_length=255, blank=True,
         help_text="Comma-separated keywords for search.",
     )
+    
+    # --- NEW FIELD FOR IMAGE SEARCH ---
+    image_hash = models.CharField(
+        max_length=64, blank=True, null=True, db_index=True, 
+        help_text="Perceptual hash for visual search"
+    )
 
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -72,6 +84,38 @@ class Product(models.Model):
             "count": agg["count"] or 0,
         }
 
+    def generate_image_hash(self):
+        """Finds the primary image and calculates its visual fingerprint."""
+        media = self.media.filter(media_type="image", is_primary=True).first()
+        img_field = media.file if media else None
+        
+        if not img_field:
+            img = self.images.filter(is_primary=True).first() or self.images.first()
+            img_field = img.image if img else None
+
+        if img_field:
+            try:
+                # Check if the file is hosted on a CDN (like Cloudinary)
+                if hasattr(img_field, 'url') and str(img_field.url).startswith('http'):
+                    # Download the image into memory
+                    response = requests.get(img_field.url, timeout=10)
+                    response.raise_for_status()
+                    img = Image.open(BytesIO(response.content))
+                else:
+                    # Local file
+                    with img_field.open('rb') as f:
+                        img = Image.open(f)
+                
+                # Calculate hash
+                hash_val = str(imagehash.phash(img))
+                
+                if self.image_hash != hash_val:
+                    Product.objects.filter(pk=self.pk).update(image_hash=hash_val)
+                    self.image_hash = hash_val
+                    print(f"Successfully hashed {self.name}: {hash_val}")
+            except Exception as e:
+                print(f"Failed to hash image for {self.name}: {e}")
+
 
 class ProductImage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -85,6 +129,46 @@ class ProductImage(models.Model):
 
     class Meta:
         ordering = ["-is_primary", "order", "id"]
+
+
+class ProductMedia(models.Model):
+    """Extra gallery media: front/back overlay images and video previews."""
+    MEDIA_TYPES = [
+        ("image", "Image"),
+        ("video", "Video"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="media"
+    )
+    variant = models.ForeignKey(
+        "ProductVariant", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="media",
+    )
+    media_type = models.CharField(max_length=10, choices=MEDIA_TYPES, default="image")
+    file = models.FileField(upload_to="product_media/")
+    alt_text = models.CharField(max_length=200, blank=True)
+    is_overlay = models.BooleanField(
+        default=False,
+        help_text="Show as small overlay on top of the main image (e.g. back view).",
+    )
+    overlay_x = models.FloatField(default=0.82, help_text="0..1 from left")
+    overlay_y = models.FloatField(default=0.08, help_text="0..1 from top")
+    overlay_width = models.FloatField(default=0.16, help_text="0..1 of container width")
+    is_primary = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-is_primary", "order", "id"]
+
+@receiver(post_save, sender=ProductImage)
+@receiver(post_save, sender=ProductMedia)
+def update_product_image_hash(sender, instance, **kwargs):
+    """Triggers when an image is uploaded or updated."""
+    # Only recalculate if an image file exists and it's marked primary
+    if instance.product and (getattr(instance, 'is_primary', False) or sender == ProductImage):
+        instance.product.generate_image_hash()
+
 
 
 class Inventory(models.Model):
@@ -342,3 +426,31 @@ class ProductView(models.Model):
 
     class Meta:
         ordering = ["-viewed_at"]
+class ProductVariant(models.Model):
+    """A specific color/size combination of a product with its own stock."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="variants"
+    )
+    color = models.CharField(max_length=60, blank=True)
+    color_hex = models.CharField(max_length=7, blank=True, default="")
+    size = models.CharField(max_length=40, blank=True)
+    sku = models.CharField(max_length=120, blank=True)
+    price_override = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(0)],
+    )
+    stock = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["color", "size"]
+        unique_together = ("product", "color", "size")
+
+    def __str__(self):
+        parts = [self.color, self.size]
+        label = " / ".join(p for p in parts if p) or "default"
+        return f"{self.product.name} — {label}"
+
+

@@ -1,7 +1,7 @@
 {
   "nav": {
     "dashboard": "ዳሽቦርድ",
-    "browse": "ምርቶችን ያስሱ",
+    "browse": "ምርቶች",
     "cart": "የእኔ ጋሪ",
     "orders": "የእኔ ትዕዛዞች",
     "recommendations": "ምክሮች",
@@ -11,7 +11,10 @@
     "light_mode": "ብርሃን ጎድን",
     "dark_mode": "ጨለማ ጎድን",
     "sign_in": "ግባ",
-    "sign_up": "ተመዝገብ"
+    "sign_up": "ተመዝገብ",
+    "logout_confirm_title": "ውጣ?",
+    "logout_confirm_message": "እርግጠኛ ነዎት ከመለያዎ መውጣት ይፈልጋሉ?",
+    "cancel": "ሰርዝ"
   },
   "dashboard": {
     "welcome": "እንኳን ደህና መጡ",

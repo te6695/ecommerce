@@ -12,6 +12,7 @@ from .models import (
     Category, Product, ProductImage, Inventory, Review,
     Cart, CartItem, Order, OrderItem, Refund,
     ChatThread, ChatMessage, ProductView,
+    ProductVariant, ProductMedia,                 # ← ADD
 )
 from .serializers import (
     CategorySerializer, CategoryWriteSerializer,
@@ -19,11 +20,18 @@ from .serializers import (
     ProductImageSerializer, InventorySerializer, ReviewSerializer,
     CartItemSerializer, OrderSerializer, OrderItemSerializer,
     RefundSerializer, ChatThreadSerializer, ChatMessageSerializer,
+    ProductVariantSerializer, ProductMediaSerializer,   # ← ADD
 )
 from accounts.permissions import HasPermCode
 from django.db import transaction
 from django.conf import settings
 from payments.chapa import initialize_payment, verify_payment
+import base64
+import io
+import imagehash
+from PIL import Image
+
+
 
 
 # ============================================================
@@ -1239,3 +1247,163 @@ class AIUserDataView(APIView):
             "purchases": [str(pid) for pid in purchased_ids if pid],
             "views": [str(pid) for pid in viewed_ids if pid],
         })
+class ProductVariantWriteView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+
+    def post(self, request, pk):
+        product = get_object_or_404(Product, pk=pk)
+        s = ProductVariantSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        s.save(product=product)
+        return Response(s.data, status=201)
+
+    def patch(self, request, pk, variant_id):
+        variant = get_object_or_404(ProductVariant, pk=variant_id, product__pk=pk)
+        s = ProductVariantSerializer(variant, data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        s.save()
+        return Response(s.data)
+
+    def delete(self, request, pk, variant_id):
+        variant = get_object_or_404(ProductVariant, pk=variant_id, product__pk=pk)
+        variant.delete()
+        return Response(status=204)
+
+
+class ProductMediaUploadView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        product = get_object_or_404(Product, pk=pk)
+
+        data = request.data.dict() if hasattr(request.data, "dict") else dict(request.data)
+        if "file" in request.FILES:
+            data["file"] = request.FILES["file"]
+
+        s = ProductMediaSerializer(data=data, context={"request": request})
+        s.is_valid(raise_exception=True)
+
+        if s.validated_data.get("is_primary"):
+            ProductMedia.objects.filter(product=product, is_primary=True).update(
+                is_primary=False
+            )
+
+        s.save(product=product)
+        return Response(s.data, status=201)
+
+class ProductMediaDeleteView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+
+    def delete(self, request, pk, media_id):
+        media = get_object_or_404(ProductMedia, pk=media_id, product__pk=pk)
+        try:
+            media.file.delete(save=False)
+        except Exception:
+            pass
+        media.delete()
+        return Response(status=204)
+
+class SearchByImageAPIView(APIView):
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+
+    def post(self, request):
+        base64_image = request.data.get("image")
+        if not base64_image:
+            return Response({"error": "No image provided."}, status=400)
+
+        try:
+            format, imgstr = base64_image.split(';base64,')
+            image_bytes = base64.b64decode(imgstr)
+        except Exception:
+            return Response({"error": "Invalid image format."}, status=400)
+
+        try:
+            # 1. Normalize the uploaded image
+            uploaded_img = Image.open(io.BytesIO(image_bytes)).convert('RGB')
+            uploaded_img = uploaded_img.resize((64, 64), Image.Resampling.LANCZOS)
+            uploaded_hash = imagehash.phash(uploaded_img)
+            
+            # Get average color
+            small = uploaded_img.resize((1, 1), Image.Resampling.LANCZOS)
+            uploaded_rgb = small.getpixel((0, 0))
+
+            # 2. Fetch ONLY products with a valid hex hash string
+            products = Product.objects.filter(
+                is_active=True,
+                image_hash__isnull=False,
+            ).exclude(image_hash="").exclude(image_hash="None")
+
+            print(f"\n--- VISUAL SEARCH ---")
+            print(f"Uploaded Hash: {uploaded_hash} | RGB: {uploaded_rgb}")
+            print(f"Products to check: {products.count()}")
+
+            best_match = None
+            best_score = float('inf')
+
+            for product in products:
+                try:
+                    # Reject invalid hashes
+                    if not product.image_hash or len(product.image_hash) < 10:
+                        continue
+
+                    prod_hash = imagehash.hex_to_hash(product.image_hash)
+                    hash_diff = uploaded_hash - prod_hash
+
+                    # Get product image
+                    media = product.media.filter(media_type="image", is_primary=True).first()
+                    img_field = media.file if media else None
+                    if not img_field:
+                        img = product.images.filter(is_primary=True).first() or product.images.first()
+                        img_field = img.image if img else None
+
+                    if not img_field:
+                        continue
+
+                    # Download from Cloudinary or open locally
+                    if hasattr(img_field, 'url') and str(img_field.url).startswith('http'):
+                        r = requests.get(img_field.url, timeout=10)
+                        r.raise_for_status()
+                        p_img = Image.open(BytesIO(r.content)).convert('RGB')
+                    else:
+                        with img_field.open('rb') as f:
+                            p_img = Image.open(f).convert('RGB')
+
+                    p_img = p_img.resize((64, 64), Image.Resampling.LANCZOS)
+                    p_small = p_img.resize((1, 1), Image.Resampling.LANCZOS)
+                    p_rgb = p_small.getpixel((0, 0))
+
+                    color_diff = sum((a - b) ** 2 for a, b in zip(uploaded_rgb, p_rgb)) ** 0.5
+
+                    # Combined score
+                    score = (hash_diff * 0.4) + (color_diff * 0.6)
+
+                    print(f"{product.name[:15]:<15} | HashDiff: {hash_diff:<4} | ColorDiff: {color_diff:<6.1f} | Score: {score:.1f}")
+
+                    if score < best_score:
+                        best_score = score
+                        best_match = product
+                except Exception as e:
+                    print(f"Skipping {product.name}: {e}")
+                    continue
+
+            # ALWAYS return a Response
+            if best_match and best_score <= 60:
+                print(f"--> MATCH: {best_match.name} (Score: {best_score:.1f})\n")
+                return Response({
+                    "matched_product_slug": best_match.slug,
+                    "product_name": best_match.name,
+                })
+
+            print(f"--> NO MATCH (Best: {best_score})\n")
+            return Response({
+                "message": "No visually matching products found."
+            }, status=200)
+
+        except Exception as e:
+            print(f"FATAL ERROR: {e}\n")
+            return Response({"error": str(e)}, status=500)

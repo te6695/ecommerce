@@ -2,9 +2,10 @@ from rest_framework import serializers
 from django.utils.text import slugify
 
 from .models import (
-    Category, Product, ProductImage, Review, Inventory,
+    Category, Product, ProductImage, Inventory, Review,
     CartItem, Order, OrderItem, Refund,
     ChatThread, ChatMessage,
+    ProductVariant, ProductMedia,   # ← ADDED
 )
 
 
@@ -23,12 +24,93 @@ class ProductImageSerializer(serializers.ModelSerializer):
         fields = ["id", "image", "alt_text", "is_primary", "order"]
 
 
+# ---- Variants & Media (defined BEFORE consumers) ----
+class ProductVariantSerializer(serializers.ModelSerializer):
+    price_override = serializers.DecimalField(
+        max_digits=10, decimal_places=2,
+        required=False, allow_null=True, min_value=0,
+    )
+    stock = serializers.IntegerField(required=False, min_value=0)
+
+    class Meta:
+        model = ProductVariant
+        fields = [
+            "id", "color", "color_hex", "size", "sku",
+            "price_override", "stock", "is_active",
+        ]
+
+
+class ProductMediaSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+    file = serializers.FileField(write_only=True, required=False)
+
+    IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "gif"}
+    VIDEO_EXTENSIONS = {"mp4", "webm", "mov", "m4v", "ogg"}
+    MAX_IMAGE_MB = 10
+    MAX_VIDEO_MB = 100
+
+    class Meta:
+        model = ProductMedia
+        fields = [
+            "id", "media_type", "url", "file", "alt_text",
+            "is_overlay", "overlay_x", "overlay_y", "overlay_width",
+            "is_primary", "order",
+        ]
+        read_only_fields = ["id", "url"]
+
+    def get_url(self, obj):
+        if not obj.file:
+            return None
+        request = self.context.get("request")
+        url = obj.file.url
+        return request.build_absolute_uri(url) if request else url
+
+    def validate(self, attrs):
+        f = attrs.get("file")
+        media_type = attrs.get("media_type", "image")
+
+        if self.instance is None and not f:
+            raise serializers.ValidationError({"file": "File is required."})
+
+        if f:
+            ext = (f.name.rsplit(".", 1)[-1] or "").lower()
+            if media_type == "image":
+                if ext not in self.IMAGE_EXTENSIONS:
+                    raise serializers.ValidationError(
+                        {"file": f"Unsupported image format: .{ext}. Allowed: {sorted(self.IMAGE_EXTENSIONS)}"}
+                    )
+                if f.size > self.MAX_IMAGE_MB * 1024 * 1024:
+                    raise serializers.ValidationError(
+                        {"file": f"Image too large (max {self.MAX_IMAGE_MB} MB)."}
+                    )
+            elif media_type == "video":
+                if ext not in self.VIDEO_EXTENSIONS:
+                    raise serializers.ValidationError(
+                        {"file": f"Unsupported video format: .{ext}. Allowed: {sorted(self.VIDEO_EXTENSIONS)}"}
+                    )
+                if f.size > self.MAX_VIDEO_MB * 1024 * 1024:
+                    raise serializers.ValidationError(
+                        {"file": f"Video too large (max {self.MAX_VIDEO_MB} MB)."}
+                    )
+            else:
+                raise serializers.ValidationError(
+                    {"media_type": "Must be 'image' or 'video'."}
+                )
+
+        # Overlay only makes sense for images
+        if attrs.get("is_overlay") and attrs.get("media_type") == "video":
+            raise serializers.ValidationError(
+                {"is_overlay": "Video cannot be used as overlay."}
+            )
+
+        return attrs
+
+# ---- Product list/detail ----
 class ProductListSerializer(serializers.ModelSerializer):
     category = serializers.CharField(source="category.name", read_only=True)
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     primary_image = serializers.SerializerMethodField()
-    
-    stock = serializers.SerializerMethodField()  
+    stock = serializers.SerializerMethodField()
     current_price = serializers.DecimalField(
         max_digits=10, decimal_places=2, read_only=True
     )
@@ -42,17 +124,25 @@ class ProductListSerializer(serializers.ModelSerializer):
             "category", "category_slug", "brand", "tags",
             "primary_image", "average_rating",
             "availability",
-            "is_active", 
-            "stock",                              # ← NEW
+            "is_active",
+            "stock",
         ]
 
     def get_stock(self, obj):
         inv = getattr(obj, "inventory", None)
         return inv.stock if inv else 0
+
     def _inv(self, obj):
         return getattr(obj, "inventory", None)
 
     def get_primary_image(self, obj):
+        # Prefer ProductMedia marked primary
+        media = obj.media.filter(media_type="image", is_primary=True).first()
+        if media and media.file:
+            request = self.context.get("request")
+            url = media.file.url
+            return request.build_absolute_uri(url) if request else url
+
         img = obj.images.filter(is_primary=True).first() or obj.images.first()
         if not img:
             return None
@@ -66,10 +156,9 @@ class ProductListSerializer(serializers.ModelSerializer):
     def get_availability(self, obj):
         """
         state:
-          - "out"  → stock == 0              → Coming Soon
-          - "low"  → stock <= reorder_level  → low-stock badge (still buyable)
-          - "in"   → otherwise               → In Stock
-        can_buy: False only when stock == 0
+          - "out"  → stock == 0
+          - "low"  → stock <= reorder_level
+          - "in"   → otherwise
         """
         inv = self._inv(obj)
         stock = inv.stock if inv else 0
@@ -92,12 +181,14 @@ class ProductListSerializer(serializers.ModelSerializer):
 
 class ProductDetailSerializer(ProductListSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
+    variants = ProductVariantSerializer(many=True, read_only=True)
+    media = ProductMediaSerializer(many=True, read_only=True)
     description = serializers.CharField()
     tags = serializers.CharField()
 
     class Meta(ProductListSerializer.Meta):
         fields = ProductListSerializer.Meta.fields + [
-            "description", "tags", "images", "created_at",
+            "description", "tags", "images", "variants", "media", "created_at",
         ]
 
 
@@ -141,7 +232,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = [
-            "id", "name", "name_am",                   
+            "id", "name", "name_am",
             "slug", "description", "description_am",
             "category", "price", "discount_price",
             "brand", "tags", "is_active",
@@ -210,17 +301,22 @@ class CartItemSerializer(serializers.ModelSerializer):
     )
     image = serializers.SerializerMethodField()
     subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
-    stock = serializers.SerializerMethodField()              # ← NEW
+    stock = serializers.SerializerMethodField()
 
     class Meta:
         model = CartItem
         fields = [
             "id", "product_id", "product_slug", "product_name",
-            "unit_price", "image", "quantity", "subtotal",
-            "stock",                                          # ← NEW
+            "unit_price", "image", "quantity", "subtotal", "stock",
         ]
 
     def get_image(self, obj):
+        media = obj.product.media.filter(media_type="image", is_primary=True).first()
+        if media and media.file:
+            request = self.context.get("request")
+            url = media.file.url
+            return request.build_absolute_uri(url) if request else url
+
         img = obj.product.images.filter(is_primary=True).first() or obj.product.images.first()
         if not img:
             return None
@@ -231,6 +327,8 @@ class CartItemSerializer(serializers.ModelSerializer):
     def get_stock(self, obj):
         inv = getattr(obj.product, "inventory", None)
         return inv.stock if inv else 0
+
+
 # ============================================================
 # ORDER ITEMS
 # ============================================================
@@ -372,4 +470,4 @@ class OrderSerializer(serializers.ModelSerializer):
 
     def get_refund(self, obj):
         r = obj.refunds.order_by("-created_at").first()
-        return RefundSerializer(r).data if r else None
+        return RefundSerializer(r, context=self.context).data if r else None

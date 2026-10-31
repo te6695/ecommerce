@@ -1,31 +1,15 @@
 import { useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { usePermissions } from "../hooks/usePermissions"; // <-- Add this
+import { usePermissions } from "../hooks/usePermissions";
 import { useTheme } from "../context/ThemeContext";
+import ConfirmModal from "../components/ConfirmModal";
 
 import {
-  LayoutDashboard,
-  Users,
-  Key,
-  Mail,
-  Settings,
-  FolderOpen,
-  Package,
-  Tag,
-  Truck,
-  Receipt,
-  CircleDollarSign,
-  Clock,
-  CheckCircle,
-  TrendingUp,
-  ChevronLeft,
-  ChevronRight,
-  Sun,
-  Moon,
-  LogOut,
-  Wrench,
-  MessageSquare,
+  LayoutDashboard, Users, Key, Mail, Settings, FolderOpen, Package,
+  Tag, Truck, Receipt, CircleDollarSign, Clock, CheckCircle,
+  TrendingUp, ChevronLeft, ChevronRight, Sun, Moon, LogOut,
+  Wrench, MessageSquare, User,
 } from "lucide-react";
 
 type Item = {
@@ -41,71 +25,61 @@ const ALL_ITEMS: Item[] = [
   { to: "/staff/permissions", label: "Permissions & Roles", icon: Key, perm: "manage_permissions" },
   { to: "/staff/appeals", label: "Appeals", icon: Mail, perm: "block_customer" },
   { to: "/staff/settings", label: "System Settings", icon: Settings, perm: "manage_system_settings" },
-  
   { to: "/staff/categories", label: "Categories", icon: FolderOpen, perm: "manage_categories" },
   { to: "/staff/products", label: "Products", icon: Package, perm: "manage_products" },
   { to: "/staff/inventory", label: "Inventory", icon: Tag, perm: "manage_inventory" },
   { to: "/staff/supplier", label: "Supplier API", icon: Truck, perm: "buy_via_supplier_api" },
-
   { to: "/staff/orders", label: "Customer Orders", icon: Receipt, perm: "manage_orders" },
   { to: "/staff/refunds", label: "Refunds", icon: CircleDollarSign, perm: "manage_refunds" },
   { to: "/staff/chats", label: "Chat Queue", icon: MessageSquare, perm: "manage_refunds" },
   { to: "/staff/shipping/review", label: "Review Shipping Delay", icon: Clock, perm: "manage_orders" },
   { to: "/staff/shipping/ensure", label: "Ensure Shipping Success", icon: CheckCircle, perm: "manage_orders" },
-
   { to: "/staff/reports", label: "View reports", icon: TrendingUp, perm: "view_reports" },
+  { to: "/staff/profile", label: "My Profile", icon: User },
 ];
 
 export default function StaffLayout() {
   const { user, logout } = useAuth();
-  const { hasPerm } = usePermissions(); // <-- Add this
+  const { hasPerm } = usePermissions();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+
   const role = user?.role || "";
   const email = user?.email || "";
 
-  // 🔴 FIX: Rely purely on effective permissions (hasPerm).
-  // If it's checked for them (whether by role or grant), they see it.
-  const items = ALL_ITEMS.filter((it) => {
-    if (!it.perm) return true; // Dashboard is always visible
-    return hasPerm(it.perm);
-  });
+  const items = ALL_ITEMS.filter((it) => (!it.perm ? true : hasPerm(it.perm)));
+
+  const doLogout = () => {
+    setConfirmLogout(false);
+    logout();
+    navigate("/login");
+  };
 
   return (
     <div className="min-h-screen w-full flex bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
       <aside
-        className={`${
-          isCollapsed ? "w-16" : "w-60"
-        } shrink-0 bg-white dark:bg-gray-900 flex flex-col h-screen sticky top-0 transition-all duration-300 z-30 border-r border-gray-100 dark:border-gray-800`}
+        className={`${isCollapsed ? "w-16" : "w-60"} shrink-0 bg-white dark:bg-gray-900 flex flex-col h-screen sticky top-0 transition-all duration-300 z-30 border-r border-gray-100 dark:border-gray-800`}
       >
         <div className="px-2 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between overflow-hidden h-[73px]">
           {!isCollapsed && (
-            <div>           
-      
-                <Wrench className="w-5 h-5 text-amber-500" />
-              
+            <div>
+              <Wrench className="w-5 h-5 text-amber-500" />
               <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
                 <span className="font-medium">{email}</span> <br />
                 Role: <span className="font-medium">{role}</span>
               </p>
             </div>
           )}
-
           <button
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className={`p-1.5 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 ${
-              isCollapsed ? "mx-auto" : ""
-            }`}
+            className={`p-1.5 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 ${isCollapsed ? "mx-auto" : ""}`}
             title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
           >
-            {isCollapsed ? (
-              <ChevronRight className="w-4 h-4" />
-            ) : (
-              <ChevronLeft className="w-4 h-4" />
-            )}
+            {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
 
@@ -113,7 +87,6 @@ export default function StaffLayout() {
           {items.map((it) => {
             const active = location.pathname === it.to;
             const IconComponent = it.icon;
-
             return (
               <Link
                 key={it.to}
@@ -127,11 +100,7 @@ export default function StaffLayout() {
                     : "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-100"
                 }`}
               >
-                <IconComponent
-                  className={`w-5 h-5 shrink-0 ${
-                    active ? "text-blue-600 dark:text-blue-400" : ""
-                  }`}
-                />
+                <IconComponent className={`w-5 h-5 shrink-0 ${active ? "text-blue-600 dark:text-blue-400" : ""}`} />
                 {!isCollapsed && <span className="truncate">{it.label}</span>}
               </Link>
             );
@@ -148,18 +117,11 @@ export default function StaffLayout() {
             className="w-9 h-9 shrink-0 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
             title="Toggle theme"
           >
-            {theme === "dark" ? (
-              <Sun className="w-4 h-4 text-amber-500" />
-            ) : (
-              <Moon className="w-4 h-4 text-slate-700" />
-            )}
+            {theme === "dark" ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-slate-700" />}
           </button>
 
           <button
-            onClick={() => {
-              logout();
-              navigate("/login");
-            }}
+            onClick={() => setConfirmLogout(true)}
             className={`flex items-center justify-center text-red-600 hover:text-red-700 ${
               isCollapsed
                 ? "p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20"
@@ -178,6 +140,17 @@ export default function StaffLayout() {
           <Outlet />
         </main>
       </div>
+
+      <ConfirmModal
+        open={confirmLogout}
+        title="Log out?"
+        message="Are you sure you want to log out of your account?"
+        confirmLabel="Log out"
+        cancelLabel="Cancel"
+        danger
+        onConfirm={doLogout}
+        onCancel={() => setConfirmLogout(false)}
+      />
     </div>
   );
 }

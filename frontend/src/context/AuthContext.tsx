@@ -16,10 +16,14 @@ export type User = {
   role: string | null;
   is_profile_complete: boolean;
   is_blocked: boolean;
+  block_reason?: string;            // <-- added (returned by backend)
   must_change_password: boolean;
   effective_permissions: string[];
+  role_default_permissions?: string[];
+  explicit_grants?: string[];
   locked_fields?: string[];
   is_google_user?: boolean;
+  two_factor_enabled: boolean;      // <-- ADDED: fixes TS error
 };
 
 type AuthContextType = {
@@ -27,6 +31,7 @@ type AuthContextType = {
   loading: boolean;
   isProfileReady: boolean;
   login: (email: string, password: string) => Promise<User>;
+  loginWith2FA: (email: string, code: string, isBackup: boolean) => Promise<User>;
   logout: () => void;
   refreshMe: () => Promise<void>;
   mergeGuestCart: () => Promise<void>;
@@ -38,7 +43,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Derived: is this customer fully onboarded?
   const isProfileReady = !!(
     user &&
     user.role === "customer" &&
@@ -46,7 +50,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     !user.must_change_password
   );
 
-  // ---------- Merge guest cart from localStorage into DB ----------
   const mergeGuestCart = async () => {
     const raw = localStorage.getItem("guest_cart");
     if (!raw) return;
@@ -73,7 +76,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // ---------- Refresh the current user ----------
   const refreshMe = async () => {
     try {
       const { data } = await api.get("/auth/me/");
@@ -85,7 +87,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // ---------- On first mount ----------
   useEffect(() => {
     const token = localStorage.getItem("access_token");
     if (!token) {
@@ -99,12 +100,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  // ---------- Login ----------
   const login = async (email: string, password: string) => {
     const { data } = await api.post("/auth/login/", { email, password });
+
+    // If 2FA is required, don't log in yet. Throw a special object.
+    if (data.requires_2fa) {
+      throw { requires_2fa: true, email: data.email };
+    }
+
     localStorage.setItem("access_token", data.tokens.access);
     localStorage.setItem("refresh_token", data.tokens.refresh);
+    setUser(data.user);
+    await mergeGuestCart();
+    return data.user as User;
+  };
 
+  const loginWith2FA = async (
+    email: string,
+    code: string,
+    isBackup: boolean
+  ) => {
+    const { data } = await api.post("/auth/2fa/login/", {
+      email,
+      code,
+      is_backup: isBackup,
+    });
+    localStorage.setItem("access_token", data.tokens.access);
+    localStorage.setItem("refresh_token", data.tokens.refresh);
     setUser(data.user);
     await mergeGuestCart();
     return data.user as User;
@@ -124,6 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         isProfileReady,
         login,
+        loginWith2FA,
         logout,
         refreshMe,
         mergeGuestCart,

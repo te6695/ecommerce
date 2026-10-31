@@ -8,9 +8,10 @@ from datetime import timedelta
 import random
 from django.core.mail import send_mail
 from django.conf import settings
+
 User = get_user_model()
 
-ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager","supplier"]
+ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager", "supplier"]
 
 
 # ============================================================
@@ -60,7 +61,6 @@ class ProfileCompleteSerializer(serializers.ModelSerializer):
             if not data.get(f):
                 raise serializers.ValidationError({f: "Required."})
 
-        # Google users MUST set a password if they don't already have a usable one
         user = self.instance
         if user and user.is_google_user and not user.has_usable_password():
             if not data.get("password"):
@@ -99,7 +99,7 @@ class UserSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
     effective_permissions = serializers.SerializerMethodField()
     role_default_permissions = serializers.SerializerMethodField()
-    explicit_grants = serializers.SerializerMethodField()   # <-- NEW
+    explicit_grants = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -109,8 +109,9 @@ class UserSerializer(serializers.ModelSerializer):
             "must_change_password",
             "effective_permissions",
             "role_default_permissions",
-            "explicit_grants",   # <-- NEW
+            "explicit_grants",
             "is_google_user",
+            "two_factor_enabled",          # <-- ADDED
         ]
 
     def get_role(self, obj):
@@ -125,13 +126,14 @@ class UserSerializer(serializers.ModelSerializer):
         return obj.role.default_permissions or []
 
     def get_explicit_grants(self, obj):
-        """Returns only the permissions explicitly granted via a checkbox (override)."""
         defaults = set(obj.role.default_permissions or []) if obj.role else set()
         return [
             ov.permission_code
             for ov in obj.permission_overrides.all()
             if ov.granted and ov.permission_code not in defaults
         ]
+
+
 # ============================================================
 # ADMIN: CREATE MANAGER
 # ============================================================
@@ -140,7 +142,7 @@ class CreateManagerSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=150)
     phone = serializers.CharField(max_length=20)
     role_name = serializers.ChoiceField(choices=ADMIN_CREATABLE_ROLES)
-    temp_password = serializers.CharField(write_only=True, min_length=8 )
+    temp_password = serializers.CharField(write_only=True, min_length=8)
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():
@@ -188,7 +190,6 @@ class UserPermissionSerializer(serializers.ModelSerializer):
         user = data["user"]
         code = data["permission_code"]
 
-        # If the target is a customer, only customer.* permissions are allowed
         if user.role and user.role.name == "customer":
             allowed = PermissionCatalog.objects.filter(
                 code=code, category="customer"
@@ -219,10 +220,7 @@ class BlockCustomerSerializer(serializers.Serializer):
     block_reason = serializers.CharField(required=False, allow_blank=True)
 
 
-
 class AccountAppealSerializer(serializers.ModelSerializer):
-    """Read serializer — used by the admin dashboard."""
-
     user_email = serializers.EmailField(source="user.email", read_only=True)
     user_full_name = serializers.CharField(
         source="user.full_name", read_only=True
@@ -249,15 +247,14 @@ class AccountAppealSerializer(serializers.ModelSerializer):
 
 
 class AppealReviewSerializer(serializers.Serializer):
-    """Payload for admin approve/reject actions."""
     action = serializers.ChoiceField(choices=["approve", "reject"])
     note = serializers.CharField(required=False, allow_blank=True)
+
 
 # ============================================================
 # PASSWORD SET / OTP RESET
 # ============================================================
 class SetPasswordSerializer(serializers.Serializer):
-    """For Google users to set a password at complete-profile step."""
     password = serializers.CharField(write_only=True, min_length=6)
     confirm_password = serializers.CharField(write_only=True, min_length=6)
 

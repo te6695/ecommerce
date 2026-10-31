@@ -5,6 +5,7 @@ urlpatterns = [
     # public read
     path("categories/", views.CategoryListView.as_view()),
     path("products/", views.ProductListView.as_view()),
+    path("products/search-by-image/", views.SearchByImageAPIView.as_view(), name="search-by-image"),
 
     # admin: categories (write)
     path("categories/create/", views.CategoryCreateView.as_view()),
@@ -15,7 +16,10 @@ urlpatterns = [
     path("products/manage/<uuid:pk>/images/<uuid:image_id>/", views.ProductImageDeleteView.as_view()),
     path("products/manage/<uuid:pk>/images/", views.ProductImageUploadView.as_view()),
     path("products/manage/<uuid:pk>/", views.ProductWriteDetailView.as_view()),
-
+    path("products/manage/<uuid:pk>/variants/", views.ProductVariantWriteView.as_view()),
+    path("products/manage/<uuid:pk>/variants/<uuid:variant_id>/", views.ProductVariantWriteView.as_view()),
+    path("products/manage/<uuid:pk>/media/", views.ProductMediaUploadView.as_view()),
+    path("products/manage/<uuid:pk>/media/<uuid:media_id>/", views.ProductMediaDeleteView.as_view()),
     # admin: inventory
     path("inventory/", views.InventoryListView.as_view()),
     path("inventory/<uuid:pk>/", views.InventoryUpdateView.as_view()),

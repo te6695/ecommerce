@@ -5,7 +5,7 @@ import api from "../../api/axios";
 import ProductCard from "../../components/ProductCard";
 import AuthPanel from "../../components/AuthPanel";
 import { useAuth } from "../../context/AuthContext";
-import { Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export type Product = {
   id: string;
@@ -39,7 +39,6 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   const [totalCount, setTotalCount] = useState(0);
-  const [showFilters, setShowFilters] = useState(false);
 
   const search = params.get("search") || "";
   const category = params.get("category") || "";
@@ -84,11 +83,9 @@ export default function HomePage() {
       .finally(() => setLoading(false));
   }, [search, category, sort, minPrice, maxPrice, page]);
 
-  const update = (key: string, value: string) => {
+  const updatePage = (newPage: number) => {
     const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== "page") next.set("page", "1");
+    next.set("page", String(newPage));
     setParams(next);
   };
 
@@ -101,9 +98,10 @@ export default function HomePage() {
   };
 
   const totalPages = Math.ceil(totalCount / pageSize);
+  const activeCategoryName = categories.find((c) => c.slug === category)?.name || "All Products";
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto px-4 pb-4 pt-0">
+    <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 pt-6 pb-4">
       {authMode && (
         <div
           className="fixed inset-0 z-50 bg-black/50 flex items-start justify-center pt-20 px-4 pb-8 overflow-y-auto"
@@ -115,148 +113,56 @@ export default function HomePage() {
         </div>
       )}
 
-      <div className="sticky top-0 z-20 bg-gray-50 dark:bg-gray-950 pt-0 pb-3 border-b border-gray-200 dark:border-gray-800">
-        <div className="flex items-center gap-1 overflow-x-auto pb-2 scrollbar-hide">
-          <button
-            onClick={() => update("category", "")}
-            className={`whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-              !category
-                ? "bg-blue-600 text-white"
-                : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            {t("nav.browse").split(" ")[0] /* fallback: All */}
-          </button>
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => update("category", c.slug)}
-              className={`whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                category === c.slug
-                  ? "bg-blue-600 text-white"
-                  : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-              }`}
-            >
-              {c.name}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <h2 className="text-lg font-bold whitespace-nowrap">
-              {search ? `${t("nav.browse")}: "${search}"` : t("nav.browse")}
-            </h2>
-            <span className="text-xs text-gray-500 bg-gray-200 dark:bg-gray-800 px-2 py-0.5 rounded-full">
-              {totalCount}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded border text-sm transition-colors ${
-                showFilters || minPrice || maxPrice
-                  ? "bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/30 dark:border-blue-800 dark:text-blue-300"
-                  : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300"
-              }`}
-            >
-              <Filter size={14} />
-              {t("nav.search_placeholder").split(" ")[0]}
-              {(minPrice || maxPrice) && (
-                <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-              )}
-            </button>
-
-            <select
-              value={sort}
-              onChange={(e) => update("sort", e.target.value)}
-              className="border rounded px-3 py-1.5 text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700 outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="newest">{t("nav.dashboard")}</option>
-              <option value="price_asc">Price: Low → High</option>
-              <option value="price_desc">Price: High → Low</option>
-              <option value="rating">Top rated</option>
-            </select>
-          </div>
-        </div>
+      {/* Simple static title header (No sticky UI) */}
+      <div className="mb-6 flex flex-col gap-1">
+        <h6 className="text-2xl font-bold text-gray-900 dark:text-white">
+          {search ? `Search results for "${search}"` : activeCategoryName}
+        </h6>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Showing {totalCount} {totalCount === 1 ? 'product' : 'products'}
+        </p>
       </div>
 
-      {showFilters && (
-        <div className="mt-3 p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg flex flex-wrap items-end gap-4 animate-in fade-in slide-in-from-top-2 duration-200">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">
-              Min Price (ETB)
-            </label>
-            <input
-              type="number"
-              placeholder="0"
-              value={minPrice}
-              onChange={(e) => update("min_price", e.target.value)}
-              className="w-32 border rounded px-3 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border-gray-300 dark:border-gray-700"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">
-              Max Price (ETB)
-            </label>
-            <input
-              type="number"
-              placeholder="Any"
-              value={maxPrice}
-              onChange={(e) => update("max_price", e.target.value)}
-              className="w-32 border rounded px-3 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border-gray-300 dark:border-gray-700"
-            />
-          </div>
-          <button
-            onClick={clearFilters}
-            className="flex items-center gap-1 text-sm text-red-600 hover:text-red-700 px-2 py-1.5"
-          >
-            <X size={14} /> Clear Filters
-          </button>
-        </div>
-      )}
-
-      <main className="mt-4">
+      <main>
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
             {[...Array(10)].map((_, i) => (
-              <div key={i} className="animate-pulse bg-gray-200 dark:bg-gray-800 rounded-xl h-64"></div>
+              <div key={i} className="animate-pulse bg-gray-200 dark:bg-gray-800 rounded-xl h-56 sm:h-64"></div>
             ))}
           </div>
         ) : products.length === 0 ? (
-          <div className="text-center py-20 bg-white dark:bg-gray-900 rounded-lg border border-dashed border-gray-300 dark:border-gray-700">
-            <p className="text-gray-500 mb-4">No products match your filters.</p>
-            <button onClick={clearFilters} className="text-blue-600 hover:underline">
+          <div className="text-center py-20 bg-white dark:bg-gray-900 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 shadow-sm">
+            <p className="text-gray-500 dark:text-gray-400 mb-3">No products match your current filters.</p>
+            <button onClick={clearFilters} className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline">
               Clear all filters
             </button>
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
               {products.map((p) => (
                 <ProductCard key={p.id} product={p} onClick={() => navigate(`/product/${p.slug}`)} />
               ))}
             </div>
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-2 mt-8 mb-4">
+              <div className="flex items-center justify-center gap-3 mt-10 mb-4">
                 <button
                   disabled={page <= 1}
-                  onClick={() => update("page", String(page - 1))}
-                  className="p-2 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  onClick={() => updatePage(page - 1)}
+                  className="p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
                 >
-                  <ChevronLeft size={16} />
+                  <ChevronLeft size={18} />
                 </button>
-                <span className="text-sm text-gray-600 dark:text-gray-400 px-2">
-                  Page <strong>{page}</strong> of <strong>{totalPages}</strong>
+                <span className="text-sm text-gray-600 dark:text-gray-400 px-2 font-medium">
+                  Page <span className="text-gray-900 dark:text-gray-100">{page}</span> of <span className="text-gray-900 dark:text-gray-100">{totalPages}</span>
                 </span>
                 <button
                   disabled={page >= totalPages}
-                  onClick={() => update("page", String(page + 1))}
-                  className="p-2 rounded border border-gray-300 dark:border-gray-700 disabled:opacity-50 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  onClick={() => updatePage(page + 1)}
+                  className="p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
                 >
-                  <ChevronRight size={16} />
+                  <ChevronRight size={18} />
                 </button>
               </div>
             )}

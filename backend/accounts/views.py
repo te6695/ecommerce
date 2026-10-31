@@ -1,3 +1,7 @@
+import pyotp
+import qrcode
+import io
+import secrets
 import base64
 import logging
 import random
@@ -71,7 +75,6 @@ def error(msg, code=400):
 
 
 def get_customer_role():
-    """Fetch or lazily create the customer role with its default perms."""
     role, _ = Role.objects.get_or_create(
         name="customer",
         defaults={
@@ -87,25 +90,96 @@ def get_customer_role():
 
 
 # ============================================================
-# OTP EMAIL — via Gmail API (HTTPS)
+# 2FA — SETUP
+# ============================================================
+class Setup2FAView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if user.two_factor_enabled:
+            return Response({"error": "2FA is already enabled."}, status=400)
+
+        secret = pyotp.random_base32()
+        user.two_factor_secret = secret
+
+        raw_codes = [secrets.token_hex(4).upper() for _ in range(10)]
+        user.backup_codes = raw_codes
+        user.save()
+
+        totp = pyotp.TOTP(secret)
+        provisioning_uri = totp.provisioning_uri(
+            name=user.email,
+            issuer_name="AI Store",
+        )
+
+        img = qrcode.make(provisioning_uri)
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG")
+        qr_base64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
+
+        return Response({
+            "secret": secret,
+            "qr_code": f"data:image/png;base64,{qr_base64}",
+            "backup_codes": raw_codes,
+        })
+
+
+class Verify2FASetupView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        code = request.data.get("code")
+
+        if not user.two_factor_secret:
+            return Response({"error": "2FA setup not started."}, status=400)
+
+        totp = pyotp.TOTP(user.two_factor_secret)
+        if totp.verify(code):
+            user.two_factor_enabled = True
+            user.save()
+            return Response({"message": "2FA successfully enabled."})
+
+        return Response({"error": "Invalid code. Please try again."}, status=400)
+
+
+class Disable2FAView(APIView):
+    """Optional but recommended: allows a user to turn 2FA off."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        code = (request.data.get("code") or "").strip()
+
+        if not user.two_factor_enabled:
+            return Response({"error": "2FA is not enabled."}, status=400)
+
+        totp = pyotp.TOTP(user.two_factor_secret)
+        if not totp.verify(code):
+            return Response({"error": "Invalid code."}, status=400)
+
+        user.two_factor_enabled = False
+        user.two_factor_secret = None
+        user.backup_codes = []
+        user.save(update_fields=[
+            "two_factor_enabled", "two_factor_secret", "backup_codes",
+        ])
+        return Response({"message": "2FA disabled."})
+
+
+# ============================================================
+# OTP EMAIL — via Gmail API
 # ============================================================
 class OTPDeliveryError(Exception):
-    """
-    Raised when OTP delivery fails. Carries a `code` used by the
-    view to return a specific, user-safe message.
-    """
     def __init__(self, code: str, user_msg: str, detail: str = ""):
         super().__init__(detail or user_msg)
-        self.code = code              # machine-readable
-        self.user_msg = user_msg      # safe to show the user
-        self.detail = detail          # for logs only
+        self.code = code
+        self.user_msg = user_msg
+        self.detail = detail
 
 
 def _gmail_service():
-    """
-    Build a Gmail API service client from the stored refresh token.
-    Uses HTTPS (port 443) — works on Windows, Linux, Render, anywhere.
-    """
     creds = Credentials(
         token=None,
         refresh_token=settings.GOOGLE_REFRESH_TOKEN,
@@ -118,19 +192,13 @@ def _gmail_service():
 
 
 def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
-    """
-    Send the OTP via the Gmail API (HTTPS).
-    Raises OTPDeliveryError with a specific code on failure.
-    """
     mode = getattr(settings, "EMAIL_MODE", "local").lower()
 
-    # --- console mode: print to terminal, don't call Gmail ---
     if mode == "console":
         print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
         logger.info(f"[OTP][CONSOLE] {user.email} → {code}")
         return
 
-    # --- sanity check: credentials must be present ---
     missing = [
         name for name in (
             "GOOGLE_CLIENT_ID",
@@ -147,7 +215,6 @@ def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
             f"Missing settings: {', '.join(missing)}",
         )
 
-    # --- build the MIME message ---
     msg = MIMEMultipart("alternative")
     msg["To"] = user.email
     msg["From"] = settings.GOOGLE_SENDER_EMAIL
@@ -180,7 +247,6 @@ def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
 
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
 
-    # --- send via Gmail API ---
     try:
         service = _gmail_service()
         service.users().messages().send(
@@ -225,17 +291,13 @@ def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
 
 
 # ============================================================
-# GOOGLE TOKEN VERIFICATION — module-level helpers + retry
+# GOOGLE TOKEN VERIFICATION
 # ============================================================
 _google_request = grequests.Request()
 _orig_getaddrinfo = socket.getaddrinfo
 
 
 def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-    """
-    Prefer IPv4 to avoid intermittent WinError 10054 on Windows
-    when Google's cert endpoint is reached over a broken IPv6 route.
-    """
     if family == 0:
         try:
             infos = _orig_getaddrinfo(
@@ -249,9 +311,6 @@ def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 
 
 def _verify_google_token(raw_token: str, max_attempts: int = 3):
-    """
-    Verify a Google ID token with retries on transient network errors.
-    """
     last_err = None
 
     original = socket.getaddrinfo
@@ -346,6 +405,77 @@ class LoginView(APIView):
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        # --- 2FA CHECK ---
+        if user.two_factor_enabled:
+            return Response({
+                "requires_2fa": True,
+                "email": user.email,
+            })
+
+        user.last_login = timezone.now()
+        user.save(update_fields=["last_login"])
+
+        return Response({
+            "user": UserSerializer(user).data,
+            "tokens": issue_tokens(user),
+            "must_change_password": user.must_change_password,
+            "is_profile_complete": user.is_profile_complete,
+        })
+
+
+class TwoFactorLoginView(APIView):
+    """Step 2 of login: validate TOTP or backup code and issue tokens."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = (request.data.get("email") or "").lower().strip()
+        code = (request.data.get("code") or "").strip()
+        is_backup = bool(request.data.get("is_backup", False))
+
+        if not email or not code:
+            return Response({"error": "Email and code are required."}, status=400)
+
+        try:
+            user = User.objects.get(email__iexact=email)
+        except User.DoesNotExist:
+            return Response({"error": "User not found."}, status=404)
+
+        if not user.is_active:
+            return Response({"error": "Account deactivated."}, status=403)
+
+        if user.is_blocked:
+            return Response(
+                {
+                    "error": "Your account has been blocked.",
+                    "blocked": True,
+                    "block_reason": user.block_reason or "",
+                    "support_email": "support@aistore.local",
+                },
+                status=403,
+            )
+
+        if not user.two_factor_enabled:
+            return Response(
+                {"error": "2FA not enabled for this user."}, status=400
+            )
+
+        valid = False
+
+        if is_backup:
+            if code.upper() in (user.backup_codes or []):
+                valid = True
+                codes = list(user.backup_codes)
+                codes.remove(code.upper())
+                user.backup_codes = codes
+                user.save(update_fields=["backup_codes"])
+        else:
+            totp = pyotp.TOTP(user.two_factor_secret)
+            if totp.verify(code, valid_window=1):
+                valid = True
+
+        if not valid:
+            return Response({"error": "Invalid 2FA code."}, status=400)
 
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
@@ -477,6 +607,13 @@ class GoogleAuthView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
+        # --- 2FA CHECK (must match password login) ---
+        if user.two_factor_enabled:
+            return Response({
+                "requires_2fa": True,
+                "email": user.email,
+            })
+
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
 
@@ -597,9 +734,7 @@ class OverrideCreateUpdateView(APIView):
         )
         s.is_valid(raise_exception=True)
         obj = s.save()
-        return Response(
-            UserPermissionSerializer(obj).data, status=201
-        )
+        return Response(UserPermissionSerializer(obj).data, status=201)
 
 
 class OverrideDeleteView(APIView):
@@ -612,7 +747,7 @@ class OverrideDeleteView(APIView):
 
 
 # ============================================================
-# APPEALS (public — for blocked customers)
+# APPEALS (public)
 # ============================================================
 class AccountAppealView(APIView):
     permission_classes = [AllowAny]
@@ -642,7 +777,7 @@ class AccountAppealView(APIView):
 
 
 # ============================================================
-# APPEALS (admin — list + review)
+# APPEALS (admin)
 # ============================================================
 class AdminAppealListView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -662,6 +797,8 @@ class AdminAppealListView(APIView):
                 qs, many=True, context={"request": request}
             ).data
         )
+
+
 class AdminAppealReviewView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
@@ -691,6 +828,8 @@ class AdminAppealReviewView(APIView):
                 appeal, context={"request": request}
             ).data
         )
+
+
 class AdminPendingAppealCountView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "block_customer"
@@ -698,6 +837,11 @@ class AdminPendingAppealCountView(APIView):
     def get(self, request):
         count = AccountAppeal.objects.filter(status="pending").count()
         return Response({"pending": count})
+
+
+# ============================================================
+# PROFILE UPDATE
+# ============================================================
 class ProfileUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -756,8 +900,10 @@ class ProfileUpdateView(APIView):
             "locked_fields": locked_fields,
             "user": UserSerializer(user).data,
         })
+
+
 # ============================================================
-# SET PASSWORD (for Google users, on complete profile)
+# SET PASSWORD (for Google users)
 # ============================================================
 class SetPasswordView(APIView):
     permission_classes = [IsAuthenticated]
@@ -774,6 +920,8 @@ class SetPasswordView(APIView):
         request.user.set_password(s.validated_data["password"])
         request.user.save(update_fields=["password"])
         return Response({"message": "Password set successfully."})
+
+
 # ============================================================
 # PASSWORD RESET VIA OTP
 # ============================================================
@@ -806,25 +954,21 @@ class RequestPasswordResetView(APIView):
 
             try:
                 send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
-
             except OTPDeliveryError as e:
                 logger.error(
                     f"[OTP] Delivery failed ({e.code}) for {user.email}: "
                     f"{e.detail}"
                 )
                 return Response(
-                    {
-                        "error": e.user_msg,
-                        "code": e.code,
-                    },
+                    {"error": e.user_msg, "code": e.code},
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
 
         return Response({
-            "message": (
-                "If that email exists, a reset code has been sent."
-            )
+            "message": "If that email exists, a reset code has been sent."
         })
+
+
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]
 
@@ -832,6 +976,8 @@ class VerifyOTPView(APIView):
         s = VerifyOTPSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         return Response({"message": "OTP verified.", "valid": True})
+
+
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
 

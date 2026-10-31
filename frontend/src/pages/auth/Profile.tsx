@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+import TwoFactorSettings from "../../components/TwoFactorSettings";
 import api from "../../api/axios";
 import {
   User as UserIcon,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Eye,
   EyeOff,
+  ShieldCheck,
 } from "lucide-react";
 
 export default function Profile() {
@@ -129,30 +131,30 @@ export default function Profile() {
 
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-0">
-      <h1 className="text-lg md:text-2xl font-bold mb-4 md:mb-6">
+      <h1 className="text-sm md:text-base font-bold mb-3 md:mb-4">
         Profile settings
       </h1>
 
       {/* ---- Profile details ---- */}
-      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-4 md:mb-6">
-        <h2 className="text-xs md:text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3 md:mb-4 flex items-center gap-2">
-          <UserIcon className="w-4 h-4" /> Profile details
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
+        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+          <UserIcon className="w-3.5 h-3.5" /> Profile details
         </h2>
 
         {profileErr && (
-          <p className="text-red-600 dark:text-red-400 text-xs mb-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {profileErr}
+          <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
+            <AlertCircle className="w-3 h-3 shrink-0" /> {profileErr}
           </p>
         )}
         {profileSuccess && (
-          <p className="text-green-600 dark:text-green-400 text-xs mb-3 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {profileSuccess}
+          <p className="text-green-600 dark:text-green-400 text-[11px] mb-2 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
+            <CheckCircle2 className="w-3 h-3 shrink-0" /> {profileSuccess}
           </p>
         )}
 
-        <form onSubmit={saveProfile} className="space-y-3 md:space-y-4">
+        <form onSubmit={saveProfile} className="space-y-2.5 md:space-y-3">
           <Field
-            icon={<Mail className="w-4 h-4" />}
+            icon={<Mail className="w-3.5 h-3.5" />}
             label="Email"
             value={user?.email || ""}
             onChange={() => {}}
@@ -161,14 +163,14 @@ export default function Profile() {
           />
 
           <Field
-            icon={<UserIcon className="w-4 h-4" />}
+            icon={<UserIcon className="w-3.5 h-3.5" />}
             label="Full name"
             value={form.full_name}
             onChange={(v) => setForm({ ...form, full_name: v })}
           />
 
           <Field
-            icon={<Phone className="w-4 h-4" />}
+            icon={<Phone className="w-3.5 h-3.5" />}
             label="Phone number"
             value={form.phone}
             onChange={(v) => setForm({ ...form, phone: v })}
@@ -181,7 +183,7 @@ export default function Profile() {
           />
 
           <Field
-            icon={<MapPin className="w-4 h-4" />}
+            icon={<MapPin className="w-3.5 h-3.5" />}
             label="Shipping address"
             value={form.location}
             onChange={(v) => setForm({ ...form, location: v })}
@@ -193,23 +195,23 @@ export default function Profile() {
             }
           />
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="submit"
               disabled={savingProfile}
-              className="bg-blue-600 text-white px-3 md:px-4 py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
+              className="bg-blue-600 text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5"
             >
               {savingProfile ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving…
+                  <Loader2 className="w-3 h-3 animate-spin" /> Saving…
                 </>
               ) : (
                 "Save changes"
               )}
             </button>
             {(phoneLocked || locationLocked) && (
-              <span className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" /> Some fields are locked due to active shipping
+              <span className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" /> Some fields are locked due to active shipping
               </span>
             )}
           </div>
@@ -217,23 +219,23 @@ export default function Profile() {
       </section>
 
       {/* ---- Change password ---- */}
-      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-4 md:mb-6">
-        <h2 className="text-xs md:text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3 md:mb-4 flex items-center gap-2">
-           Change password
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
+        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+          <Lock className="w-3.5 h-3.5" /> Change password
         </h2>
 
         {pwErr && (
-          <p className="text-red-600 dark:text-red-400 text-xs mb-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {pwErr}
+          <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
+            <AlertCircle className="w-3 h-3 shrink-0" /> {pwErr}
           </p>
         )}
         {pwSuccess && (
-          <p className="text-green-600 dark:text-green-400 text-xs mb-3 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {pwSuccess}
+          <p className="text-green-600 dark:text-green-400 text-[11px] mb-2 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded p-2 flex items-center gap-2">
+            <CheckCircle2 className="w-3 h-3 shrink-0" /> {pwSuccess}
           </p>
         )}
 
-        <form onSubmit={savePassword} className="space-y-3 md:space-y-4">
+        <form onSubmit={savePassword} className="space-y-2.5 md:space-y-3">
           <PasswordField
             label="Current password"
             value={pwForm.old_password}
@@ -259,11 +261,11 @@ export default function Profile() {
           <button
             type="submit"
             disabled={savingPw}
-            className="bg-blue-600 text-white px-3 md:px-4 py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
+            className="bg-blue-600 text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5"
           >
             {savingPw ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Updating…
+                <Loader2 className="w-3 h-3 animate-spin" /> Updating…
               </>
             ) : (
               "Update password"
@@ -272,12 +274,22 @@ export default function Profile() {
         </form>
       </section>
 
+      {/* ---- Two-factor authentication ---- */}
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
+        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+          <ShieldCheck className="w-3.5 h-3.5" /> Two-factor authentication
+        </h2>
+        <div className="text-xs">
+          <TwoFactorSettings />
+        </div>
+      </section>
+
       {/* ---- Account info ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5">
-        <h2 className="text-xs md:text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3 md:mb-4">
+        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3">
           Account
         </h2>
-        <div className="text-xs space-y-2 text-gray-700 dark:text-gray-300">
+        <div className="text-[11px] space-y-1.5 text-gray-700 dark:text-gray-300">
           <p><b>Role:</b> {user?.role || "—"}</p>
           <p><b>Profile complete:</b> {user?.is_profile_complete ? "Yes" : "No"}</p>
         </div>
@@ -308,7 +320,7 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
+      <span className="text-[11px] font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
         {icon} {label}
       </span>
       <input
@@ -316,7 +328,7 @@ function Field({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        className={`mt-1 w-full border rounded px-3 py-2 text-sm outline-none transition-colors ${
+        className={`mt-1 w-full border rounded px-2.5 py-1.5 text-xs outline-none transition-colors ${
           disabled
             ? "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-800 cursor-not-allowed"
             : "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:ring-1 focus:ring-blue-500"
@@ -324,7 +336,7 @@ function Field({
       />
       {hint && (
         <p
-          className={`text-[11px] mt-1 ${
+          className={`text-[10px] mt-1 ${
             disabled
               ? "text-amber-600 dark:text-amber-400"
               : "text-gray-500 dark:text-gray-400"
@@ -355,27 +367,27 @@ function PasswordField({
 }) {
   return (
     <label className="block">
-      <span className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
-        <Lock className="w-4 h-4" /> {label}
+      <span className="text-[11px] font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
+        <Lock className="w-3.5 h-3.5" /> {label}
       </span>
       <div className="relative mt-1">
         <input
           type={show ? "text" : "password"}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full border rounded px-3 py-2 pr-10 text-sm outline-none bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:ring-1 focus:ring-blue-500"
+          className="w-full border rounded px-2.5 py-1.5 pr-9 text-xs outline-none bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:ring-1 focus:ring-blue-500"
         />
         <button
           type="button"
           onClick={onToggleShow}
-          className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+          className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
           title={show ? "Hide password" : "Show password"}
           aria-label={show ? "Hide password" : "Show password"}
         >
           {show ? (
-            <EyeOff className="w-4 h-4" />
+            <EyeOff className="w-3.5 h-3.5" />
           ) : (
-            <Eye className="w-4 h-4" />
+            <Eye className="w-3.5 h-3.5" />
           )}
         </button>
       </div>

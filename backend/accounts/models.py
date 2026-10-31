@@ -102,7 +102,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     # OAuth
     google_id = models.CharField(max_length=100, blank=True, null=True, unique=True)
     is_google_user = models.BooleanField(default=False)
-
+    # 2FA
+    two_factor_enabled = models.BooleanField(default=False)
+    two_factor_secret = models.CharField(max_length=255, blank=True, null=True)
+    backup_codes = models.JSONField(default=list, blank=True)
     # Role (identity)
     role = models.ForeignKey(
         Role, on_delete=models.SET_NULL, null=True, blank=True, related_name="users"

@@ -36,8 +36,8 @@ INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
-    "django.contrib.messages",                 
-    "django.contrib.staticfiles", 
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
@@ -45,7 +45,11 @@ INSTALLED_APPS = [
     "store",
     "payments",
     "recommendations",
+    # NOTE: we do NOT add `cloudinary_storage` / `cloudinary` to INSTALLED_APPS.
+    # We use the cloudinary SDK directly via our custom STORAGES backend.
+    # This avoids the abandoned django-cloudinary-storage package.
 ]
+
 
 # ============================================================
 # MIDDLEWARE
@@ -113,19 +117,13 @@ AUTH_USER_MODEL = "accounts.User"
 # PASSWORD VALIDATION
 # ============================================================
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
-    },
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
         "OPTIONS": {"min_length": 6},
     },
-    {
-        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
-    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
 
@@ -141,7 +139,10 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# ---------- Cloudinary credentials ----------
+
+# ============================================================
+# CLOUDINARY MEDIA — image + video
+# ============================================================
 CLOUDINARY_STORAGE = {
     "CLOUD_NAME": os.getenv("CLOUDINARY_CLOUD_NAME", ""),
     "API_KEY": os.getenv("CLOUDINARY_API_KEY", ""),
@@ -150,7 +151,6 @@ CLOUDINARY_STORAGE = {
 
 CLOUDINARY_CONFIGURED = all(CLOUDINARY_STORAGE.values())
 
-# Tell the cloudinary SDK to use these credentials
 if CLOUDINARY_CONFIGURED:
     cloudinary.config(
         cloud_name=CLOUDINARY_STORAGE["CLOUD_NAME"],
@@ -158,14 +158,21 @@ if CLOUDINARY_CONFIGURED:
         api_secret=CLOUDINARY_STORAGE["API_SECRET"],
         secure=True,
     )
-    MEDIA_STORAGE = "config.cloudinary_storage.MediaCloudinaryStorage"
+
+
+# ============================================================
+# STORAGE
+# ============================================================
+# When Cloudinary is configured we use our custom storage adapter that
+# supports images, videos and raw files.
+# Otherwise we fall back to the local filesystem (dev only).
+if CLOUDINARY_CONFIGURED:
+    DEFAULT_STORAGE_BACKEND = "config.cloudinary_storage.MediaCloudinaryStorage"
 else:
-    MEDIA_STORAGE = "django.core.files.storage.FileSystemStorage"
+    DEFAULT_STORAGE_BACKEND = "django.core.files.storage.FileSystemStorage"
 
 STORAGES = {
-    "default": {
-        "BACKEND": MEDIA_STORAGE,
-    },
+    "default": {"BACKEND": DEFAULT_STORAGE_BACKEND},
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
@@ -173,6 +180,17 @@ STORAGES = {
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+
+# ============================================================
+# UPLOAD LIMITS — required for large video uploads
+# ============================================================
+# Files above FILE_UPLOAD_MAX_MEMORY_SIZE go to a temp file on disk
+# instead of RAM, so 100 MB is safe even on small servers.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024   # 100 MB form fields
+FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024   # 100 MB in-memory; larger → temp file
+DATA_UPLOAD_MAX_NUMBER_FILES = 50                 # allow multiple file fields
+
 
 # ============================================================
 # DEFAULT PRIMARY KEY
@@ -194,7 +212,7 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 20,
     "DEFAULT_PARSER_CLASSES": [
         "rest_framework.parsers.JSONParser",
-        "rest_framework.parsers.MultiPartParser",   # appeals + product images
+        "rest_framework.parsers.MultiPartParser",
         "rest_framework.parsers.FormParser",
     ],
 }
@@ -238,9 +256,10 @@ CSRF_TRUSTED_ORIGINS = [
     if o.strip()
 ]
 
-# ------------------------------------------------------------------
-# EMAIL CONFIG — Gmail API (HTTPS), not SMTP
-# ------------------------------------------------------------------
+
+# ============================================================
+# EMAIL — Gmail API (HTTPS), not SMTP
+# ============================================================
 EMAIL_MODE = os.getenv("EMAIL_MODE", "local").lower()
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -271,6 +290,7 @@ if EMAIL_MODE not in ("local", "production", "console"):
         "Use 'local', 'production', or 'console'."
     )
 
+
 # ============================================================
 # GOOGLE OAUTH
 # ============================================================
@@ -295,8 +315,6 @@ CHAPA_RETURN_URL = os.getenv(
 # AI ENGINE
 # ============================================================
 AI_ENGINE_URL = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
-
-
 
 
 # ============================================================

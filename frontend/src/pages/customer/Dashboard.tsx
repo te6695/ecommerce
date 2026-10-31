@@ -54,9 +54,7 @@ export default function CustomerDashboard() {
   return (
     <div className="w-full">
       <div className="mb-6">
-        <h5 className="text-2xl md:text-3xl font-bold mb-1">
-          {t("dashboard.welcome")}, {user?.full_name?.split(" ")[0] || "Customer"}!
-        </h5>
+       
         <p className="text-gray-500 text-sm">{t("dashboard.subtitle")}</p>
       </div>
 

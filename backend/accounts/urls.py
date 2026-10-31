@@ -5,15 +5,21 @@ from . import views
 
 urlpatterns = [
     # ---------- auth ----------
-    
     path("signup/", views.CustomerSignupView.as_view()),
     path("google/", views.GoogleAuthView.as_view()),
     path("profile/complete/", views.CompleteProfileView.as_view()),
-    path("profile/", views.ProfileUpdateView.as_view()),   # ← NEW
+    path("profile/", views.ProfileUpdateView.as_view()),
     path("login/", views.LoginView.as_view()),
     path("token/refresh/", TokenRefreshView.as_view()),
     path("me/", views.MeView.as_view()),
-        # ---------- password ----------
+
+    # ---------- 2FA ----------
+    path("2fa/setup/", views.Setup2FAView.as_view()),
+    path("2fa/verify-setup/", views.Verify2FASetupView.as_view()),
+    path("2fa/login/", views.TwoFactorLoginView.as_view()),
+    path("2fa/disable/", views.Disable2FAView.as_view()),   # NEW (optional)
+
+    # ---------- password ----------
     path("password/change/", views.ChangePasswordView.as_view()),
     path("password/set/", views.SetPasswordView.as_view()),
     path("password/reset/request/", views.RequestPasswordResetView.as_view()),
@@ -34,8 +40,8 @@ urlpatterns = [
          views.OverrideDeleteView.as_view()),
 
     # ---------- appeals ----------
-    path("appeal/", views.AccountAppealView.as_view()),                # public
-    path("appeals/", views.AdminAppealListView.as_view()),             # admin
+    path("appeal/", views.AccountAppealView.as_view()),
+    path("appeals/", views.AdminAppealListView.as_view()),
     path("appeals/pending-count/", views.AdminPendingAppealCountView.as_view()),
     path("appeals/<int:appeal_id>/review/", views.AdminAppealReviewView.as_view()),
 ]
