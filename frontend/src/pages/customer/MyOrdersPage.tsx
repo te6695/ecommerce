@@ -144,7 +144,7 @@ export default function MyOrdersPage() {
   return (
     <div className="w-full">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <h1 className="text-lg font-bold">{t("orders.title")}</h1>
+        <h3 className="text-lg font-bold">{t("orders.title")}</h3>
         <button
           onClick={() => setShowHistory((v) => !v)}
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${

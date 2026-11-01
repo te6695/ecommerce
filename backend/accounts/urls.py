@@ -10,6 +10,7 @@ urlpatterns = [
     path("profile/complete/", views.CompleteProfileView.as_view()),
     path("profile/", views.ProfileUpdateView.as_view()),
     path("login/", views.LoginView.as_view()),
+    path("telegram/login/", views.TelegramLoginWidgetView.as_view()),
     path("token/refresh/", TokenRefreshView.as_view()),
     path("me/", views.MeView.as_view()),
     

@@ -1,9 +1,16 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Mail, Lock, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ShieldCheck, Send } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
+
+// Define the global Telegram object for TypeScript
+declare global {
+  interface Window {
+    onTelegramAuth: (user: any) => void;
+  }
+}
 
 export default function Login() {
   const navigate = useNavigate();
@@ -19,6 +26,53 @@ export default function Login() {
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFACode, setTwoFACode] = useState("");
   const [isBackupMode, setIsBackupMode] = useState(false);
+
+  // Telegram Widget Setup
+  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- CHANGE TO YOUR BOT USERNAME
+  
+  useEffect(() => {
+    // Expose the callback to the window object for the Telegram script
+    window.onTelegramAuth = async (user: any) => {
+      setErr("");
+      setLoading(true);
+      try {
+        const { data } = await api.post("/auth/telegram/login/", user);
+
+        if (data.requires_2fa) {
+          setEmail(data.email);
+          setRequires2FA(true);
+          return;
+        }
+
+        localStorage.setItem("access_token", data.tokens.access);
+        localStorage.setItem("refresh_token", data.tokens.refresh);
+        await refreshMe();
+        await mergeGuestCart();
+        handleUserNavigation(data.user);
+      } catch (e: any) {
+        setErr(e.response?.data?.error || "Telegram login failed");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    // Dynamically load the Telegram Widget script
+    const script = document.createElement("script");
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.setAttribute("data-telegram-login", TELEGRAM_BOT_NAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "8");
+    script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    script.setAttribute("data-request-access", "write");
+    script.async = true;
+    document.getElementById("telegram-login-container")?.appendChild(script);
+
+    return () => {
+      // Cleanup script on unmount
+      const container = document.getElementById("telegram-login-container");
+      if (container) container.innerHTML = "";
+    };
+  }, []);
 
   const handleUserNavigation = (user: any) => {
     if (user.must_change_password) {
@@ -89,7 +143,6 @@ export default function Login() {
         id_token: credentialResponse.credential,
       });
 
-      // 🔑 Google account has 2FA enabled → go to 2FA step
       if (data.requires_2fa) {
         setEmail(data.email);
         setRequires2FA(true);
@@ -262,7 +315,7 @@ export default function Login() {
               </span>
             </div>
 
-            <div className="flex justify-center w-full">
+            <div className="flex flex-col items-center gap-3 w-full">
               <GoogleLogin
                 onSuccess={onGoogleSuccess}
                 onError={() => setErr("Google sign-in was cancelled or failed")}
@@ -271,6 +324,8 @@ export default function Login() {
                 shape="rectangular"
                 width="320"
               />
+              {/* Telegram Login Widget renders here */}
+              <div id="telegram-login-container" className="flex justify-center w-full"></div>
             </div>
 
             <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">

@@ -150,17 +150,13 @@ export default function Profile() {
 
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-0">
-      <h1 className="text-sm md:text-base font-bold mb-3 md:mb-4">
+      <h3 className="text-sm md:text-base font-bold mb-3 md:mb-4">
         Profile settings
-      </h1>
+      </h3>
 
       {/* ---- Profile details ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <UserIcon className="w-3.5 h-3.5" /> Profile details
-        </h2>
-
-        {profileErr && (
+          {profileErr && (
           <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
             <AlertCircle className="w-3 h-3 shrink-0" /> {profileErr}
           </p>
@@ -239,9 +235,9 @@ export default function Profile() {
 
       {/* ---- Change password ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <Lock className="w-3.5 h-3.5" /> Change password
-        </h2>
+        <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+           Change password
+        </h3>
 
         {pwErr && (
           <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
@@ -295,9 +291,9 @@ export default function Profile() {
 
       {/* ---- Two-factor authentication ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+        <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
           <ShieldCheck className="w-3.5 h-3.5" /> Two-factor authentication
-        </h2>
+        </h3>
         <div className="text-xs">
           <TwoFactorSettings />
         </div>
@@ -339,17 +335,6 @@ export default function Profile() {
             </a>
           </div>
         )}
-      </section>
-
-      {/* ---- Account info ---- */}
-      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5">
-        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3">
-          Account
-        </h2>
-        <div className="text-[11px] space-y-1.5 text-gray-700 dark:text-gray-300">
-          <p><b>Role:</b> {user?.role || "—"}</p>
-          <p><b>Profile complete:</b> {user?.is_profile_complete ? "Yes" : "No"}</p>
-        </div>
       </section>
     </div>
   );

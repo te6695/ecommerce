@@ -1,9 +1,15 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
+
+declare global {
+  interface Window {
+    onTelegramAuth: (user: any) => void;
+  }
+}
 
 export default function Register() {
   const navigate = useNavigate();
@@ -13,6 +19,45 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- CHANGE TO YOUR BOT USERNAME
+
+  useEffect(() => {
+    window.onTelegramAuth = async (user: any) => {
+      setErr("");
+      setLoading(true);
+      try {
+        const { data } = await api.post("/auth/telegram/login/", user);
+        
+        localStorage.setItem("access_token", data.tokens.access);
+        localStorage.setItem("refresh_token", data.tokens.refresh);
+        await refreshMe();
+        await mergeGuestCart();
+        
+        // If it's a brand new Telegram signup, send to complete profile
+        navigate(data.is_new ? "/complete-profile" : "/dashboard");
+      } catch (e: any) {
+        setErr(e.response?.data?.error || "Telegram signup failed");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    const script = document.createElement("script");
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.setAttribute("data-telegram-login", TELEGRAM_BOT_NAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "8");
+    script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    script.setAttribute("data-request-access", "write");
+    script.async = true;
+    document.getElementById("telegram-login-container")?.appendChild(script);
+
+    return () => {
+      const container = document.getElementById("telegram-login-container");
+      if (container) container.innerHTML = "";
+    };
+  }, []);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,7 +189,7 @@ export default function Register() {
           </span>
         </div>
 
-        <div className="flex justify-center w-full">
+        <div className="flex flex-col items-center gap-3 w-full">
           <GoogleLogin
             onSuccess={onGoogleSuccess}
             onError={() => setErr("Google signup failed")}
@@ -153,6 +198,8 @@ export default function Register() {
             shape="rectangular"
             width="320"
           />
+          {/* Telegram Login Widget renders here */}
+          <div id="telegram-login-container" className="flex justify-center w-full"></div>
         </div>
 
         <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">

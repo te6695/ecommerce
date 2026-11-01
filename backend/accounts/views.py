@@ -1,4 +1,6 @@
 import pyotp
+import hashlib
+import hmac
 import qrcode
 import io
 import secrets
@@ -1003,11 +1005,13 @@ class GenerateTelegramLinkView(APIView):
     def post(self, request):
         code = secrets.token_hex(8)
         request.user.telegram_link_code = code
-        request.user.save()
+        request.user.save(update_fields=["telegram_link_code"]) 
         
-        # Make sure this matches your exact bot username without the @
+        # Make sure this matches your exact bot username
         bot_username = "dbuis_bot" 
         link = f"https://t.me/{bot_username}?start={code}"
+        
+        print(f" Generated Link for {request.user.email}: {link}")
         
         return Response({"link": link})
 
@@ -1030,12 +1034,12 @@ class TelegramWebhookView(APIView):
         chat_id = message["chat"]["id"]
         text = message.get("text", "").strip()
 
-        print(f"🤖 [Telegram Webhook] Received: '{text}' from chat {chat_id}")
+        print(f" [Telegram Webhook] Received: '{text}' from chat {chat_id}")
 
         # 1. Handle plain /start (No code)
         if text == "/start":
             self.send_telegram_message(token, chat_id, 
-                "👋 Welcome to the AI Store Bot!\n\n"
+                "Welcome to the AI Store Bot!\n\n"
                 "To link your account, please go to your profile on the website and click 'Connect Telegram'.")
 
         # 2. Handle /start with a linking code
@@ -1048,10 +1052,10 @@ class TelegramWebhookView(APIView):
                 user.save()
                 
                 self.send_telegram_message(token, chat_id, 
-                    f"✅ Success! Your Telegram is now linked to {user.email}.\n\n"
+                    f" Success! Your Telegram is now linked to {user.email}.\n\n"
                     f"Type /orders to see your recent purchases.")
             except User.DoesNotExist:
-                self.send_telegram_message(token, chat_id, "❌ Invalid or expired link code.")
+                self.send_telegram_message(token, chat_id, " Invalid or expired link code.")
 
         # 3. Handle /orders
         elif text == "/orders":
@@ -1059,11 +1063,11 @@ class TelegramWebhookView(APIView):
             if not user:
                 self.send_telegram_message(token, chat_id, "Please link your account on the website first.")
             else:
-                orders = user.orders.all().order_by("-created_at")[:3]
+                orders = user.orders.all().order_by("created_at")[:3]
                 if not orders:
                     self.send_telegram_message(token, chat_id, "You have no recent orders.")
                 else:
-                    msg = "📦 *Your Recent Orders:*\n\n"
+                    msg = " *Your Recent Orders:*\n\n"
                     for o in orders:
                         msg += f"#{str(o.id)[:8].upper()} - {o.status.upper()} - {o.total_amount} ETB\n"
                     self.send_telegram_message(token, chat_id, msg)
@@ -1078,4 +1082,72 @@ class TelegramWebhookView(APIView):
             response = requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=10)
             print(f"🤖 [Telegram Send] Status: {response.status_code} | Response: {response.text}")
         except Exception as e:
-            print(f"❌ [Telegram Send] Failed: {e}")
+            print(f" [Telegram Send] Failed: {e}")
+
+class TelegramLoginWidgetView(APIView):
+    """Handles the Telegram Login Widget data."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        data = request.data
+        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
+
+        if not bot_token:
+            return Response({"error": "Telegram not configured."}, status=500)
+
+        # 1. Verify the hash to prevent spoofing
+        received_hash = data.pop("hash", None)
+        data_check_string = "\n".join(
+            f"{k}={v}" for k, v in sorted(data.items()) if v is not None
+        )
+        secret_key = hashlib.sha256(bot_token.encode()).digest()
+        calculated_hash = hmac.new(
+            secret_key, data_check_string.encode(), hashlib.sha256
+        ).hexdigest()
+
+        if calculated_hash != received_hash:
+            return Response({"error": "Invalid Telegram data."}, status=400)
+
+        telegram_id = str(data.get("id"))
+        first_name = data.get("first_name", "")
+        username = data.get("username", "")
+
+        # 2. Find or create the user
+        user = User.objects.filter(telegram_chat_id=telegram_id).first()
+
+        if not user:
+            # Create a new customer account (Telegram-only user)
+            email_placeholder = f"tg_{telegram_id}@telegram.local"
+            
+            # Check if this placeholder email is already used
+            if User.objects.filter(email=email_placeholder).exists():
+                user = User.objects.get(email=email_placeholder)
+            else:
+                customer_role, _ = Role.objects.get_or_create(name="customer")
+                user = User.objects.create_user(
+                    email=email_placeholder,
+                    password=None,
+                    full_name=first_name,
+                    role=customer_role,
+                    telegram_chat_id=telegram_id,
+                    is_profile_complete=False,
+                )
+                user.set_unusable_password()
+                user.save()
+
+        # 3. Handle 2FA if enabled
+        if user.two_factor_enabled:
+            return Response({
+                "requires_2fa": True,
+                "email": user.email,
+            })
+
+        user.last_login = timezone.now()
+        user.save(update_fields=["last_login"])
+
+        return Response({
+            "user": UserSerializer(user).data,
+            "tokens": issue_tokens(user),
+            "is_new": not user.is_profile_complete,
+            "must_change_password": user.must_change_password,
+        })
