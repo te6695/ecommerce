@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Send, // <--- ADDED
 } from "lucide-react";
 
 export default function Profile() {
@@ -32,6 +33,10 @@ export default function Profile() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileErr, setProfileErr] = useState("");
   const [profileSuccess, setProfileSuccess] = useState("");
+
+  // --- Telegram state ---
+  const [telegramLink, setTelegramLink] = useState("");
+  const [telegramLoading, setTelegramLoading] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -126,6 +131,20 @@ export default function Profile() {
       );
     } finally {
       setSavingPw(false);
+    }
+  };
+
+  // --- Telegram linking ---
+  const handleConnectTelegram = async () => {
+    setTelegramLoading(true);
+    try {
+      const { data } = await api.post("/auth/telegram/link/");
+      setTelegramLink(data.link);
+      window.open(data.link, "_blank");
+    } catch (e) {
+      alert("Could not generate Telegram link.");
+    } finally {
+      setTelegramLoading(false);
     }
   };
 
@@ -282,6 +301,44 @@ export default function Profile() {
         <div className="text-xs">
           <TwoFactorSettings />
         </div>
+      </section>
+
+      {/* ---- Telegram Integration ---- */}
+      <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
+        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+          <Send className="w-3.5 h-3.5" /> Telegram Notifications
+        </h2>
+        <p className="text-[11px] text-gray-500 mb-3">
+          Connect your Telegram account to get real-time updates on your orders and chat with support.
+        </p>
+        
+        {!telegramLink ? (
+          <button
+            onClick={handleConnectTelegram}
+            disabled={telegramLoading}
+            className="bg-[#229ED9] text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-[#1a7ba8] disabled:opacity-50 flex items-center gap-1.5"
+          >
+            {telegramLoading ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin" /> Generating...
+              </>
+            ) : (
+              "Connect Telegram"
+            )}
+          </button>
+        ) : (
+          <div className="bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 p-3 rounded text-[11px]">
+            <p>Click the button below to link your account in Telegram:</p>
+            <a
+              href={telegramLink}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block mt-2 bg-blue-600 text-white px-3 py-1.5 rounded"
+            >
+              Open Telegram Bot
+            </a>
+          </div>
+        )}
       </section>
 
       {/* ---- Account info ---- */}

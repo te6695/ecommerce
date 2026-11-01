@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
-
 from . import views
+
 
 urlpatterns = [
     # ---------- auth ----------
@@ -12,12 +12,16 @@ urlpatterns = [
     path("login/", views.LoginView.as_view()),
     path("token/refresh/", TokenRefreshView.as_view()),
     path("me/", views.MeView.as_view()),
+    
+    # ---------- telegram ----------
+    path("telegram/link/", views.GenerateTelegramLinkView.as_view()),
+    path("telegram/webhook/", views.TelegramWebhookView.as_view()),
 
     # ---------- 2FA ----------
     path("2fa/setup/", views.Setup2FAView.as_view()),
     path("2fa/verify-setup/", views.Verify2FASetupView.as_view()),
     path("2fa/login/", views.TwoFactorLoginView.as_view()),
-    path("2fa/disable/", views.Disable2FAView.as_view()),   # NEW (optional)
+    path("2fa/disable/", views.Disable2FAView.as_view()),
 
     # ---------- password ----------
     path("password/change/", views.ChangePasswordView.as_view()),
@@ -34,10 +38,8 @@ urlpatterns = [
     # ---------- admin: permissions ----------
     path("permissions/catalog/", views.PermissionCatalogView.as_view()),
     path("permissions/override/", views.OverrideCreateUpdateView.as_view()),
-    path("permissions/override/user/<uuid:user_id>/",
-         views.UserOverrideListView.as_view()),
-    path("permissions/override/<int:override_id>/",
-         views.OverrideDeleteView.as_view()),
+    path("permissions/override/user/<uuid:user_id>/", views.UserOverrideListView.as_view()),
+    path("permissions/override/<int:override_id>/", views.OverrideDeleteView.as_view()),
 
     # ---------- appeals ----------
     path("appeal/", views.AccountAppealView.as_view()),

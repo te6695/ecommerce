@@ -7,6 +7,7 @@ import logging
 import random
 import socket
 import time
+import requests 
 from datetime import timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -60,8 +61,6 @@ logger = logging.getLogger(__name__)
 ACTIVE_ORDER_STATUSES = [
     "pending", "paid", "processing", "shipped", "refund_requested",
 ]
-
-
 # ============================================================
 # HELPERS
 # ============================================================
@@ -998,3 +997,78 @@ class ResetPasswordView(APIView):
         return Response({
             "message": "Password reset successfully. You can now log in."
         })
+class GenerateTelegramLinkView(APIView):
+    """Generates a unique code that the user clicks to link their Telegram."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        code = secrets.token_hex(8)
+        request.user.telegram_link_code = code
+        request.user.save()
+        
+        # Replace 'dbuis_bot' with your actual bot username
+        bot_username = "dbuis_bot" 
+        link = f"https://t.me/{bot_username}?start={code}"
+        
+        return Response({"link": link})
+
+
+class TelegramWebhookView(APIView):
+    """Receives messages from Telegram."""
+    permission_classes = [] # Allow Telegram to hit this
+
+    def post(self, request):
+        data = request.data
+        token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
+
+        if not token:
+            logger.error("Telegram Bot Token is missing in settings.")
+            return Response({"ok": False, "error": "Bot not configured"}, status=500)
+
+        if "message" not in data:
+            return Response({"ok": True})
+
+        message = data["message"]
+        chat_id = message["chat"]["id"]
+        text = message.get("text", "")
+
+        # Handle /start command with linking code
+        if text.startswith("/start "):
+            code = text.split(" ")[1]
+            try:
+                user = User.objects.get(telegram_link_code=code)
+                user.telegram_chat_id = str(chat_id)
+                user.telegram_link_code = None # Clear code after use
+                user.save()
+                
+                self.send_telegram_message(token, chat_id, 
+                    f"✅ Success! Your Telegram is now linked to {user.email}.\n\n"
+                    f"Type /orders to see your recent purchases.")
+            except User.DoesNotExist:
+                self.send_telegram_message(token, chat_id, "❌ Invalid or expired link code.")
+
+        # Handle /orders command
+        elif text == "/orders":
+            user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
+            if not user:
+                self.send_telegram_message(token, chat_id, "Please link your account on the website first.")
+            else:
+                orders = user.orders.all().order_by("-created_at")[:3]
+                if not orders:
+                    self.send_telegram_message(token, chat_id, "You have no recent orders.")
+                else:
+                    msg = "📦 **Your Recent Orders:**\n\n"
+                    for o in orders:
+                        msg += f"#{o.id.hex[:8].upper()} - {o.status.upper()} - {o.total_amount} ETB\n"
+                    self.send_telegram_message(token, chat_id, msg)
+        else:
+            self.send_telegram_message(token, chat_id, "Unknown command. Try /orders")
+
+        return Response({"ok": True})
+
+    def send_telegram_message(self, token, chat_id, text):
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        try:
+            requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=5)
+        except Exception as e:
+            logger.error(f"Failed to send Telegram message: {e}")
