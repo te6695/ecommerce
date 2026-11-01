@@ -1083,48 +1083,50 @@ class TelegramWebhookView(APIView):
             print(f"🤖 [Telegram Send] Status: {response.status_code} | Response: {response.text}")
         except Exception as e:
             print(f" [Telegram Send] Failed: {e}")
+
 class TelegramLoginWidgetView(APIView):
-    """Handles the New Telegram OIDC Login data."""
+    """Handles the LEGACY Telegram Login Widget data."""
     permission_classes = [AllowAny]
 
     def post(self, request):
-        id_token = request.data.get("id_token")
+        data = request.data
+        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
 
-        if not id_token:
-            return Response({"error": "Missing id_token"}, status=400)
+        if not bot_token:
+            return Response({"error": "Telegram not configured."}, status=500)
 
-        try:
-            # Decode the OIDC token
-            # Note: In a production environment, you should verify the signature 
-            # using Telegram's public keys (JWKS). For this flow, we decode the claims.
-            decoded = jwt.decode(
-                id_token,
-                options={"verify_signature": False}, 
-                algorithms=["RS256"]
-            )
-        except Exception as e:
-            return Response({"error": "Invalid Telegram token"}, status=400)
+        # 1. Verify the hash (Legacy Flow)
+        received_hash = data.pop("hash", None)
+        if not received_hash:
+            return Response({"error": "Missing hash."}, status=400)
 
-        # Extract data from the token claims
-        telegram_id = str(decoded.get("sub")) # 'sub' is the Telegram User ID
-        first_name = decoded.get("given_name", "")
-        phone_number = decoded.get("phone_number", "") # Only present if you requested 'phone' scope
-        email = decoded.get("email", "")
+        data_check_string = "\n".join(
+            f"{k}={v}" for k, v in sorted(data.items()) if v is not None
+        )
+        secret_key = hashlib.sha256(bot_token.encode()).digest()
+        calculated_hash = hmac.new(
+            secret_key, data_check_string.encode(), hashlib.sha256
+        ).hexdigest()
 
-        # 1. Find or create the user
+        if calculated_hash != received_hash:
+            return Response({"error": "Invalid Telegram data."}, status=400)
+
+        # 2. Extract User Info (Legacy fields)
+        telegram_id = str(data.get("id"))
+        first_name = data.get("first_name", "")
+        phone_number = data.get("phone_number", "") # Will be empty unless requested in script
+
+        # 3. Find or create the user
         user = User.objects.filter(telegram_chat_id=telegram_id).first()
 
         if not user:
-            # Create a new customer account
-            # If Telegram provided an email, use it. Otherwise, use a placeholder.
-            user_email = email if email else f"tg_{telegram_id}@telegram.local"
-            
-            if User.objects.filter(email=user_email).exists():
-                user = User.objects.get(email=user_email)
+            email_placeholder = f"tg_{telegram_id}@telegram.local"
+            if User.objects.filter(email=email_placeholder).exists():
+                user = User.objects.get(email=email_placeholder)
             else:
                 customer_role, _ = Role.objects.get_or_create(name="customer")
                 user = User.objects.create_user(
-                    email=user_email,
+                    email=email_placeholder,
                     password=None,
                     full_name=first_name,
                     phone=phone_number,
@@ -1135,22 +1137,17 @@ class TelegramLoginWidgetView(APIView):
                 user.set_unusable_password()
                 user.save()
         else:
-            # Update phone if missing
             if phone_number and not user.phone:
                 user.phone = phone_number
                 user.save(update_fields=["phone"])
 
-        # 2. Handle 2FA
+        # 4. Handle 2FA
         if user.two_factor_enabled:
-            return Response({
-                "requires_2fa": True,
-                "email": user.email,
-            })
+            return Response({"requires_2fa": True, "email": user.email})
 
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
 
-        # 3. Return tokens
         return Response({
             "user": UserSerializer(user).data,
             "tokens": issue_tokens(user),

@@ -29,32 +29,30 @@ export default function Login() {
   const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- Ensure this matches BotFather exactly
 
   useEffect(() => {
-    window.onTelegramAuth = async (user: any) => {
-      setErr("");
-      setLoading(true);
-      try {
-        // --- FIX 1: Send id_token, not the whole user object ---
-        const { data } = await api.post("/auth/telegram/login/", { 
-          id_token: user.id_token 
-        });
+  window.onTelegramAuth = async (user: any) => {
+  setErr("");
+  setLoading(true);
+  try {
+    // Send the raw user data (Legacy Widget format)
+    const { data } = await api.post("/auth/telegram/login/", user);
 
-        if (data.requires_2fa) {
-          setEmail(data.email);
-          setRequires2FA(true);
-          return;
-        }
+    if (data.requires_2fa) {
+      setEmail(data.email);
+      setRequires2FA(true);
+      return;
+    }
 
-        localStorage.setItem("access_token", data.tokens.access);
-        localStorage.setItem("refresh_token", data.tokens.refresh);
-        await refreshMe();
-        await mergeGuestCart();
-        handleUserNavigation(data.user);
-      } catch (e: any) {
-        setErr(e.response?.data?.error || "Telegram login failed");
-      } finally {
-        setLoading(false);
-      }
-    };
+    localStorage.setItem("access_token", data.tokens.access);
+    localStorage.setItem("refresh_token", data.tokens.refresh);
+    await refreshMe();
+    await mergeGuestCart();
+    handleUserNavigation(data.user);
+  } catch (e: any) {
+    setErr(e.response?.data?.error || "Telegram login failed");
+  } finally {
+    setLoading(false);
+  }
+};
 
     // Dynamically load the Telegram Widget script
     const script = document.createElement("script");
