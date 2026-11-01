@@ -20,7 +20,7 @@ export default function Register() {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- Ensure this matches BotFather exactly
+  const TELEGRAM_BOT_NAME = "dbuis_bot"; 
 
   useEffect(() => {
     window.onTelegramAuth = async (user: any) => {
@@ -66,28 +66,27 @@ export default function Register() {
   }, []);
 
   const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr("");
-    setLoading(true);
-    try {
-      const { data } = await api.post("/auth/signup/", { email, password });
-      localStorage.setItem("access_token", data.tokens.access);
-      localStorage.setItem("refresh_token", data.tokens.refresh);
-      await refreshMe();
-      await mergeGuestCart();
-      navigate("/complete-profile");
-    } catch (e: any) {
-      const msg =
-        e.response?.data?.email?.[0] ||
-        e.response?.data?.password?.[0] ||
-        e.response?.data?.error ||
-        "Signup failed";
-      setErr(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  e.preventDefault();
+  setErr("");
+  setLoading(true);
+  try {
+    await api.post("/auth/signup/", { email, password });
+    // no tokens yet — email is unverified
+    navigate("/verify-otp", {
+      state: { email, mode: "signup" },
+    });
+  } catch (e: any) {
+    const data = e.response?.data || {};
+    const msg =
+      data?.email?.[0] ||
+      data?.password?.[0] ||
+      data?.error ||
+      "Signup failed";
+    setErr(msg);
+  } finally {
+    setLoading(false);
+  }
+};
   const onGoogleSuccess = async (credentialResponse: CredentialResponse) => {
     if (!credentialResponse.credential) {
       setErr("No credential received from Google.");

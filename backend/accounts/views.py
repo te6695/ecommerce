@@ -11,9 +11,8 @@ import random
 import socket
 import time
 import requests 
+from .email_utils import OTPDeliveryError, send_otp_email
 from datetime import timedelta
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
@@ -22,10 +21,7 @@ from django.utils import timezone
 
 from google.auth import exceptions as gexceptions
 from google.oauth2 import id_token
-from google.oauth2.credentials import Credentials
 from google.auth.transport import requests as grequests
-from googleapiclient.discovery import build
-
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -56,8 +52,10 @@ from .serializers import (
     RequestPasswordResetSerializer,
     VerifyOTPSerializer,
     ResetPasswordWithOTPSerializer,
+    # ---- NEW ----
+    VerifySignupOTPSerializer,
+    ResendSignupOTPSerializer,
 )
-
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
@@ -169,129 +167,6 @@ class Disable2FAView(APIView):
         ])
         return Response({"message": "2FA disabled."})
 
-
-# ============================================================
-# OTP EMAIL — via Gmail API
-# ============================================================
-class OTPDeliveryError(Exception):
-    def __init__(self, code: str, user_msg: str, detail: str = ""):
-        super().__init__(detail or user_msg)
-        self.code = code
-        self.user_msg = user_msg
-        self.detail = detail
-
-
-def _gmail_service():
-    creds = Credentials(
-        token=None,
-        refresh_token=settings.GOOGLE_REFRESH_TOKEN,
-        client_id=settings.GOOGLE_CLIENT_ID,
-        client_secret=settings.GOOGLE_CLIENT_SECRET,
-        token_uri="https://oauth2.googleapis.com/token",
-        scopes=["https://www.googleapis.com/auth/gmail.send"],
-    )
-    return build("gmail", "v1", credentials=creds, cache_discovery=False)
-
-
-def send_otp_email(user, code: str, expiry_minutes: int = 10) -> None:
-    mode = getattr(settings, "EMAIL_MODE", "local").lower()
-
-    if mode == "console":
-        print(f"\n=== [OTP][CONSOLE] {user.email} → {code} ===\n")
-        logger.info(f"[OTP][CONSOLE] {user.email} → {code}")
-        return
-
-    missing = [
-        name for name in (
-            "GOOGLE_CLIENT_ID",
-            "GOOGLE_CLIENT_SECRET",
-            "GOOGLE_REFRESH_TOKEN",
-            "GOOGLE_SENDER_EMAIL",
-        )
-        if not getattr(settings, name, None)
-    ]
-    if missing:
-        raise OTPDeliveryError(
-            "no_credentials",
-            "Email delivery is not configured. Please contact support.",
-            f"Missing settings: {', '.join(missing)}",
-        )
-
-    msg = MIMEMultipart("alternative")
-    msg["To"] = user.email
-    msg["From"] = settings.GOOGLE_SENDER_EMAIL
-    msg["Subject"] = "Your password reset code"
-
-    text_body = (
-        f"Hi {user.full_name or 'there'},\n\n"
-        f"Your password reset code is: {code}\n"
-        f"It expires in {expiry_minutes} minutes.\n\n"
-        "If you didn't request this, ignore this email."
-    )
-
-    html_body = f"""
-        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
-          <h2 style="color:#111;margin:0 0 8px">Password reset code</h2>
-          <p style="color:#444">Hi {user.full_name or 'there'},</p>
-          <p style="color:#444">Your password reset code is:</p>
-          <p style="font-size:32px;font-weight:bold;letter-spacing:6px;
-                    background:#f3f4f6;padding:16px 24px;border-radius:8px;
-                    text-align:center;color:#111;margin:16px 0">{code}</p>
-          <p style="color:#666">This code expires in {expiry_minutes} minutes.</p>
-          <p style="color:#999;font-size:12px;margin-top:24px">
-            If you didn't request this, ignore this email.
-          </p>
-        </div>
-    """
-
-    msg.attach(MIMEText(text_body, "plain"))
-    msg.attach(MIMEText(html_body, "html"))
-
-    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
-
-    try:
-        service = _gmail_service()
-        service.users().messages().send(
-            userId="me", body={"raw": raw}
-        ).execute()
-        logger.info(f"[OTP][GMAIL_API] Sent to {user.email}")
-        return
-
-    except Exception as e:
-        err_str = str(e).lower()
-
-        if "invalid_grant" in err_str:
-            raise OTPDeliveryError(
-                "gmail_invalid_grant",
-                "Email service needs re-authentication. Please contact support.",
-                f"Refresh token invalid or revoked: {e}",
-            )
-        if "insufficient" in err_str or "forbidden" in err_str or "403" in err_str:
-            raise OTPDeliveryError(
-                "gmail_forbidden",
-                "Email service is not authorized to send. Please contact support.",
-                f"Gmail API forbidden: {e}",
-            )
-        if "quota" in err_str or "rate" in err_str or "429" in err_str:
-            raise OTPDeliveryError(
-                "gmail_rate_limit",
-                "Too many emails sent recently. Please try again later.",
-                f"Gmail rate limit: {e}",
-            )
-        if "invalid to" in err_str or "invalid recipient" in err_str:
-            raise OTPDeliveryError(
-                "gmail_recipient",
-                "Invalid recipient email address.",
-                f"Gmail recipient error: {e}",
-            )
-
-        raise OTPDeliveryError(
-            "gmail_generic",
-            "Could not send the reset email. Please try again in a moment.",
-            f"Gmail API error: {e}",
-        )
-
-
 # ============================================================
 # GOOGLE TOKEN VERIFICATION
 # ============================================================
@@ -357,9 +232,9 @@ class CustomerSignupView(APIView):
         user = s.save()
         return Response(
             {
-                "user": UserSerializer(user).data,
-                "tokens": issue_tokens(user),
-                "next_step": "complete_profile",
+                "message": "Verification code sent to your email.",
+                "email": user.email,
+                "next_step": "verify_email",
             },
             status=status.HTTP_201_CREATED,
         )
@@ -397,6 +272,17 @@ class LoginView(APIView):
         if not user.is_active:
             return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
+        # ---- NEW: email verification gate ----
+        if not user.is_email_verified:
+            return Response(
+                {
+                    "error": "Please verify your email first.",
+                    "needs_email_verification": True,
+                    "email": user.email,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         if user.is_blocked:
             return Response(
                 {
@@ -424,7 +310,6 @@ class LoginView(APIView):
             "must_change_password": user.must_change_password,
             "is_profile_complete": user.is_profile_complete,
         })
-
 
 class TwoFactorLoginView(APIView):
     """Step 2 of login: validate TOTP or backup code and issue tokens."""
@@ -578,7 +463,8 @@ class GoogleAuthView(APIView):
                     is_google_user=True,
                     google_id=google_id,
                     is_profile_complete=False,
-                )
+                    is_email_verified=True, 
+                ) 
             except Exception as e:
                 logger.exception("[Google] failed to create user")
                 return error(f"Could not create account: {e}", 500)
@@ -594,6 +480,10 @@ class GoogleAuthView(APIView):
                 user.is_google_user = True
                 user.google_id = google_id
                 user.save(update_fields=["is_google_user", "google_id"])
+
+            if not user.is_email_verified:
+                user.is_email_verified = True
+                user.save(update_fields=["is_email_verified"])
 
             if not user.is_active:
                 return error("Account deactivated", status.HTTP_403_FORBIDDEN)
@@ -1133,6 +1023,7 @@ class TelegramLoginWidgetView(APIView):
                     role=customer_role,
                     telegram_chat_id=telegram_id,
                     is_profile_complete=False,
+                    is_email_verified=True,
                 )
                 user.set_unusable_password()
                 user.save()
@@ -1153,4 +1044,44 @@ class TelegramLoginWidgetView(APIView):
             "tokens": issue_tokens(user),
             "is_new": not user.is_profile_complete,
             "must_change_password": user.must_change_password,
+        })
+
+class VerifySignupOTPView(APIView):
+    """Confirms the signup OTP and issues JWT tokens."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = VerifySignupOTPSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        user = s.validated_data["user"]
+        otp = s.validated_data["otp"]
+
+        user.is_email_verified = True
+        user.save(update_fields=["is_email_verified"])
+
+        otp.is_used = True
+        otp.save(update_fields=["is_used"])
+
+        user.last_login = timezone.now()
+        user.save(update_fields=["last_login"])
+
+        return Response({
+            "message": "Email verified successfully.",
+            "user": UserSerializer(user).data,
+            "tokens": issue_tokens(user),
+            "next_step": "complete_profile",
+        })
+
+
+class ResendSignupOTPView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = ResendSignupOTPSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        s.save()
+        return Response({
+            "message": "If that email is registered and unverified, "
+                       "a new code has been sent."
         })

@@ -2,11 +2,17 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { KeyRound } from "lucide-react";
 import api from "../../api/axios";
+import { useAuth } from "../../context/AuthContext";
 
 export default function VerifyOTP() {
   const navigate = useNavigate();
   const location = useLocation();
-  const initialEmail = (location.state as any)?.email || "";
+  const { refreshMe, mergeGuestCart } = useAuth();
+
+  const state = (location.state as any) || {};
+  const initialEmail = state.email || "";
+  // "signup" | "reset"  (default to reset to preserve old behavior)
+  const mode: "signup" | "reset" = state.mode === "signup" ? "signup" : "reset";
 
   const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
@@ -15,15 +21,34 @@ export default function VerifyOTP() {
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
 
+  const verifyUrl =
+    mode === "signup"
+      ? "/auth/signup/verify/"
+      : "/auth/password/reset/verify/";
+
+  const resendUrl =
+    mode === "signup"
+      ? "/auth/signup/resend/"
+      : "/auth/password/reset/request/";
+
   const onVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     setInfo("");
     setLoading(true);
     try {
-      await api.post("/auth/password/reset/verify/", { email, code });
-      // Only AFTER backend confirms OTP is valid → go to reset page
-      navigate("/reset-password", { state: { email, code } });
+      const { data } = await api.post(verifyUrl, { email, code });
+
+      if (mode === "signup") {
+        // tokens were returned → auto-login and continue
+        localStorage.setItem("access_token", data.tokens.access);
+        localStorage.setItem("refresh_token", data.tokens.refresh);
+        await refreshMe();
+        await mergeGuestCart();
+        navigate("/complete-profile", { replace: true });
+      } else {
+        navigate("/reset-password", { state: { email, code } });
+      }
     } catch (e: any) {
       const data = e.response?.data;
       const msg =
@@ -43,7 +68,7 @@ export default function VerifyOTP() {
     setInfo("");
     setResending(true);
     try {
-      await api.post("/auth/password/reset/request/", { email });
+      await api.post(resendUrl, { email });
       setInfo("A new code has been sent to your email.");
       setCode("");
     } catch (e: any) {
@@ -53,6 +78,9 @@ export default function VerifyOTP() {
     }
   };
 
+  const title =
+    mode === "signup" ? "Verify your email" : "Verify your code";
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
       <form
@@ -60,12 +88,13 @@ export default function VerifyOTP() {
         className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors"
       >
         <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
-          Verify your code
+          {title}
         </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
           We sent a 6-digit code to <strong>{email}</strong>.
         </p>
 
+        {/* ...rest identical to your current file... */}
         {err && (
           <p className="text-red-600 dark:text-red-400 text-sm mb-3 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
             {err}

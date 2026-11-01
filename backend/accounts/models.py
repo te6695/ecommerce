@@ -116,6 +116,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     # Profile gate
     is_profile_complete = models.BooleanField(default=False)
+    is_email_verified = models.BooleanField(default=False)
 
     # Account status
     is_active = models.BooleanField(default=True)
@@ -308,15 +309,25 @@ class AccountAppeal(models.Model):
         self.save()
 class PasswordResetOTP(models.Model):
     """
-    Stores a one-time password for resetting a user's password.
+    Stores a one-time password for:
+      - resetting a user's password  (purpose="password_reset")
+      - verifying a new signup email (purpose="email_verify")
     - `code` is a 6-digit numeric OTP.
     - Expires after OTP_EXPIRY_MINUTES.
     - Marked used after successful verification to prevent replay.
     """
+    PURPOSE_CHOICES = [
+        ("password_reset", "Password Reset"),
+        ("email_verify", "Email Verification"),
+    ]
+
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="password_otps"
     )
     code = models.CharField(max_length=6)
+    purpose = models.CharField(
+        max_length=20, choices=PURPOSE_CHOICES, default="password_reset"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -324,7 +335,7 @@ class PasswordResetOTP(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["user", "code", "is_used"])]
+        indexes = [models.Index(fields=["user", "code", "is_used", "purpose"])]
 
     def is_valid(self):
         return (
@@ -334,4 +345,7 @@ class PasswordResetOTP(models.Model):
         )
 
     def __str__(self):
-        return f"OTP for {self.user.email} ({'used' if self.is_used else 'active'})"
+        return (
+            f"OTP[{self.purpose}] for {self.user.email} "
+            f"({'used' if self.is_used else 'active'})"
+        )

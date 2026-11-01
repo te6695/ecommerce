@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from .models import AccountAppeal
 from .models import Role, UserPermission, PermissionCatalog, AccountAppeal
 from .models import PasswordResetOTP
+from .email_utils import send_otp_email, OTPDeliveryError
 from django.utils import timezone
 from datetime import timedelta
 import random
@@ -17,9 +18,12 @@ ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager", "supplier"]
 # ============================================================
 # SIGNUP / PROFILE / LOGIN
 # ============================================================
+
 class CustomerSignupSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True, min_length=6)
+
+    OTP_EXPIRY_MINUTES = 10
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():
@@ -39,13 +43,41 @@ class CustomerSignupSerializer(serializers.Serializer):
                 "is_system_role": True,
             },
         )
-        return User.objects.create_user(
+        user = User.objects.create_user(
             email=validated_data["email"],
             password=validated_data["password"],
             role=customer_role,
             is_profile_complete=False,
+            is_email_verified=False,   # <-- gate
         )
 
+        # Invalidate any old OTPs for this purpose
+        PasswordResetOTP.objects.filter(
+            user=user, purpose="email_verify", is_used=False
+        ).update(is_used=True)
+
+        code = f"{random.randint(0, 999999):06d}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            code=code,
+            purpose="email_verify",
+            expires_at=timezone.now() + timedelta(
+                minutes=self.OTP_EXPIRY_MINUTES
+            ),
+        )
+
+        try:
+            send_otp_email(
+                user, code,
+                self.OTP_EXPIRY_MINUTES,
+                subject="Verify your email",
+            )
+        except OTPDeliveryError as e:
+            # Roll back user creation so they can retry with same email
+            user.delete()
+            raise serializers.ValidationError({"error": e.user_msg})
+
+        return user
 
 class ProfileCompleteSerializer(serializers.ModelSerializer):
     password = serializers.CharField(
@@ -328,3 +360,84 @@ class ResetPasswordWithOTPSerializer(serializers.Serializer):
         data["user"] = user
         data["otp"] = otp
         return data
+class VerifySignupOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    code = serializers.CharField(min_length=6, max_length=6)
+
+    def validate(self, data):
+        try:
+            user = User.objects.get(email__iexact=data["email"])
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                {"email": "No account with this email."}
+            )
+
+        if user.is_email_verified:
+            raise serializers.ValidationError(
+                {"email": "Email already verified. You can log in."}
+            )
+
+        otp = PasswordResetOTP.objects.filter(
+            user=user,
+            code=data["code"],
+            purpose="email_verify",
+            is_used=False,
+        ).order_by("-created_at").first()
+
+        if not otp:
+            raise serializers.ValidationError({"code": "Invalid OTP."})
+
+        if not otp.is_valid():
+            raise serializers.ValidationError(
+                {"code": "OTP expired or too many attempts."}
+            )
+
+        otp.attempts += 1
+        otp.save(update_fields=["attempts"])
+
+        data["user"] = user
+        data["otp"] = otp
+        return data
+
+
+class ResendSignupOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    OTP_EXPIRY_MINUTES = 10
+
+    def validate_email(self, value):
+        return value.lower().strip()
+
+    def create(self, validated_data):
+        email = validated_data["email"]
+        user = User.objects.filter(
+            email__iexact=email, is_active=True
+        ).first()
+
+        # Silently succeed if unknown/unverified to avoid email enumeration
+        if not user or user.is_email_verified:
+            return user
+
+        PasswordResetOTP.objects.filter(
+            user=user, purpose="email_verify", is_used=False
+        ).update(is_used=True)
+
+        code = f"{random.randint(0, 999999):06d}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            code=code,
+            purpose="email_verify",
+            expires_at=timezone.now() + timedelta(
+                minutes=self.OTP_EXPIRY_MINUTES
+            ),
+        )
+
+        try:
+            send_otp_email(
+                user, code, self.OTP_EXPIRY_MINUTES,
+                subject="Verify your email",
+            )
+        except OTPDeliveryError as e:
+            raise serializers.ValidationError({"error": e.user_msg})
+
+        return user
