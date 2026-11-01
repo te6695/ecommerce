@@ -998,7 +998,6 @@ class ResetPasswordView(APIView):
             "message": "Password reset successfully. You can now log in."
         })
 class GenerateTelegramLinkView(APIView):
-    """Generates a unique code that the user clicks to link their Telegram."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -1006,39 +1005,46 @@ class GenerateTelegramLinkView(APIView):
         request.user.telegram_link_code = code
         request.user.save()
         
-        # Replace 'dbuis_bot' with your actual bot username
+        # Make sure this matches your exact bot username without the @
         bot_username = "dbuis_bot" 
         link = f"https://t.me/{bot_username}?start={code}"
         
         return Response({"link": link})
 
-
 class TelegramWebhookView(APIView):
     """Receives messages from Telegram."""
-    permission_classes = [] # Allow Telegram to hit this
+    permission_classes = [] 
 
     def post(self, request):
         data = request.data
         token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
 
         if not token:
-            logger.error("Telegram Bot Token is missing in settings.")
-            return Response({"ok": False, "error": "Bot not configured"}, status=500)
+            print("ERROR: TELEGRAM_BOT_TOKEN is missing from settings.")
+            return Response({"ok": False}, status=500)
 
         if "message" not in data:
             return Response({"ok": True})
 
         message = data["message"]
         chat_id = message["chat"]["id"]
-        text = message.get("text", "")
+        text = message.get("text", "").strip()
 
-        # Handle /start command with linking code
-        if text.startswith("/start "):
-            code = text.split(" ")[1]
+        print(f"🤖 [Telegram Webhook] Received: '{text}' from chat {chat_id}")
+
+        # 1. Handle plain /start (No code)
+        if text == "/start":
+            self.send_telegram_message(token, chat_id, 
+                "👋 Welcome to the AI Store Bot!\n\n"
+                "To link your account, please go to your profile on the website and click 'Connect Telegram'.")
+
+        # 2. Handle /start with a linking code
+        elif text.startswith("/start "):
             try:
+                code = text.split(" ")[1]
                 user = User.objects.get(telegram_link_code=code)
                 user.telegram_chat_id = str(chat_id)
-                user.telegram_link_code = None # Clear code after use
+                user.telegram_link_code = None 
                 user.save()
                 
                 self.send_telegram_message(token, chat_id, 
@@ -1047,7 +1053,7 @@ class TelegramWebhookView(APIView):
             except User.DoesNotExist:
                 self.send_telegram_message(token, chat_id, "❌ Invalid or expired link code.")
 
-        # Handle /orders command
+        # 3. Handle /orders
         elif text == "/orders":
             user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
             if not user:
@@ -1057,9 +1063,9 @@ class TelegramWebhookView(APIView):
                 if not orders:
                     self.send_telegram_message(token, chat_id, "You have no recent orders.")
                 else:
-                    msg = "📦 **Your Recent Orders:**\n\n"
+                    msg = "📦 *Your Recent Orders:*\n\n"
                     for o in orders:
-                        msg += f"#{o.id.hex[:8].upper()} - {o.status.upper()} - {o.total_amount} ETB\n"
+                        msg += f"#{str(o.id)[:8].upper()} - {o.status.upper()} - {o.total_amount} ETB\n"
                     self.send_telegram_message(token, chat_id, msg)
         else:
             self.send_telegram_message(token, chat_id, "Unknown command. Try /orders")
@@ -1069,6 +1075,7 @@ class TelegramWebhookView(APIView):
     def send_telegram_message(self, token, chat_id, text):
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         try:
-            requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=5)
+            response = requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=10)
+            print(f"🤖 [Telegram Send] Status: {response.status_code} | Response: {response.text}")
         except Exception as e:
-            logger.error(f"Failed to send Telegram message: {e}")
+            print(f"❌ [Telegram Send] Failed: {e}")
