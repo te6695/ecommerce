@@ -16,14 +16,15 @@ export type User = {
   role: string | null;
   is_profile_complete: boolean;
   is_blocked: boolean;
-  block_reason?: string;            // <-- added (returned by backend)
+  block_reason?: string;            
   must_change_password: boolean;
   effective_permissions: string[];
   role_default_permissions?: string[];
   explicit_grants?: string[];
   locked_fields?: string[];
   is_google_user?: boolean;
-  two_factor_enabled: boolean;      // <-- ADDED: fixes TS error
+  two_factor_enabled: boolean;      
+  has_usable_password?: boolean;
 };
 
 type AuthContextType = {

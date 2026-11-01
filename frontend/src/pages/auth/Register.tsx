@@ -20,14 +20,17 @@ export default function Register() {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- CHANGE TO YOUR BOT USERNAME
+  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- Ensure this matches BotFather exactly
 
   useEffect(() => {
     window.onTelegramAuth = async (user: any) => {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", user);
+        // --- FIX 1: Send id_token, not the whole user object ---
+        const { data } = await api.post("/auth/telegram/login/", { 
+          id_token: user.id_token 
+        });
         
         localStorage.setItem("access_token", data.tokens.access);
         localStorage.setItem("refresh_token", data.tokens.refresh);
@@ -49,7 +52,10 @@ export default function Register() {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write");
+    
+    // --- FIX 2: Add "phone" to request the phone number ---
+    script.setAttribute("data-request-access", "write phone"); 
+    
     script.async = true;
     document.getElementById("telegram-login-container")?.appendChild(script);
 

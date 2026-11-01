@@ -62,7 +62,8 @@ class ProfileCompleteSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({f: "Required."})
 
         user = self.instance
-        if user and user.is_google_user and not user.has_usable_password():
+        # Require password if user has none (Telegram, Google, etc.)
+        if user and not user.has_usable_password():
             if not data.get("password"):
                 raise serializers.ValidationError({
                     "password": "Please set a password so you can also log in with email."
@@ -100,7 +101,8 @@ class UserSerializer(serializers.ModelSerializer):
     effective_permissions = serializers.SerializerMethodField()
     role_default_permissions = serializers.SerializerMethodField()
     explicit_grants = serializers.SerializerMethodField()
-
+    has_usable_password = serializers.SerializerMethodField()
+    
     class Meta:
         model = User
         fields = [
@@ -111,9 +113,11 @@ class UserSerializer(serializers.ModelSerializer):
             "role_default_permissions",
             "explicit_grants",
             "is_google_user",
-            "two_factor_enabled",          # <-- ADDED
+            "two_factor_enabled",
+            "has_usable_password",         
         ]
-
+    def get_has_usable_password(self, obj):
+        return obj.has_usable_password()
     def get_role(self, obj):
         return obj.role.name if obj.role else None
 

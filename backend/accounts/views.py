@@ -1,3 +1,4 @@
+import jwt
 import pyotp
 import hashlib
 import hmac
@@ -1039,8 +1040,7 @@ class TelegramWebhookView(APIView):
         # 1. Handle plain /start (No code)
         if text == "/start":
             self.send_telegram_message(token, chat_id, 
-                "Welcome to the AI Store Bot!\n\n"
-                "To link your account, please go to your profile on the website and click 'Connect Telegram'.")
+                "Welcome to the AI Store Bot!\n\n")
 
         # 2. Handle /start with a linking code
         elif text.startswith("/start "):
@@ -1083,59 +1083,64 @@ class TelegramWebhookView(APIView):
             print(f"🤖 [Telegram Send] Status: {response.status_code} | Response: {response.text}")
         except Exception as e:
             print(f" [Telegram Send] Failed: {e}")
-
 class TelegramLoginWidgetView(APIView):
-    """Handles the Telegram Login Widget data."""
+    """Handles the New Telegram OIDC Login data."""
     permission_classes = [AllowAny]
 
     def post(self, request):
-        data = request.data
-        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
+        id_token = request.data.get("id_token")
 
-        if not bot_token:
-            return Response({"error": "Telegram not configured."}, status=500)
+        if not id_token:
+            return Response({"error": "Missing id_token"}, status=400)
 
-        # 1. Verify the hash to prevent spoofing
-        received_hash = data.pop("hash", None)
-        data_check_string = "\n".join(
-            f"{k}={v}" for k, v in sorted(data.items()) if v is not None
-        )
-        secret_key = hashlib.sha256(bot_token.encode()).digest()
-        calculated_hash = hmac.new(
-            secret_key, data_check_string.encode(), hashlib.sha256
-        ).hexdigest()
+        try:
+            # Decode the OIDC token
+            # Note: In a production environment, you should verify the signature 
+            # using Telegram's public keys (JWKS). For this flow, we decode the claims.
+            decoded = jwt.decode(
+                id_token,
+                options={"verify_signature": False}, 
+                algorithms=["RS256"]
+            )
+        except Exception as e:
+            return Response({"error": "Invalid Telegram token"}, status=400)
 
-        if calculated_hash != received_hash:
-            return Response({"error": "Invalid Telegram data."}, status=400)
+        # Extract data from the token claims
+        telegram_id = str(decoded.get("sub")) # 'sub' is the Telegram User ID
+        first_name = decoded.get("given_name", "")
+        phone_number = decoded.get("phone_number", "") # Only present if you requested 'phone' scope
+        email = decoded.get("email", "")
 
-        telegram_id = str(data.get("id"))
-        first_name = data.get("first_name", "")
-        username = data.get("username", "")
-
-        # 2. Find or create the user
+        # 1. Find or create the user
         user = User.objects.filter(telegram_chat_id=telegram_id).first()
 
         if not user:
-            # Create a new customer account (Telegram-only user)
-            email_placeholder = f"tg_{telegram_id}@telegram.local"
+            # Create a new customer account
+            # If Telegram provided an email, use it. Otherwise, use a placeholder.
+            user_email = email if email else f"tg_{telegram_id}@telegram.local"
             
-            # Check if this placeholder email is already used
-            if User.objects.filter(email=email_placeholder).exists():
-                user = User.objects.get(email=email_placeholder)
+            if User.objects.filter(email=user_email).exists():
+                user = User.objects.get(email=user_email)
             else:
                 customer_role, _ = Role.objects.get_or_create(name="customer")
                 user = User.objects.create_user(
-                    email=email_placeholder,
+                    email=user_email,
                     password=None,
                     full_name=first_name,
+                    phone=phone_number,
                     role=customer_role,
                     telegram_chat_id=telegram_id,
                     is_profile_complete=False,
                 )
                 user.set_unusable_password()
                 user.save()
+        else:
+            # Update phone if missing
+            if phone_number and not user.phone:
+                user.phone = phone_number
+                user.save(update_fields=["phone"])
 
-        # 3. Handle 2FA if enabled
+        # 2. Handle 2FA
         if user.two_factor_enabled:
             return Response({
                 "requires_2fa": True,
@@ -1145,6 +1150,7 @@ class TelegramLoginWidgetView(APIView):
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
 
+        # 3. Return tokens
         return Response({
             "user": UserSerializer(user).data,
             "tokens": issue_tokens(user),

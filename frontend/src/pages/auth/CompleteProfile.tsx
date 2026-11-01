@@ -1,29 +1,31 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock } from "lucide-react";
+import { Lock, Eye, EyeOff } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
 export default function CompleteProfile() {
   const navigate = useNavigate();
   const { user, refreshMe, isProfileReady } = useAuth();
-
-  // Already onboarded? Bounce to dashboard.
+  
+  // If the user is already fully onboarded, redirect them
   useEffect(() => {
     if (user && isProfileReady) {
       navigate("/dashboard", { replace: true });
     }
   }, [user, isProfileReady, navigate]);
 
-  const needsPassword = !!user?.is_google_user;
+  // Show password fields if the user doesn't have a usable password (Telegram/Google users)
+  const needsPassword = user && !user.has_usable_password;
 
   const [form, setForm] = useState({
     full_name: user?.full_name || "",
-    phone: user?.phone || "",
+    phone: user?.phone || "", 
     location: user?.location || "",
     password: "",
     confirm_password: "",
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -49,7 +51,10 @@ export default function CompleteProfile() {
         phone: form.phone,
         location: form.location,
       };
-      if (needsPassword) payload.password = form.password;
+      
+      if (needsPassword) {
+        payload.password = form.password;
+      }
 
       await api.post("/auth/profile/complete/", payload);
       await refreshMe();
@@ -76,8 +81,6 @@ export default function CompleteProfile() {
   ];
 
   return (
-    // min-h-screen + overflow-y-auto ensures scroll on short viewports.
-    // items-start on mobile, items-center from md up.
     <div className="min-h-screen w-full flex items-start md:items-center justify-center bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 px-4 py-8 md:py-12 overflow-y-auto transition-colors">
       <form
         onSubmit={onSubmit}
@@ -102,7 +105,7 @@ export default function CompleteProfile() {
               {label}
             </span>
             <input
-              value={form[key]}
+              value={form[key] as string}
               onChange={(e) => setForm({ ...form, [key]: e.target.value })}
               required
               className="mt-1 w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
@@ -113,8 +116,7 @@ export default function CompleteProfile() {
         {needsPassword && (
           <div className="mt-4 p-4 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900">
             <p className="text-xs text-blue-700 dark:text-blue-300 mb-3">
-              set a password so you can also
-              log in with your email.
+              Please set a password so you can also log in with your email.
             </p>
 
             <label className="block mb-3">
@@ -124,15 +126,22 @@ export default function CompleteProfile() {
               <div className="relative mt-1">
                 <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={form.password}
                   onChange={(e) =>
                     setForm({ ...form, password: e.target.value })
                   }
                   required
                   minLength={6}
-                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-10 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </label>
 
@@ -143,14 +152,14 @@ export default function CompleteProfile() {
               <div className="relative mt-1">
                 <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={form.confirm_password}
                   onChange={(e) =>
                     setForm({ ...form, confirm_password: e.target.value })
                   }
                   required
                   minLength={6}
-                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
+                  className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-10 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
                 />
               </div>
             </label>

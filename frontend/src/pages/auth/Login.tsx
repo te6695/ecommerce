@@ -1,11 +1,10 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Mail, Lock, Eye, EyeOff, ShieldCheck, Send } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
 
-// Define the global Telegram object for TypeScript
 declare global {
   interface Window {
     onTelegramAuth: (user: any) => void;
@@ -27,16 +26,17 @@ export default function Login() {
   const [twoFACode, setTwoFACode] = useState("");
   const [isBackupMode, setIsBackupMode] = useState(false);
 
-  // Telegram Widget Setup
-  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- CHANGE TO YOUR BOT USERNAME
-  
+  const TELEGRAM_BOT_NAME = "dbuis_bot"; // <--- Ensure this matches BotFather exactly
+
   useEffect(() => {
-    // Expose the callback to the window object for the Telegram script
     window.onTelegramAuth = async (user: any) => {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", user);
+        // --- FIX 1: Send id_token, not the whole user object ---
+        const { data } = await api.post("/auth/telegram/login/", { 
+          id_token: user.id_token 
+        });
 
         if (data.requires_2fa) {
           setEmail(data.email);
@@ -63,12 +63,14 @@ export default function Login() {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write");
+    
+    // --- FIX 2: Only set data-request-access ONCE ---
+    script.setAttribute("data-request-access", "write phone"); 
+    
     script.async = true;
     document.getElementById("telegram-login-container")?.appendChild(script);
 
     return () => {
-      // Cleanup script on unmount
       const container = document.getElementById("telegram-login-container");
       if (container) container.innerHTML = "";
     };
@@ -174,9 +176,9 @@ export default function Login() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors">
-        <h1 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
+        <h3 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
           {requires2FA ? "Two-Factor Authentication" : "Sign in"}
-        </h1>
+        </h3>
 
         {err && (
           <p className="text-red-600 dark:text-red-400 text-sm mb-3 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
