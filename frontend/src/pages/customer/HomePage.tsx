@@ -106,7 +106,7 @@ export default function HomePage() {
       {/* ---------- CLEAN AUTH MODAL ---------- */}
       {authMode && (
         <div className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-6">
-          <div className="relative w-full max-w-[400px] bg-white dark:bg-gray-900 rounded-2xl shadow-xl mt-10 sm:mt-20">
+          <div className="relative w-full max-w-[420px] bg-white dark:bg-gray-900 rounded-2xl shadow-xl mt-10 sm:mt-20">
             
             <button 
               onClick={closeAuth}
