@@ -3,9 +3,10 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import ProductCard from "../../components/ProductCard";
-import AuthPanel from "../../components/AuthPanel";
 import { useAuth } from "../../context/AuthContext";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import Login from "../auth/Login";       
+import Register from "../auth/Register"; 
 
 export type Product = {
   id: string;
@@ -37,7 +38,6 @@ export default function HomePage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
-
   const [totalCount, setTotalCount] = useState(0);
 
   const search = params.get("search") || "";
@@ -49,6 +49,7 @@ export default function HomePage() {
   const pageSize = 12;
 
   const authMode = params.get("auth") as "login" | "register" | null;
+  
   const closeAuth = () => {
     const p = new URLSearchParams(params);
     p.delete("auth");
@@ -92,7 +93,6 @@ export default function HomePage() {
   const clearFilters = () => {
     const next = new URLSearchParams();
     if (search) next.set("search", search);
-    if (authMode) next.set("auth", authMode);
     next.set("page", "1");
     setParams(next);
   };
@@ -102,18 +102,31 @@ export default function HomePage() {
 
   return (
     <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 pt-6 pb-4">
+      
+      {/* ---------- CLEAN AUTH MODAL ---------- */}
       {authMode && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 flex items-start justify-center pt-20 px-4 pb-8 overflow-y-auto"
-          onClick={closeAuth}
-        >
-          <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <AuthPanel mode={authMode} onClose={closeAuth} />
+        <div className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-6">
+          <div className="relative w-full max-w-[400px] bg-white dark:bg-gray-900 rounded-2xl shadow-xl mt-10 sm:mt-20">
+            
+            <button 
+              onClick={closeAuth}
+              className="absolute top-3 right-3 z-50 p-2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex">
+              {authMode === "login" ? (
+                <Login isModal={true} onClose={closeAuth} />
+              ) : (
+                <Register isModal={true} onClose={closeAuth} />
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Simple static title header (No sticky UI) */}
+      {/* ---------- BACKGROUND CONTENT ---------- */}
       <div className="mb-6 flex flex-col gap-1">
         <h6 className="text-2xl font-bold text-gray-900 dark:text-white">
           {search ? `Search results for "${search}"` : activeCategoryName}

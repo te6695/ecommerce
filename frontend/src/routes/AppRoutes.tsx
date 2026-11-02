@@ -30,6 +30,7 @@ import CartPage from "../pages/customer/CartPage";
 import MyOrdersPage from "../pages/customer/MyOrdersPage";
 import CheckoutPage from "../pages/customer/CheckoutPage";
 import OrderReceipt from "../pages/customer/OrderReceipt";
+
 // ---- Admin ----
 import ManageUsers from "../pages/admin/ManageUsers";
 import ManagePermissions from "../pages/admin/ManagePermissions";
@@ -90,7 +91,8 @@ export default function AppRoutes() {
       </Route>
 
       {/* ============================================================
-          AUTH PAGES
+          AUTH PAGES (Direct URL access)
+          These will render the new split-screen design.
           ============================================================ */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
