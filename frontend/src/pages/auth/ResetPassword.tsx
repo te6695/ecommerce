@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Lock } from "lucide-react";
 import api from "../../api/axios";
 
 export default function ResetPassword() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const state = (location.state as any) || {};
@@ -26,11 +28,11 @@ export default function ResetPassword() {
     setErr("");
 
     if (password !== confirm) {
-      setErr("Passwords do not match.");
+      setErr(t("password_reset.passwords_dont_match"));
       return;
     }
     if (password.length < 6) {
-      setErr("Password must be at least 6 characters.");
+      setErr(t("password_reset.password_too_short"));
       return;
     }
 
@@ -50,7 +52,7 @@ export default function ResetPassword() {
         data?.new_password?.[0] ||
         data?.error ||
         data?.non_field_errors?.[0] ||
-        "Reset failed.";
+        t("password_reset.reset_failed");
       setErr(msg);
     } finally {
       setLoading(false);
@@ -67,10 +69,10 @@ export default function ResetPassword() {
         className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors"
       >
         <h1 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
-          Choose a new password
+          {t("password_reset.title")}
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
-          Resetting password for <strong>{email}</strong>.
+          {t("password_reset.resetting_for")} <strong>{email}</strong>.
         </p>
 
         {err && (
@@ -81,7 +83,7 @@ export default function ResetPassword() {
 
         <label className="block mb-3">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            New password
+            {t("auth.new_password")}
           </span>
           <div className="relative mt-1">
             <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -98,7 +100,7 @@ export default function ResetPassword() {
 
         <label className="block mb-4">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            Confirm new password
+            {t("auth.confirm_new_password")}
           </span>
           <div className="relative mt-1">
             <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -117,7 +119,7 @@ export default function ResetPassword() {
           disabled={loading}
           className="w-full bg-blue-600 text-white py-2 rounded font-medium hover:bg-blue-700 disabled:opacity-50"
         >
-          {loading ? "Resetting..." : "Reset password"}
+          {loading ? t("password_reset.resetting") : t("password_reset.reset_password")}
         </button>
 
         <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
@@ -125,7 +127,7 @@ export default function ResetPassword() {
             to="/login"
             className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
           >
-            Back to sign in
+            {t("auth.back_to_sign_in")}
           </Link>
         </p>
       </form>

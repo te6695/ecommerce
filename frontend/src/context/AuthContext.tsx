@@ -133,10 +133,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data.user as User;
   };
 
-  const logout = () => {
+   const logout = () => {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
-    setUser(null);
+    setUser(null); // <--- THIS must be here
     window.dispatchEvent(new Event("cart-updated"));
   };
 

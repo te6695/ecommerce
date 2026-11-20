@@ -9,6 +9,7 @@ import {
   X,
   AlertTriangle,
   MessageSquare,
+  MapPin,
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "../customer/RefundChat";
@@ -200,12 +201,16 @@ export default function ManageOrders() {
           </div>
 
           <div className="border border-gray-200 dark:border-gray-800 rounded overflow-hidden">
-            <div className="hidden md:grid grid-cols-[24px_110px_1.4fr_1fr_110px_90px_120px] items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 text-[10px] uppercase tracking-wide text-gray-500 font-semibold">
+            {/* Desktop Table Headers - Added Location, Paid, Delivered */}
+            <div className="hidden xl:grid grid-cols-[24px_90px_1.2fr_1fr_90px_90px_90px_80px_80px_110px] items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 text-[10px] uppercase tracking-wide text-gray-500 font-semibold">
               <div className="px-2 py-1.5"></div>
               <div className="px-2 py-1.5">Order</div>
               <div className="px-2 py-1.5">Customer</div>
+              <div className="px-2 py-1.5">Location</div>
               <div className="px-2 py-1.5">Created</div>
-              <div className="px-2 py-1.5 text-right">Total (ETB)</div>
+              <div className="px-2 py-1.5">Paid</div>
+              <div className="px-2 py-1.5">Delivered</div>
+              <div className="px-2 py-1.5 text-right">Total</div>
               <div className="px-2 py-1.5 text-center">Items</div>
               <div className="px-2 py-1.5">Status</div>
             </div>
@@ -215,7 +220,7 @@ export default function ManageOrders() {
                 <button
                   key={o.id}
                   onClick={() => setSelectedOrder(o)}
-                  className="w-full grid grid-cols-[24px_1fr_auto] md:grid-cols-[24px_110px_1.4fr_1fr_110px_90px_120px] items-center text-left hover:bg-gray-50 dark:hover:bg-gray-900/60"
+                  className="w-full grid grid-cols-[24px_1fr_auto] xl:grid-cols-[24px_90px_1.2fr_1fr_90px_90px_90px_80px_80px_110px] items-center text-left hover:bg-gray-50 dark:hover:bg-gray-900/60"
                 >
                   <div className="px-2 py-1.5 flex items-center">
                     <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
@@ -225,32 +230,69 @@ export default function ManageOrders() {
                     #{o.id.slice(0, 8)}
                   </div>
 
+                  {/* Customer */}
                   <div className="px-2 py-1.5 truncate">
                     <span className="font-medium">{o.full_name}</span>
-                    <span className="md:hidden text-[10px] text-gray-500 ml-2">
+                    <span className="xl:hidden text-[10px] text-gray-500 ml-2">
                       {o.total_amount} ETB · {o.items.length} item
                       {o.items.length === 1 ? "" : "s"}
                     </span>
                   </div>
 
-                  <div className="hidden md:block px-2 py-1.5 text-[11px] text-gray-500 truncate">
-                    {new Date(o.created_at).toLocaleString()}
+                  {/* Location to Ship */}
+                  <div className="hidden xl:block px-2 py-1.5 text-[11px] text-gray-600 dark:text-gray-400 truncate">
+                    <span className="inline-flex items-center gap-1 max-w-full">
+                      <MapPin size={10} className="text-gray-400 shrink-0" />
+                      <span className="truncate" title={o.shipping_address}>
+                        {o.shipping_address}
+                      </span>
+                    </span>
                   </div>
 
-                  <div className="hidden md:block px-2 py-1.5 text-right font-mono text-xs">
+                  {/* Created Date */}
+                  <div className="hidden xl:block px-2 py-1.5 text-[10px] text-gray-500 truncate">
+                    {new Date(o.created_at).toLocaleDateString()}
+                  </div>
+
+                  {/* Payment Date */}
+                  <div className="hidden xl:block px-2 py-1.5 text-[10px] truncate">
+                    {o.paid_at ? (
+                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                        {new Date(o.paid_at).toLocaleDateString()}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </div>
+
+                  {/* Delivery Date */}
+                  <div className="hidden xl:block px-2 py-1.5 text-[10px] truncate">
+                    {o.delivered_at ? (
+                      <span className="text-blue-700 dark:text-blue-400 font-medium">
+                        {new Date(o.delivered_at).toLocaleDateString()}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </div>
+
+                  {/* Total */}
+                  <div className="hidden xl:block px-2 py-1.5 text-right font-mono text-xs">
                     {o.total_amount}
                   </div>
 
-                  <div className="hidden md:block px-2 py-1.5 text-center text-xs">
+                  {/* Items */}
+                  <div className="hidden xl:block px-2 py-1.5 text-center text-xs">
                     {o.items.length}
                   </div>
 
-                  <div className="px-2 py-1.5 md:flex md:items-center md:gap-1">
+                  {/* Status */}
+                  <div className="px-2 py-1.5 xl:flex xl:items-center xl:gap-1">
                     <StatusPill status={o.status} label={o.status_display} />
                     {o.confirmed_by_customer && o.warranty_expires_at && (
                       <span
                         className={
-                          "hidden lg:inline-flex items-center gap-0.5 text-[9px] px-1 py-0.5 rounded font-medium " +
+                          "hidden 2xl:inline-flex items-center gap-0.5 text-[9px] px-1 py-0.5 rounded font-medium " +
                           (o.warranty_active
                             ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
                             : "bg-gray-200 text-gray-600 dark:bg-gray-800 dark:text-gray-400")

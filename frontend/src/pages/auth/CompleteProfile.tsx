@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Lock, Eye, EyeOff } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
 export default function CompleteProfile() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { user, refreshMe, isProfileReady } = useAuth();
-  
+
   // If the user is already fully onboarded, redirect them
   useEffect(() => {
     if (user && isProfileReady) {
@@ -20,7 +22,7 @@ export default function CompleteProfile() {
 
   const [form, setForm] = useState({
     full_name: user?.full_name || "",
-    phone: user?.phone || "", 
+    phone: user?.phone || "",
     location: user?.location || "",
     password: "",
     confirm_password: "",
@@ -35,11 +37,11 @@ export default function CompleteProfile() {
 
     if (needsPassword) {
       if (form.password.length < 6) {
-        setErr("Password must be at least 6 characters.");
+        setErr(t("complete_profile.password_too_short"));
         return;
       }
       if (form.password !== form.confirm_password) {
-        setErr("Passwords do not match.");
+        setErr(t("complete_profile.passwords_dont_match"));
         return;
       }
     }
@@ -51,7 +53,7 @@ export default function CompleteProfile() {
         phone: form.phone,
         location: form.location,
       };
-      
+
       if (needsPassword) {
         payload.password = form.password;
       }
@@ -67,7 +69,7 @@ export default function CompleteProfile() {
         (data?.full_name && data.full_name[0]) ||
         (data?.phone && data.phone[0]) ||
         (data?.location && data.location[0]) ||
-        "Failed to save profile";
+        t("complete_profile.failed_save");
       setErr(msg);
     } finally {
       setLoading(false);
@@ -75,9 +77,9 @@ export default function CompleteProfile() {
   };
 
   const fields: [keyof typeof form, string][] = [
-    ["full_name", "Full name"],
-    ["phone", "Phone number"],
-    ["location", "Location (city / address)"],
+    ["full_name", t("complete_profile.full_name")],
+    ["phone", t("complete_profile.phone")],
+    ["location", t("complete_profile.location")],
   ];
 
   return (
@@ -87,10 +89,10 @@ export default function CompleteProfile() {
         className="w-full max-w-md bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm p-6 md:p-8 my-auto"
       >
         <h4 className="text-2xl font-bold mb-1 text-gray-800 dark:text-gray-100">
-          Complete your profile
+          {t("complete_profile.title")}
         </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-          We need these details before you can shop.
+          {t("complete_profile.subtitle")}
         </p>
 
         {err && (
@@ -116,12 +118,12 @@ export default function CompleteProfile() {
         {needsPassword && (
           <div className="mt-4 p-4 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900">
             <p className="text-xs text-blue-700 dark:text-blue-300 mb-3">
-              Please set a password so you can also log in with your email.
+              {t("complete_profile.set_password_note")}
             </p>
 
             <label className="block mb-3">
               <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Password
+                {t("complete_profile.password")}
               </span>
               <div className="relative mt-1">
                 <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -147,7 +149,7 @@ export default function CompleteProfile() {
 
             <label className="block">
               <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Confirm password
+                {t("complete_profile.confirm_password")}
               </span>
               <div className="relative mt-1">
                 <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -170,7 +172,7 @@ export default function CompleteProfile() {
           disabled={loading}
           className="mt-5 w-full bg-blue-600 text-white py-2.5 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
         >
-          {loading ? "Saving..." : "Save & continue"}
+          {loading ? t("complete_profile.saving") : t("complete_profile.save_continue")}
         </button>
       </form>
     </div>

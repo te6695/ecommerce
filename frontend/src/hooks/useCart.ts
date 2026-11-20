@@ -4,10 +4,12 @@ export type CartItem = {
   productId: string;
   slug: string;
   name: string;
-  price: number;       // in CENTS (integer)
+  price: number;       
   image: string | null;
+  imageId?: string;
   quantity: number;
-  stock: number;       // max available stock
+  stock: number;       
+
 };
 
 const STORAGE_KEY = "guest_cart";

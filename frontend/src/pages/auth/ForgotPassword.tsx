@@ -1,36 +1,38 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import api from "../../api/axios";
 
 export default function ForgotPassword() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setErr("");
-  setLoading(true);
-  try {
-    await api.post("/auth/password/reset/request/", { email });
-    navigate("/verify-otp", { state: { email } });
-  } catch (e: any) {
-    const data = e.response?.data || {};
+    e.preventDefault();
+    setErr("");
+    setLoading(true);
+    try {
+      await api.post("/auth/password/reset/request/", { email });
+      navigate("/verify-otp", { state: { email } });
+    } catch (e: any) {
+      const data = e.response?.data || {};
 
-    // Server gave us a specific, user-friendly message
-    if (data.error) {
-      setErr(data.error);
-    } else if (e.response?.status === 429) {
-      setErr("Too many attempts. Please wait a few minutes.");
-    } else {
-      setErr("Something went wrong. Please try again.");
+      // Server gave us a specific, user-friendly message
+      if (data.error) {
+        setErr(data.error);
+      } else if (e.response?.status === 429) {
+        setErr(t("password_reset.too_many_attempts"));
+      } else {
+        setErr(t("password_reset.something_wrong"));
+      }
+    } finally {
+      setLoading(false);
     }
-  } finally {
-    setLoading(false);
-  }
-};
+  };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
@@ -39,10 +41,10 @@ export default function ForgotPassword() {
         className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors"
       >
         <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
-          Forgot password?
+          {t("auth.forgot_password_title")}
         </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
-          Enter your email and we'll send you a 6-digit reset code.
+          {t("auth.forgot_password_desc")}
         </p>
 
         {err && (
@@ -53,7 +55,7 @@ export default function ForgotPassword() {
 
         <label className="block mb-4">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            Email
+            {t("auth.email")}
           </span>
           <div className="relative mt-1">
             <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -71,7 +73,7 @@ export default function ForgotPassword() {
           disabled={loading}
           className="w-full bg-blue-600 text-white py-2 rounded font-medium hover:bg-blue-700 disabled:opacity-50"
         >
-          {loading ? "Sending..." : "Send reset code"}
+          {loading ? t("auth.sending") : t("auth.send_reset_code")}
         </button>
 
         <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
@@ -79,7 +81,7 @@ export default function ForgotPassword() {
             to="/login"
             className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
           >
-            Back to sign in
+            {t("auth.back_to_sign_in")}
           </Link>
         </p>
       </form>

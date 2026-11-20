@@ -6,6 +6,9 @@ import {
   DollarSign,
   ImageOff,
   MessageSquare,
+  Truck,
+  Clock,
+  CheckCircle2,
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "../customer/RefundChat";
@@ -15,8 +18,9 @@ type Refund = {
   order_id: string;
   user_email: string;
   reason: string;
-  reason_type: "unfunctional" | "wrong_item";
+  reason_type: "unfunctional" | "wrong_item" | "damaged";
   reason_type_display: string;
+  resolution_type: "refund_amount" | "replacement";
   amount: string;
   status: "requested" | "approved" | "rejected" | "paid";
   review_note: string;
@@ -24,30 +28,32 @@ type Refund = {
   proof_image: string | null;
   has_chat: boolean;
   chat_status: "queued" | "active" | "closed" | null;
+  payment_reference: string;
+  payment_proof: string | null;
+  customer_confirmed: boolean;
+  replacement_tracking_no: string;
 };
 
 export default function ManageRefunds() {
   const [refunds, setRefunds] = useState<Refund[]>([]);
-  const [status, setStatus] = useState<
-    "requested" | "approved" | "rejected" | "paid" | "all"
-  >("requested");
+  const [status, setStatus] = useState<"requested" | "approved" | "rejected" | "paid" | "all">("requested");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState("");
   const [openRefundId, setOpenRefundId] = useState<number | null>(null);
-
-  // UI-only: IDs that the manager has closed/hidden from the current view
   const [hiddenIds, setHiddenIds] = useState<Set<number>>(new Set());
+
+  // Payment Modal State
+  const [paymentModalId, setPaymentModalId] = useState<number | null>(null);
+  const [paymentRef, setPaymentRef] = useState("");
+  const [paymentProof, setPaymentProof] = useState<File | null>(null);
 
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get("/store/manage/refunds/", {
-        params: { status },
-      });
+      const { data } = await api.get("/store/manage/refunds/", { params: { status } });
       setRefunds(data);
       setErr("");
-      // Reset hidden set on reload so fresh data shows up
       setHiddenIds(new Set());
     } catch (e: any) {
       setErr(e.response?.data?.error || "Could not load refunds.");
@@ -56,15 +62,9 @@ export default function ManageRefunds() {
     }
   };
 
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line
-  }, [status]);
+  useEffect(() => { load(); }, [status]);
 
-  const review = async (
-    id: number,
-    action: "approve" | "reject" | "paid"
-  ) => {
+  const review = async (id: number, action: "approve" | "reject") => {
     const note = prompt("Note (optional):") || "";
     setBusy(id);
     try {
@@ -72,6 +72,51 @@ export default function ManageRefunds() {
       load();
     } catch (e: any) {
       setErr(e.response?.data?.error || "Could not save.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitPayment = async () => {
+    if (!paymentModalId || !paymentRef || !paymentProof) {
+      alert("Please enter a reference and upload the payment screenshot.");
+      return;
+    }
+    setBusy(paymentModalId);
+    try {
+      const fd = new FormData();
+      fd.append("action", "paid");
+      fd.append("payment_reference", paymentRef);
+      fd.append("payment_proof", paymentProof);
+      
+      await api.post(`/store/manage/refunds/${paymentModalId}/review/`, fd, {
+        headers: { "Content-Type": "multipart/form-data" }
+      });
+      setPaymentModalId(null);
+      setPaymentRef("");
+      setPaymentProof(null);
+      load();
+    } catch (e: any) {
+      alert(e.response?.data?.error || "Could not mark as paid.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDispatchReplacement = async (id: number) => {
+    const tracking = prompt("Enter Courier Tracking Number (optional):") || "";
+    const note = prompt("Note (optional):") || "";
+
+    setBusy(id);
+    try {
+      await api.post(`/store/manage/refunds/${id}/review/`, { 
+        action: "dispatch_replacement", 
+        tracking_no: tracking,
+        note 
+      });
+      load();
+    } catch (e: any) {
+      setErr(e.response?.data?.error || "Could not dispatch replacement.");
     } finally {
       setBusy(null);
     }
@@ -90,7 +135,6 @@ export default function ManageRefunds() {
     load();
   };
 
-  // Filter out hidden cards (UI-only)
   const visibleRefunds = refunds.filter((r) => !hiddenIds.has(r.id));
 
   return (
@@ -103,9 +147,9 @@ export default function ManageRefunds() {
           className="border rounded px-2 py-1.5 text-sm bg-white dark:bg-gray-800 dark:border-gray-700"
         >
           <option value="requested">Requested</option>
-          <option value="approved">Approved</option>
+          <option value="approved">Approved (Needs Fulfillment)</option>
           <option value="rejected">Rejected</option>
-          <option value="paid">Paid</option>
+          <option value="paid">Resolved / Paid</option>
           <option value="all">All</option>
         </select>
       </div>
@@ -131,12 +175,10 @@ export default function ManageRefunds() {
               key={r.id}
               className="relative border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900"
             >
-              {/* Close (UI-only) */}
               <button
                 onClick={() => closeCard(r.id)}
                 className="absolute top-2 right-2 p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
                 title="Close this card from view"
-                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -149,29 +191,29 @@ export default function ManageRefunds() {
                       Order #{r.order_id.slice(0, 8)}
                     </p>
                     <p className="text-[11px] text-gray-500 truncate">
-                      {r.user_email} ·{" "}
-                      {new Date(r.created_at).toLocaleString()}
+                      {r.user_email} · {new Date(r.created_at).toLocaleString()}
                     </p>
                   </div>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="font-bold text-sm">{r.amount} ETB</p>
-                  <p className="text-[10px] text-gray-500 uppercase">
-                    {r.status}
-                  </p>
+                  <p className="text-[10px] text-gray-500 uppercase">{r.status}</p>
                 </div>
               </div>
 
-              <div className="mb-2">
+              <div className="mb-2 flex items-center gap-2">
                 <span
                   className={
                     "inline-flex text-[11px] px-2 py-0.5 rounded font-medium " +
-                    (r.reason_type === "unfunctional"
+                    (r.reason_type === "unfunctional" || r.reason_type === "damaged"
                       ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
                       : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
                   }
                 >
                   {r.reason_type_display}
+                </span>
+                <span className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
+                  Wants: {r.resolution_type === "replacement" ? "Replacement" : "Money"}
                 </span>
               </div>
 
@@ -180,16 +222,9 @@ export default function ManageRefunds() {
               </p>
 
               <div className="mb-2">
-                <p className="text-[11px] text-gray-500 mb-1">
-                  Customer proof:
-                </p>
+                <p className="text-[11px] text-gray-500 mb-1">Customer proof:</p>
                 {r.proof_image ? (
-                  <a
-                    href={r.proof_image}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-block"
-                  >
+                  <a href={r.proof_image} target="_blank" rel="noopener noreferrer" className="inline-block">
                     <img
                       src={r.proof_image}
                       alt="Refund proof"
@@ -209,7 +244,7 @@ export default function ManageRefunds() {
                 </p>
               )}
 
-              <div className="flex gap-2 flex-wrap">
+              <div className="flex gap-2 flex-wrap mt-3">
                 {r.has_chat && (
                   <button
                     onClick={() => setOpenRefundId(r.id)}
@@ -223,11 +258,7 @@ export default function ManageRefunds() {
                     }
                   >
                     <MessageSquare className="w-3 h-3" />
-                    {r.chat_status === "queued"
-                      ? "Claim chat"
-                      : r.chat_status === "closed"
-                        ? "View closed chat"
-                        : "Open chat"}
+                    {r.chat_status === "queued" ? "Claim chat" : r.chat_status === "closed" ? "View closed chat" : "Open chat"}
                   </button>
                 )}
 
@@ -250,18 +281,66 @@ export default function ManageRefunds() {
                   </>
                 )}
 
-                {r.status === "approved" && (
+                {r.status === "approved" && r.resolution_type === "refund_amount" && (
                   <button
                     disabled={busy === r.id}
-                    onClick={() => review(r.id, "paid")}
+                    onClick={() => setPaymentModalId(r.id)}
                     className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
                   >
-                    <DollarSign className="w-3 h-3" /> Mark as paid
+                    <DollarSign className="w-3 h-3" /> Upload Payment Proof
                   </button>
+                )}
+
+                {r.status === "approved" && r.resolution_type === "replacement" && (
+                  <button
+                    disabled={busy === r.id}
+                    onClick={() => handleDispatchReplacement(r.id)}
+                    className="text-xs px-2.5 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <Truck className="w-3 h-3" /> Dispatch Replacement
+                  </button>
+                )}
+                
+                {/* MANAGER VIEW: See if customer confirmed */}
+                {r.status === "paid" && r.resolution_type === "refund_amount" && (
+                  <div className="mt-2 text-xs font-medium w-full">
+                    {r.customer_confirmed ? (
+                       <p className="text-green-600 flex items-center gap-1"><CheckCircle2 size={14}/> Customer confirmed receiving money.</p>
+                    ) : (
+                       <p className="text-amber-600 flex items-center gap-1"><Clock size={14}/> Waiting for customer to confirm receipt.</p>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Payment Modal */}
+      {paymentModalId !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-gray-900 rounded-lg p-5 w-full max-w-sm">
+            <h3 className="font-bold text-lg mb-3">Upload Payment Proof</h3>
+            <p className="text-xs text-gray-500 mb-3">You must upload a screenshot so the customer can verify.</p>
+            <input 
+              type="text" 
+              placeholder="Bank / Telebirr Reference" 
+              value={paymentRef} 
+              onChange={(e) => setPaymentRef(e.target.value)} 
+              className="w-full border p-2 rounded mb-3 text-sm dark:bg-gray-800 dark:border-gray-700" 
+            />
+            <input 
+              type="file" 
+              accept="image/*" 
+              onChange={(e) => setPaymentProof(e.target.files?.[0] || null)} 
+              className="w-full text-sm mb-4" 
+            />
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setPaymentModalId(null)} className="px-3 py-1.5 text-sm border rounded">Cancel</button>
+              <button onClick={submitPayment} disabled={busy === paymentModalId} className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded">Submit</button>
+            </div>
+          </div>
         </div>
       )}
 

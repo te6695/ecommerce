@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  MessageSquare,
-  Loader2,
-  UserCheck,
-  Clock,
-  RefreshCw,
-  Lock,
+  MessageSquare, Loader2, UserCheck, Clock, Lock
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "../customer/RefundChat";
@@ -19,9 +14,7 @@ type Thread = {
   customer_name: string;
   customer_email: string;
   manager_name?: string | null;
-  assigned_manager?: string | null;
   created_at: string;
-  updated_at: string;
 };
 
 type Scope = "queue" | "mine" | "active" | "closed" | "all";
@@ -32,13 +25,13 @@ export default function ManageChats() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [openRefundId, setOpenRefundId] = useState<number | null>(null);
+  
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get("/store/manage/chats/", {
-        params: { scope },
-      });
+      const { data } = await api.get("/store/manage/chats/", { params: { scope } });
       setThreads(data);
       setErr("");
     } catch (e: any) {
@@ -48,26 +41,33 @@ export default function ManageChats() {
     }
   };
 
+  const loadUnread = async () => {
+    try {
+      const { data } = await api.get("/store/manage/chats/unread-count/");
+      setUnreadCount(data.unread_count);
+    } catch { /* ignore background errors */ }
+  };
+
   useEffect(() => {
     load();
-    const id = setInterval(load, 5000);
+    loadUnread();
+    const id = setInterval(() => {
+      load();
+      loadUnread();
+    }, 5000);
     return () => clearInterval(id);
-    // eslint-disable-next-line
   }, [scope]);
-
-  const openThread = (refundId: number) => {
-    setOpenRefundId(refundId);
-  };
 
   const closeChat = () => {
     setOpenRefundId(null);
     load();
+    loadUnread();
   };
 
-  const tabs: { key: Scope; label: string; hint: string }[] = [
+  const tabs: { key: Scope; label: string; hint: string; showBadge?: boolean }[] = [
     { key: "queue", label: "Waiting", hint: "Not yet assigned" },
     { key: "mine", label: "Mine", hint: "Assigned to you" },
-    { key: "active", label: "In progress", hint: "All active chats" },
+    { key: "active", label: "In progress", hint: "All active chats", showBadge: true },
     { key: "closed", label: "Closed", hint: "Ended conversations" },
     { key: "all", label: "All", hint: "Every thread" },
   ];
@@ -81,7 +81,6 @@ export default function ManageChats() {
             {threads.length}
           </span>
         </div>
-    
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4">
@@ -91,22 +90,23 @@ export default function ManageChats() {
             onClick={() => setScope(t.key)}
             title={t.hint}
             className={
-              "px-3 py-1.5 rounded-full text-xs font-medium transition-colors " +
+              "px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 " +
               (scope === t.key
                 ? "bg-blue-600 text-white"
                 : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700")
             }
           >
             {t.label}
+            {t.showBadge && unreadCount > 0 && (
+              <span className="bg-red-500 text-white text-[9px] px-1.5 rounded-full">
+                {unreadCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
-      {err && (
-        <p className="text-red-600 text-xs mb-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2">
-          {err}
-        </p>
-      )}
+      {err && <p className="text-red-600 text-xs mb-3 bg-red-50 border border-red-200 rounded p-2">{err}</p>}
 
       {loading ? (
         <p className="text-gray-500 text-sm flex items-center gap-2">
@@ -116,9 +116,7 @@ export default function ManageChats() {
         <div className="text-center py-16 bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 rounded-lg">
           <MessageSquare className="w-8 h-8 text-gray-400 mx-auto mb-2" />
           <p className="text-gray-500 text-sm">
-            {scope === "queue"
-              ? "No customers waiting. Queue is empty."
-              : `No chats in this scope.`}
+            {scope === "queue" ? "No customers waiting. Queue is empty." : `No chats in this scope.`}
           </p>
         </div>
       ) : (
@@ -130,17 +128,14 @@ export default function ManageChats() {
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div className="w-9 h-9 rounded-full bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0 text-xs font-bold">
-                  {(t.customer_name || t.customer_email || "?")
-                    .charAt(0)
-                    .toUpperCase()}
+                  {(t.customer_name || t.customer_email || "?").charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-sm truncate">
                     {t.customer_name || t.customer_email}
                   </p>
                   <p className="text-[11px] text-gray-500 truncate">
-                    Order #{t.order_id.slice(0, 8)} ·{" "}
-                    {new Date(t.created_at).toLocaleString()}
+                    Order #{t.order_id.slice(0, 8)} · {new Date(t.created_at).toLocaleString()}
                     {t.manager_name ? ` · ${t.manager_name}` : ""}
                   </p>
                 </div>
@@ -148,9 +143,8 @@ export default function ManageChats() {
 
               <div className="flex items-center gap-2 shrink-0">
                 <StatusBadge status={t.status} label={t.status_display} />
-
                 <button
-                  onClick={() => openThread(t.refund)}
+                  onClick={() => setOpenRefundId(t.refund)}
                   className={
                     "text-xs px-3 py-1.5 rounded font-medium flex items-center gap-1 " +
                     (t.status === "queued"
@@ -161,17 +155,11 @@ export default function ManageChats() {
                   }
                 >
                   {t.status === "queued" ? (
-                    <>
-                      <UserCheck size={12} /> Claim & reply
-                    </>
+                    <><UserCheck size={12} /> Claim & reply</>
                   ) : t.status === "closed" ? (
-                    <>
-                      <Lock size={12} /> View
-                    </>
+                    <><Lock size={12} /> View</>
                   ) : (
-                    <>
-                      <MessageSquare size={12} /> Open
-                    </>
+                    <><MessageSquare size={12} /> Open</>
                   )}
                 </button>
               </div>
@@ -189,30 +177,14 @@ export default function ManageChats() {
 
 function StatusBadge({ status, label }: { status: string; label?: string }) {
   const map: Record<string, { cls: string; fallback: string; icon?: any }> = {
-    queued: {
-      cls: "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
-      fallback: "Waiting",
-      icon: Clock,
-    },
-    active: {
-      cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
-      fallback: "Active",
-    },
-    closed: {
-      cls: "bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-400",
-      fallback: "Closed",
-      icon: Lock,
-    },
+    queued: { cls: "bg-amber-100 text-amber-800", fallback: "Waiting", icon: Clock },
+    active: { cls: "bg-emerald-100 text-emerald-800", fallback: "Active" },
+    closed: { cls: "bg-gray-200 text-gray-700", fallback: "Closed", icon: Lock },
   };
   const cfg = map[status] || map.closed;
   const Icon = cfg.icon;
   return (
-    <span
-      className={
-        "text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase flex items-center gap-1 " +
-        cfg.cls
-      }
-    >
+    <span className={"text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase flex items-center gap-1 " + cfg.cls}>
       {Icon && <Icon size={9} />}
       {label || cfg.fallback}
     </span>

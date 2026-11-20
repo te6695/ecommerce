@@ -8,6 +8,8 @@ import { useAuth } from "../context/AuthContext";
  *  - must_change_password  → /change-password
  *  - profile not complete  → /complete-profile
  *  - otherwise             → render children
+ *
+ * No user-facing text → no translation needed.
  */
 export default function RequireCompleteProfile({
   children,

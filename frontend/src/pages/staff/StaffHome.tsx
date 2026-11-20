@@ -106,12 +106,11 @@ export default function StaffHome() {
       {/* Header */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+          <h6 className="text-xl sm:text-2xl font-bold tracking-tight">
             Welcome back, {user?.full_name || user?.email?.split("@")[0] || "Staff"}
-          </h1>
+          </h6>
           <p className="text-gray-500 text-xs sm:text-sm mt-0.5 capitalize">
-            {user?.role ? `${user.role.replace("_", " ")} dashboard` : "Staff dashboard"}
-            {" · "}
+            
             {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
           </p>
         </div>

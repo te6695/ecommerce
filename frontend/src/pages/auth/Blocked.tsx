@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import api from "../../api/axios";
+import { useTranslation } from "react-i18next";
 
 export default function Blocked() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation() as {
     state?: { reason?: string; support_email?: string; email?: string };
   };
-
+  
   const reason = location.state?.reason || "Blocked by admin";
   const supportEmail = location.state?.support_email || "support@aistore.local";
 
@@ -37,23 +39,24 @@ export default function Blocked() {
     } finally {
       setLoading(false);
     }
-  };
+  }
+  {
+  const { t } = useTranslation();
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-4 transition-colors">
       <div className="bg-white dark:bg-gray-900 p-5 rounded-xl shadow border border-gray-200 dark:border-gray-800 w-full max-w-md transition-colors">
 
-        <h1 className="text-xl font-extrabold text-red-600 dark:text-red-400 text-center tracking-tight mb-2">
-          Your account is blocked
-        </h1>
+        <h5 className="text-xl font-extrabold text-red-600 dark:text-red-400 text-center tracking-tight mb-2">
+         {t("blocked.title")}
+        </h5>
 
         <div className="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-800 mb-3 space-y-1 text-xs">
           <p className="text-gray-800 dark:text-gray-200">
             <span className="font-bold text-gray-900 dark:text-gray-100">Reason:</span> {reason}
           </p>
           <p className="text-gray-600 dark:text-gray-400 leading-normal">
-            To appeal, send a message with a supporting document (national ID,
-            passport, license). Our admin will review it at{" "}
+            {t("blocked.main")}
             <span className="font-semibold text-blue-600 dark:text-blue-400 underline">
               {supportEmail}
             </span>.
@@ -62,7 +65,7 @@ export default function Blocked() {
 
         {sent ? (
           <div className="bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 text-green-800 dark:text-green-300 p-3 rounded-lg text-xs font-medium flex items-center gap-2">
-            ✔ Your appeal has been sent. Please wait for admin approval.
+            ✔ {t("blocked.message")}
           </div>
         ) : (
           <form onSubmit={onSubmit} className="space-y-3">
@@ -74,12 +77,12 @@ export default function Blocked() {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
-                Your email
+               {t("blocked.email")}
               </label>
               <input
                 type="email"
                 value={email}
-                placeholder="Enter your registration email"
+                placeholder={t("blocked.emailplace")}
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg px-3 py-1.5 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition"
@@ -88,11 +91,11 @@ export default function Blocked() {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
-                Message to admin
+               {t("blocked.toadmin")}
               </label>
               <textarea
                 value={message}
-                placeholder="Explain your case to the system administrator..."
+                placeholder={t("blocked.msgplace")}
                 onChange={(e) => setMessage(e.target.value)}
                 required
                 rows={2}
@@ -102,7 +105,7 @@ export default function Blocked() {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-0.5">
-                Supporting document
+                {t("blocked.doc")}
               </label>
               <input
                 type="file"
@@ -127,10 +130,11 @@ export default function Blocked() {
             onClick={() => navigate("/login")}
             className="flex items-center gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition"
           >
-            ← Back to login
+            ← {t("blocked.back")}
           </button>
         </div>
       </div>
     </div>
   );
+}
 }

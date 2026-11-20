@@ -6,13 +6,14 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, Avg, Count
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 import requests
 from .models import (
     Category, Product, ProductImage, Inventory, Review,
     Cart, CartItem, Order, OrderItem, Refund,
     ChatThread, ChatMessage, ProductView,
-    ProductVariant, ProductMedia,                 # ← ADD
+    ProductMedia,                                   
 )
 from .serializers import (
     CategorySerializer, CategoryWriteSerializer,
@@ -20,7 +21,7 @@ from .serializers import (
     ProductImageSerializer, InventorySerializer, ReviewSerializer,
     CartItemSerializer, OrderSerializer, OrderItemSerializer,
     RefundSerializer, ChatThreadSerializer, ChatMessageSerializer,
-    ProductVariantSerializer, ProductMediaSerializer,   # ← ADD
+    ProductMediaSerializer,ProductImageWriteSerializer,                        
 )
 from accounts.permissions import HasPermCode
 from django.db import transaction
@@ -28,10 +29,23 @@ from django.conf import settings
 from payments.chapa import initialize_payment, verify_payment
 import base64
 import io
+from io import BytesIO
 import imagehash
 from PIL import Image
 
 
+# ============================================================
+# HELPERS
+# ============================================================
+def _is_manager(user):
+    if not user.is_authenticated:
+        return False
+    try:
+        return user.role is not None and user.role.name in (
+            "admin", "store_manager", "order_manager",
+        )
+    except Exception:
+        return False
 
 
 # ============================================================
@@ -42,45 +56,38 @@ class CategoryListView(APIView):
 
     def get(self, request):
         qs = Category.objects.filter(is_active=True)
-        return Response(CategorySerializer(qs, many=True).data)
-
-
+        return Response(
+            CategorySerializer(qs, many=True, context={"request": request}).data
+        )
 
 
 class ProductListView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        # 1. Base queryset (include inventory for availability)
-        qs = Product.objects.all().select_related(
-            "category", "inventory"
-        ).prefetch_related("images", "reviews")
-
-        # 2. ONLY show inactive products to managers
-        is_manager = (
-            request.user.is_authenticated 
-            and request.user.role 
-            and request.user.role.name in ["admin", "store_manager", "order_manager"]
+        qs = (
+            Product.objects
+            .select_related("category", "inventory")
+            .prefetch_related("images", "reviews")
         )
-        
-        if not is_manager:
-            # Customers only see active products
+
+        if not _is_manager(request.user):
             qs = qs.filter(is_active=True)
 
-        # 3. Apply existing filters
+        # --- text search ---
         q = request.query_params.get("search")
         if q:
             qs = qs.filter(
-                Q(name__icontains=q) |
-                Q(description__icontains=q) |
-                Q(brand__icontains=q) |
-                Q(tags__icontains=q)
+                Q(name__icontains=q) | Q(description__icontains=q)
+                | Q(brand__icontains=q) | Q(tags__icontains=q)
             )
 
+        # --- category ---
         cat = request.query_params.get("category")
         if cat:
             qs = qs.filter(category__slug=cat)
 
+        # --- price range ---
         min_p = request.query_params.get("min_price")
         max_p = request.query_params.get("max_price")
         if min_p:
@@ -88,28 +95,45 @@ class ProductListView(APIView):
         if max_p:
             qs = qs.filter(price__lte=max_p)
 
+        # --- in_stock: consider both Inventory and per-image stock ---
+        if request.query_params.get("in_stock") == "true":
+            qs = qs.filter(
+                Q(inventory__stock__gt=0) | Q(images__stock__gt=0)
+            ).distinct()
+
+        # --- size filter (XS/S/M/L/XL/2XL/...) ---
+        size_q = request.query_params.get("size")
+        if size_q:
+            qs = qs.filter(images__size__iexact=size_q).distinct()
+
+        # --- min rating ---
+        min_rating = request.query_params.get("min_rating")
+        if min_rating:
+            qs = qs.annotate(
+                avg_rating=Avg("reviews__rating")
+            ).filter(avg_rating__gte=min_rating)
+
+        # --- sort (uses effective = coalesce(discount_price, price)) ---
         sort = request.query_params.get("sort", "newest")
         if sort == "price_asc":
-            qs = qs.order_by("price")
+            qs = qs.annotate(
+                effective_price=Coalesce("discount_price", "price")
+            ).order_by("effective_price")
         elif sort == "price_desc":
-            qs = qs.order_by("-price")
+            qs = qs.annotate(
+                effective_price=Coalesce("discount_price", "price")
+            ).order_by("-effective_price")
         elif sort == "rating":
-            qs = qs.annotate(avg_rating=Avg("reviews__rating")).order_by("-avg_rating")
+            qs = qs.annotate(
+                avg_rating=Avg("reviews__rating")
+            ).order_by("-avg_rating")
         else:
             qs = qs.order_by("-created_at")
 
-        if request.query_params.get("in_stock") == "true":
-            qs = qs.filter(inventory__stock__gt=0)
-
-        min_rating = request.query_params.get("min_rating")
-        if min_rating:
-            qs = qs.annotate(avg_rating=Avg("reviews__rating")).filter(
-                avg_rating__gte=min_rating
-            )
-
+        # --- pagination ---
         page = int(request.query_params.get("page", 1))
-        size = int(request.query_params.get("page_size", 12))
-        start, end = (page - 1) * size, page * size
+        page_size = int(request.query_params.get("page_size", 12))
+        start, end = (page - 1) * page_size, page * page_size
 
         total = qs.count()
         items = qs[start:end]
@@ -117,40 +141,32 @@ class ProductListView(APIView):
         return Response({
             "count": total,
             "page": page,
-            "page_size": size,
+            "page_size": page_size,
             "results": ProductListSerializer(
                 items, many=True, context={"request": request}
             ).data,
         })
-# ============================================================
-# PUBLIC READ
-# ============================================================
+
+
 class ProductDetailView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, slug):
-        try:
-            # 1. Check if the user is a manager
-            is_manager = (
-                request.user.is_authenticated 
-                and request.user.role 
-                and request.user.role.name in ["admin", "store_manager", "order_manager"]
-            )
-            
-            # 2. Build the query
-            qs = Product.objects.select_related("category", "inventory").prefetch_related("images", "reviews__user")
-            
-            if is_manager:
-                # Managers can view ANY product (active or inactive)
-                product = qs.get(slug=slug)
-            else:
-                # Customers can only view ACTIVE products
-                product = qs.get(slug=slug, is_active=True)
+        is_manager = _is_manager(request.user)
 
+        qs = (
+            Product.objects
+            .select_related("category", "inventory")
+            .prefetch_related("images", "media", "reviews__user")
+        )
+        try:
+            product = (
+                qs.get(slug=slug) if is_manager else qs.get(slug=slug, is_active=True)
+            )
         except Product.DoesNotExist:
             return Response({"error": "Product not found."}, status=404)
 
-        # ---- LOG THE VIEW (Browsing History) ----
+        # log view (browsing history)
         if request.user.is_authenticated and not is_manager:
             last_view = ProductView.objects.filter(
                 user=request.user, product=product
@@ -161,6 +177,7 @@ class ProductDetailView(APIView):
         data = ProductDetailSerializer(product, context={"request": request}).data
         data["reviews"] = ReviewSerializer(product.reviews.all(), many=True).data
         return Response(data)
+
 
 class ReviewCreateView(APIView):
     permission_classes = [IsAuthenticated]
@@ -241,25 +258,88 @@ class ProductCreateView(APIView):
 
 
 class ProductWriteDetailView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
+    permission_classes = [
+        IsAuthenticated,
+        HasPermCode,
+    ]
+
     required_permission = "manage_products"
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def patch(self, request, pk):
-        product = get_object_or_404(Product, pk=pk)
-        s = ProductWriteSerializer(product, data=request.data, partial=True)
-        s.is_valid(raise_exception=True)
-        s.save()
+        product = get_object_or_404(
+            Product,
+            pk=pk,
+        )
+
+        old_effective_price = (
+            product.discount_price
+            if product.discount_price is not None
+            else product.price
+        )
+
+        serializer = ProductWriteSerializer(
+            product,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(
+            raise_exception=True
+        )
+
+        serializer.save()
+
+        product.refresh_from_db()
+
+        new_effective_price = (
+            product.discount_price
+            if product.discount_price is not None
+            else product.price
+        )
+
+        # ------------------------------------------------------
+        # PRICE DROP NOTIFICATION
+        # ------------------------------------------------------
+        if (
+            old_effective_price > new_effective_price
+        ):
+            from accounts.notification_service import (
+                notify_price_discount_to_interested_customers,
+            )
+
+            notify_price_discount_to_interested_customers(
+                product=product,
+                old_price=old_effective_price,
+                new_price=new_effective_price,
+            )
+
         return Response(
-            ProductDetailSerializer(product, context={"request": request}).data
+            ProductDetailSerializer(
+                product,
+                context={"request": request},
+            ).data
         )
 
     def delete(self, request, pk):
-        product = get_object_or_404(Product, pk=pk)
+        product = get_object_or_404(
+            Product,
+            pk=pk,
+        )
+
         product.delete()
-        return Response(status=204)
 
-
+        return Response(
+            status=204
+        )
+# ============================================================
+# PRODUCT IMAGES (per-color variants)
+# ============================================================
 class ProductImageUploadView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_products"
@@ -267,33 +347,59 @@ class ProductImageUploadView(APIView):
 
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk)
-        image = request.FILES.get("image")
-        if not image:
+        if not request.FILES.get("image"):
             return Response({"error": "No image uploaded."}, status=400)
 
-        is_primary = request.data.get("is_primary") in ["true", "True", True]
-        if is_primary:
-            ProductImage.objects.filter(product=product, is_primary=True).update(
-                is_primary=False
-            )
-        img = ProductImage.objects.create(
-            product=product,
-            image=image,
-            alt_text=request.data.get("alt_text", ""),
-            is_primary=is_primary,
-        )
+        s = ProductImageWriteSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        if s.validated_data.get("is_primary"):
+            ProductImage.objects.filter(
+                product=product, is_primary=True
+            ).update(is_primary=False)
+
+        img = s.save(product=product)
         return Response(
             ProductImageSerializer(img, context={"request": request}).data,
             status=201,
         )
 
 
-class ProductImageDeleteView(APIView):
+class ProductImageUpdateView(APIView):
+    """PATCH: update per-color stock / color / reorder / image
+       DELETE: remove one color image (with active-order guard)."""
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_products"
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def patch(self, request, pk, image_id):
+        img = get_object_or_404(ProductImage, pk=image_id, product__pk=pk)
+
+        s = ProductImageWriteSerializer(img, data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+
+        if s.validated_data.get("is_primary"):
+            ProductImage.objects.filter(
+                product__pk=pk, is_primary=True
+            ).exclude(pk=img.pk).update(is_primary=False)
+
+        s.save()
+        return Response(
+            ProductImageSerializer(img, context={"request": request}).data
+        )
 
     def delete(self, request, pk, image_id):
         img = get_object_or_404(ProductImage, pk=image_id, product__pk=pk)
+
+        if OrderItem.objects.filter(
+            image=img,
+            order__status__in=["pending", "paid", "processing", "shipped"],
+        ).exists():
+            return Response(
+                {"error": "This image is part of an active order and cannot be deleted."},
+                status=400,
+            )
+
         try:
             img.image.delete(save=False)
         except Exception:
@@ -302,16 +408,25 @@ class ProductImageDeleteView(APIView):
         return Response(status=204)
 
 
+# NOTE: ProductImageDeleteView was REMOVED — merged into ProductImageUpdateView.delete
+# so there's only one endpoint for delete. If your urls.py still routes to
+# ProductImageDeleteView, delete that route.
+
+
 # ============================================================
-# INVENTORY
+# INVENTORY (fallback stock + aggregates)
 # ============================================================
 class InventoryListView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_inventory"
 
     def get(self, request):
-        qs = Inventory.objects.select_related("product").all().order_by(
-            "stock", "product__name"
+        qs = (
+            Inventory.objects
+            .select_related("product")
+            .prefetch_related("product__images")
+            .all()
+            .order_by("stock", "product__name")
         )
         low_only = request.query_params.get("low_only")
         if low_only == "true":
@@ -320,36 +435,97 @@ class InventoryListView(APIView):
 
 
 class InventoryUpdateView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
+    permission_classes = [
+        IsAuthenticated,
+        HasPermCode,
+    ]
+
     required_permission = "manage_inventory"
 
     def patch(self, request, pk):
-        inv = get_object_or_404(Inventory, pk=pk)
+        inv = get_object_or_404(
+            Inventory,
+            pk=pk,
+        )
 
         stock = request.data.get("stock")
-        reorder = request.data.get("reorder_level")
+        reorder = request.data.get(
+            "reorder_level"
+        )
 
         if stock is not None:
             try:
                 stock_val = int(stock)
+
                 if stock_val < 0:
-                    return Response({"error": "Stock cannot be negative."}, status=400)
+                    return Response(
+                        {
+                            "error": (
+                                "Stock cannot be negative."
+                            )
+                        },
+                        status=400,
+                    )
+
                 inv.stock = stock_val
-            except (ValueError, TypeError):
-                return Response({"error": "Stock must be a valid integer."}, status=400)
+
+            except (
+                ValueError,
+                TypeError,
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Stock must be a valid integer."
+                        )
+                    },
+                    status=400,
+                )
 
         if reorder is not None:
             try:
                 reorder_val = int(reorder)
+
                 if reorder_val < 0:
-                    return Response({"error": "Reorder level cannot be negative."}, status=400)
+                    return Response(
+                        {
+                            "error": (
+                                "Reorder level cannot be negative."
+                            )
+                        },
+                        status=400,
+                    )
+
                 inv.reorder_level = reorder_val
-            except (ValueError, TypeError):
-                return Response({"error": "Reorder level must be a valid integer."}, status=400)
+
+            except (
+                ValueError,
+                TypeError,
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Reorder level must be a valid integer."
+                        )
+                    },
+                    status=400,
+                )
 
         inv.save()
-        return Response(InventorySerializer(inv).data)
 
+        if (
+            inv.stock > 0
+            and inv.stock <= inv.reorder_level
+        ):
+            from accounts.notification_service import (
+                notify_low_stock,
+            )
+
+            notify_low_stock(inv)
+
+        return Response(
+            InventorySerializer(inv).data
+        )
 
 # ============================================================
 # CART
@@ -364,28 +540,37 @@ class CartView(APIView):
 
     def get(self, request):
         cart = get_or_create_cart(request.user)
-        items = cart.items.select_related("product").all()
+        items = cart.items.select_related("product", "image").all()
         return Response({
             "items": CartItemSerializer(items, many=True, context={"request": request}).data,
             "total": sum(i.subtotal for i in items),
         })
 
     def post(self, request):
+        """Merge guest cart (optionally with imageId) into DB cart."""
         cart = get_or_create_cart(request.user)
         guest_items = request.data.get("items") or []
         merged = 0
 
         for it in guest_items:
             pid = it.get("productId") or it.get("product_id")
+            iid = it.get("imageId") or it.get("image_id")
             qty = int(it.get("quantity", 1))
             if not pid or qty < 1:
                 continue
+
             try:
                 product = Product.objects.get(pk=pid, is_active=True)
             except Product.DoesNotExist:
                 continue
+
+            image = None
+            if iid:
+                image = ProductImage.objects.filter(pk=iid, product=product).first()
+
             ci, created = CartItem.objects.get_or_create(
-                cart=cart, product=product, defaults={"quantity": qty}
+                cart=cart, product=product, image=image,
+                defaults={"quantity": qty},
             )
             if not created:
                 ci.quantity += qty
@@ -400,79 +585,207 @@ class CartItemAddView(APIView):
 
     def post(self, request):
         cart = get_or_create_cart(request.user)
+
         pid = request.data.get("product")
-        qty = int(request.data.get("quantity", 1))
-        if qty < 1:
-            return Response({"error": "Quantity must be at least 1."}, status=400)
+        image_id = request.data.get("image")
 
         try:
-            product = Product.objects.select_related("inventory").get(
-                pk=pid, is_active=True
-            )
-        except Product.DoesNotExist:
-            return Response({"error": "Product not found."}, status=404)
-
-        inv = getattr(product, "inventory", None)
-        stock = inv.stock if inv else 0
-        if stock == 0:
-            return Response({"error": "Product is out of stock."}, status=400)
-
-        ci, created = CartItem.objects.get_or_create(
-            cart=cart, product=product, defaults={"quantity": 0}
-        )
-        new_qty = ci.quantity + qty
-        if new_qty > stock:
+            qty = int(request.data.get("quantity", 1))
+        except (TypeError, ValueError):
             return Response(
-                {"error": f"Only {stock} available in stock."},
+                {"error": "Quantity must be a valid integer."},
                 status=400,
             )
+
+        if qty < 1:
+            return Response(
+                {"error": "Quantity must be at least 1."},
+                status=400,
+            )
+
+        try:
+            product = Product.objects.select_related(
+                "inventory"
+            ).get(
+                pk=pid,
+                is_active=True,
+            )
+        except Product.DoesNotExist:
+            return Response(
+                {"error": "Product not found."},
+                status=404,
+            )
+
+        selected_image = None
+
+        if image_id:
+            try:
+                selected_image = ProductImage.objects.get(
+                    pk=image_id,
+                    product=product,
+                )
+            except ProductImage.DoesNotExist:
+                return Response(
+                    {"error": "Selected image not found."},
+                    status=404,
+                )
+
+        elif product.images.exists():
+            return Response(
+                {"error": "Please select a color/image option."},
+                status=400,
+            )
+
+        if selected_image:
+            stock = selected_image.stock
+        else:
+            inv = getattr(product, "inventory", None)
+            stock = inv.stock if inv else 0
+
+        if stock == 0:
+            return Response(
+                {"error": "Out of stock."},
+                status=400,
+            )
+
+        ci, created = CartItem.objects.get_or_create(
+            cart=cart,
+            product=product,
+            image=selected_image,
+            defaults={
+                "quantity": 0,
+            },
+        )
+
+        new_qty = ci.quantity + qty
+
+        if new_qty > stock:
+            return Response(
+                {"error": f"Only {stock} available."},
+                status=400,
+            )
+
         ci.quantity = new_qty
-        ci.save()
 
-        items = cart.items.select_related("product").all()
-        return Response({
-            "items": CartItemSerializer(items, many=True, context={"request": request}).data,
-            "total": sum(i.subtotal for i in items),
-        })
+        # Reset the abandoned-cart timer whenever the customer
+        # actively adds more of this item.
+        ci.added_at = timezone.now()
 
+        ci.save(
+            update_fields=[
+                "quantity",
+                "added_at",
+            ]
+        )
 
+        # Touch the cart so updated_at also reflects activity.
+        cart.save(update_fields=["updated_at"])
+
+        items = cart.items.select_related(
+            "product",
+            "image",
+        ).all()
+
+        return Response(
+            {
+                "items": CartItemSerializer(
+                    items,
+                    many=True,
+                    context={"request": request},
+                ).data,
+                "total": sum(
+                    i.subtotal for i in items
+                ),
+            }
+        )
 class CartItemUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def patch(self, request, item_id):
+    def patch(self, request, pk):
         cart = get_or_create_cart(request.user)
+
         try:
-            ci = CartItem.objects.select_related("product").get(pk=item_id, cart=cart)
+            item = cart.items.select_related(
+                "product",
+                "image",
+            ).get(pk=pk)
         except CartItem.DoesNotExist:
-            return Response({"error": "Item not in cart."}, status=404)
+            return Response(
+                {"error": "Cart item not found."},
+                status=404,
+            )
 
-        qty = request.data.get("quantity")
-        if qty is not None:
-            qty = int(qty)
-            if qty < 1:
-                ci.delete()
-                return Response(status=204)
+        try:
+            quantity = int(
+                request.data.get("quantity", 0)
+            )
+        except (TypeError, ValueError):
+            return Response(
+                {"error": "Quantity must be a valid integer."},
+                status=400,
+            )
 
-            inv = getattr(ci.product, "inventory", None)
-            stock = inv.stock if inv else 0
-            if qty > stock:
-                return Response(
-                    {"error": f"Only {stock} available in stock."},
-                    status=400,
-                )
-            ci.quantity = qty
-            ci.save()
+        if quantity <= 0:
+            item.delete()
+            cart.save(update_fields=["updated_at"])
 
-        items = cart.items.select_related("product").all()
-        return Response({
-            "items": CartItemSerializer(items, many=True, context={"request": request}).data,
-            "total": sum(i.subtotal for i in items),
-        })
+            items = cart.items.select_related(
+                "product",
+                "image",
+            ).all()
 
-    def delete(self, request, item_id):
-        cart = get_or_create_cart(request.user)
-        CartItem.objects.filter(pk=item_id, cart=cart).delete()
-        return Response(status=204)
+            return Response(
+                {
+                    "items": CartItemSerializer(
+                        items,
+                        many=True,
+                        context={"request": request},
+                    ).data,
+                    "total": sum(
+                        i.subtotal for i in items
+                    ),
+                }
+            )
+
+        stock = item.stock
+
+        if quantity > stock:
+            return Response(
+                {
+                    "error": f"Only {stock} available."
+                },
+                status=400,
+            )
+
+        item.quantity = quantity
+        item.added_at = timezone.now()
+
+        item.save(
+            update_fields=[
+                "quantity",
+                "added_at",
+            ]
+        )
+
+        cart.save(update_fields=["updated_at"])
+
+        items = cart.items.select_related(
+            "product",
+            "image",
+        ).all()
+
+        return Response(
+            {
+                "items": CartItemSerializer(
+                    items,
+                    many=True,
+                    context={"request": request},
+                ).data,
+                "total": sum(
+                    i.subtotal for i in items
+                ),
+            }
+        )
 
 # ============================================================
 # ORDERS (customer)
@@ -483,36 +796,97 @@ class OrderCreateView(APIView):
     @transaction.atomic
     def post(self, request):
         if request.user.is_blocked:
-            return Response({"error": "Your account is blocked."}, status=403)
+            return Response(
+                {"error": "Your account is blocked."},
+                status=403,
+            )
+
         if not request.user.is_profile_complete:
-            return Response({"error": "Complete your profile first."}, status=403)
+            return Response(
+                {"error": "Complete your profile first."},
+                status=403,
+            )
 
         cart = get_or_create_cart(request.user)
-        items = list(cart.items.select_related("product"))
+
+        items = list(
+            cart.items.select_related(
+                "product",
+                "product__inventory",
+                "image",
+            )
+        )
+
         if not items:
-            return Response({"error": "Cart is empty."}, status=400)
-
-        for ci in items:
-            inv = getattr(ci.product, "inventory", None)
-            stock = inv.stock if inv else 0
-            if stock < ci.quantity:
-                return Response(
-                    {"error": f"Not enough stock for {ci.product.name}."},
-                    status=400,
-                )
-
-        full_name = request.data.get("full_name", "").strip()
-        phone = request.data.get("phone", "").strip()
-        address = request.data.get("shipping_address", "").strip()
-        note = request.data.get("note", "").strip()
-
-        if not full_name or not phone or not address:
             return Response(
-                {"error": "Full name, phone, and shipping address are required."},
+                {"error": "Cart is empty."},
                 status=400,
             )
 
-        total = sum(ci.subtotal for ci in items)
+        # Stock validation
+        for item in items:
+            if item.image:
+                stock = item.image.stock
+            else:
+                inventory = getattr(
+                    item.product,
+                    "inventory",
+                    None,
+                )
+                stock = inventory.stock if inventory else 0
+
+            if stock <= 0:
+                return Response(
+                    {
+                        "error": (
+                            f"{item.product.name} is out of stock."
+                        )
+                    },
+                    status=400,
+                )
+
+            if item.quantity > stock:
+                return Response(
+                    {
+                        "error": (
+                            f"Only {stock} of "
+                            f"{item.product.name} available."
+                        )
+                    },
+                    status=400,
+                )
+
+        full_name = (
+            request.data.get("full_name", "").strip()
+        )
+        phone = (
+            request.data.get("phone", "").strip()
+        )
+        address = (
+            request.data.get(
+                "shipping_address",
+                "",
+            ).strip()
+        )
+        note = (
+            request.data.get("note", "").strip()
+        )
+
+        if not full_name or not phone or not address:
+            return Response(
+                {
+                    "error": (
+                        "Full name, phone, and shipping address "
+                        "are required."
+                    )
+                },
+                status=400,
+            )
+
+        total = sum(
+            item.subtotal for item in items
+        )
+
         order = Order.objects.create(
             user=request.user,
             full_name=full_name,
@@ -523,13 +897,37 @@ class OrderCreateView(APIView):
             status="pending",
         )
 
-        for ci in items:
+        # Create OrderItems
+        for item in items:
+            image = item.image
+
             OrderItem.objects.create(
                 order=order,
-                product=ci.product,
-                product_name=ci.product.name,
-                unit_price=ci.product.current_price,
-                quantity=ci.quantity,
+                product=item.product,
+                image=image,
+                product_image_url=(
+                    image.image.url
+                    if image and image.image
+                    else ""
+                ),
+                color=(
+                    image.color
+                    if image
+                    else ""
+                ),
+                color_hex=(
+                    image.color_hex
+                    if image
+                    else ""
+                ),
+                size=(
+                    image.size
+                    if image
+                    else ""
+                ),
+                product_name=item.product.name,
+                unit_price=item.unit_price,
+                quantity=item.quantity,
             )
 
         result = initialize_payment(
@@ -540,24 +938,51 @@ class OrderCreateView(APIView):
         )
 
         if result.get("status") != "success":
+            from accounts.notification_service import (
+                notify_payment_failed,
+            )
+
+            notify_payment_failed(
+                user=request.user,
+                order=order,
+                failure_reason=result.get(
+                    "message",
+                    "Could not start payment.",
+                ),
+            )
+
             order.delete()
+
             return Response(
-                {"error": result.get("message", "Could not start payment.")},
+                {
+                    "error": result.get(
+                        "message",
+                        "Could not start payment.",
+                    )
+                },
                 status=400,
             )
 
         order.chapa_tx_ref = result["tx_ref"]
         order.chapa_checkout_url = result["checkout_url"]
-        order.save(update_fields=["chapa_tx_ref", "chapa_checkout_url"])
+
+        order.save(
+            update_fields=[
+                "chapa_tx_ref",
+                "chapa_checkout_url",
+            ]
+        )
 
         return Response(
             {
-                "order": OrderSerializer(order, context={"request": request}).data,
+                "order": OrderSerializer(
+                    order,
+                    context={"request": request},
+                ).data,
                 "checkout_url": result["checkout_url"],
             },
             status=201,
         )
-
 
 class MyOrdersView(APIView):
     permission_classes = [IsAuthenticated]
@@ -589,8 +1014,7 @@ class OrderDetailView(APIView):
 
         if order.status != "canceled":
             return Response(
-                {"error": "Only canceled orders can be deleted."},
-                status=400,
+                {"error": "Only canceled orders can be deleted."}, status=400
             )
 
         order.delete()
@@ -602,25 +1026,48 @@ class OrderCancelView(APIView):
 
     def post(self, request, pk):
         try:
-            order = request.user.orders.get(pk=pk)
+            order = request.user.orders.prefetch_related(
+                "items__image", "items__product"
+            ).get(pk=pk)
         except Order.DoesNotExist:
             return Response({"error": "Not found."}, status=404)
+
         if order.status not in ["pending", "paid", "processing"]:
             return Response({"error": "Order cannot be canceled now."}, status=400)
-        order.status = "canceled"
-        order.save(update_fields=["status"])
+
+        was_paid = order.status in ("paid", "processing")
+
+        with transaction.atomic():
+            order.status = "canceled"
+            order.save(update_fields=["status"])
+
+            # restore per-color stock if already paid
+            if was_paid:
+                for item in order.items.all():
+                    if item.image:
+                        item.image.stock += item.quantity
+                        item.image.save(update_fields=["stock"])
+                    else:
+                        inv = getattr(item.product, "inventory", None)
+                        if inv:
+                            inv.stock += item.quantity
+                            inv.save(update_fields=["stock"])
+
         return Response(OrderSerializer(order, context={"request": request}).data)
 
 
 # ============================================================
 # REFUND REQUEST (customer)
 # ============================================================
-REFUND_ALLOWED_REASONS = ["unfunctional", "wrong_item"]
-
+REFUND_ALLOWED_REASONS = ["unfunctional", "wrong_item", "damaged"]
 
 class OrderRefundRequestView(APIView):
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def post(self, request, pk):
         try:
@@ -636,24 +1083,36 @@ class OrderRefundRequestView(APIView):
 
         if order.status != "delivered":
             return Response(
-                {"error": "Refunds only for delivered orders."}, status=400
+                {"error": "Refunds only for delivered orders."},
+                status=400,
             )
 
         reason_type = (request.data.get("reason_type") or "").strip()
+        resolution_type = (request.data.get("resolution_type") or "refund_amount").strip()
+
         if reason_type not in REFUND_ALLOWED_REASONS:
             return Response(
                 {
                     "error": (
-                        "Refund reason must be 'unfunctional' or 'wrong_item'. "
-                        "Physical damage is not a refund reason."
+                        "Refund reason must be 'unfunctional', 'wrong_item', or 'damaged'."
                     )
                 },
                 status=400,
             )
 
+        if resolution_type not in ["refund_amount", "replacement"]:
+            return Response(
+                {"error": "Resolution type must be 'refund_amount' or 'replacement'."},
+                status=400,
+            )
+
         reason = (request.data.get("reason") or "").strip()
+
         if not reason:
-            return Response({"error": "Reason is required."}, status=400)
+            return Response(
+                {"error": "Reason is required."},
+                status=400,
+            )
 
         proof = request.FILES.get("proof_image")
 
@@ -662,21 +1121,46 @@ class OrderRefundRequestView(APIView):
             user=request.user,
             reason=reason,
             reason_type=reason_type,
+            resolution_type=resolution_type, # NEW FIELD
             amount=order.total_amount,
             proof_image=proof,
         )
 
-        ChatThread.objects.get_or_create(
+        thread, created = ChatThread.objects.get_or_create(
             refund=refund,
-            defaults={"customer": request.user},
+            defaults={
+                "customer": request.user,
+                "status": "queued",
+            },
         )
 
         order.status = "refund_requested"
         order.save(update_fields=["status"])
 
-        return Response(RefundSerializer(refund).data, status=201)
+        # ------------------------------------------------------
+        # STAFF REFUND NOTIFICATION
+        # ------------------------------------------------------
+        from accounts.notification_service import (
+            notify_refund_request,
+            notify_chat_queue,
+        )
 
+        notify_refund_request(refund)
 
+        # ------------------------------------------------------
+        # CHAT QUEUE NOTIFICATION
+        # ------------------------------------------------------
+        queue_count = ChatThread.objects.filter(status="queued").count()
+
+        notify_chat_queue(
+            customer=request.user,
+            queue_count=queue_count,
+        )
+
+        return Response(
+            RefundSerializer(refund).data,
+            status=201,
+        )
 # ============================================================
 # CHAPA VERIFY
 # ============================================================
@@ -691,40 +1175,219 @@ class ChapaVerifyView(APIView):
         )
 
         if not tx_ref:
-            return Response({"error": "Missing tx_ref/trx_ref"}, status=400)
+            return Response(
+                {"error": "Missing tx_ref/trx_ref"},
+                status=400,
+            )
 
         result = verify_payment(tx_ref)
 
-        if (
-            result.get("status") == "success"
-            and isinstance(result.get("data"), dict)
-            and result["data"].get("status") == "success"
-        ):
-            try:
-                order = Order.objects.get(chapa_tx_ref=tx_ref)
-            except Order.DoesNotExist:
-                return Response({"error": "Order not found"}, status=404)
+        result_data = result.get("data")
 
-            if order.status == "pending":
-                order.status = "paid"
-                order.paid_at = timezone.now()
-                order.payment_reference = result["data"].get("reference", "")
-                order.save(
-                    update_fields=["status", "paid_at", "payment_reference"]
+        if not isinstance(result_data, dict):
+            result_data = {}
+
+        provider_status = (
+            result_data.get("status") or ""
+        ).lower()
+
+        # ------------------------------------------------------
+        # PAYMENT FAILURE / NOT SUCCESS
+        # ------------------------------------------------------
+        if not (
+            result.get("status") == "success"
+            and provider_status == "success"
+        ):
+            failure_reason = (
+                result.get("message")
+                or result_data.get("message")
+                or result_data.get("reason")
+                or result_data.get("error")
+                or result_data.get("status")
+                or "Payment was not completed."
+            )
+
+            try:
+                failed_order = Order.objects.get(
+                    chapa_tx_ref=tx_ref,
+                )
+            except Order.DoesNotExist:
+                failed_order = None
+
+            if failed_order:
+                from accounts.notification_service import (
+                    notify_payment_failed,
                 )
 
-                for item in order.items.select_related("product"):
-                    inv = getattr(item.product, "inventory", None)
-                    if inv:
-                        inv.stock = max(0, inv.stock - item.quantity)
-                        inv.save(update_fields=["stock"])
+                notify_payment_failed(
+                    user=failed_order.user,
+                    order=failed_order,
+                    failure_reason=failure_reason,
+                )
 
-                CartItem.objects.filter(cart__user=order.user).delete()
+            return Response(
+                {
+                    "status": "not_paid",
+                    "reason": str(failure_reason),
+                    "raw": result,
+                }
+            )
 
-            return Response({"status": "paid", "order_id": str(order.id)})
+        # ------------------------------------------------------
+        # SUCCESS
+        # ------------------------------------------------------
+        with transaction.atomic():
+            try:
+                order = (
+                    Order.objects
+                    .select_for_update()
+                    .get(chapa_tx_ref=tx_ref)
+                )
+            except Order.DoesNotExist:
+                return Response(
+                    {"error": "Order not found"},
+                    status=404,
+                )
 
-        return Response({"status": "not_paid", "raw": result})
+            was_pending = order.status == "pending"
 
+            if was_pending:
+                order.status = "paid"
+                order.paid_at = timezone.now()
+                order.payment_reference = (
+                    result_data.get("reference", "")
+                )
+
+                order.save(
+                    update_fields=[
+                        "status",
+                        "paid_at",
+                        "payment_reference",
+                    ]
+                )
+
+                from accounts.notification_service import (
+                    notify_payment_success,
+                    notify_low_stock,
+                    notify_low_stock_image,
+                    notify_frequent_purchase,
+                )
+
+                # --------------------------------------------------
+                # TICKET LINK
+                # --------------------------------------------------
+                ticket_template = getattr(
+                    settings,
+                    "FRONTEND_TICKET_URL",
+                    "/orders/{id}/ticket",
+                )
+
+                ticket_link = ticket_template.format(
+                    id=order.id
+                )
+
+                notify_payment_success(
+                    user=order.user,
+                    order=order,
+                    ticket_link=ticket_link,
+                )
+
+                # --------------------------------------------------
+                # STOCK + PURCHASE NOTIFICATIONS
+                # --------------------------------------------------
+                from django.db.models import Sum
+                from datetime import timedelta
+
+                purchase_cutoff = (
+                    timezone.now()
+                    - timedelta(hours=24)
+                )
+
+                for item in order.items.select_related(
+                    "product",
+                    "image",
+                ):
+                    # ----------------------------------------------
+                    # REDUCE STOCK
+                    # ----------------------------------------------
+                    if item.image:
+                        item.image.stock = max(
+                            0,
+                            item.image.stock - item.quantity,
+                        )
+
+                        item.image.save(
+                            update_fields=["stock"]
+                        )
+
+                        notify_low_stock_image(
+                            item.image
+                        )
+
+                    else:
+                        inventory = getattr(
+                            item.product,
+                            "inventory",
+                            None,
+                        )
+
+                        if inventory:
+                            inventory.stock = max(
+                                0,
+                                inventory.stock - item.quantity,
+                            )
+
+                            inventory.save(
+                                update_fields=["stock"]
+                            )
+
+                            notify_low_stock(
+                                inventory
+                            )
+
+                    # ----------------------------------------------
+                    # FREQUENT PURCHASE
+                    # ----------------------------------------------
+                    purchase_count = (
+                        OrderItem.objects
+                        .filter(
+                            product=item.product,
+                            order__status__in=[
+                                "paid",
+                                "processing",
+                                "shipped",
+                                "delivered",
+                            ],
+                            order__created_at__gte=(
+                                purchase_cutoff
+                            ),
+                        )
+                        .aggregate(
+                            total=Sum("quantity")
+                        )["total"]
+                        or 0
+                    )
+
+                    notify_frequent_purchase(
+                        product=item.product,
+                        purchase_count=purchase_count,
+                        period_hours=24,
+                        threshold=5,
+                    )
+
+                # ----------------------------------------------
+                # CLEAR CUSTOMER CART
+                # ----------------------------------------------
+                CartItem.objects.filter(
+                    cart__user=order.user
+                ).delete()
+
+        return Response(
+            {
+                "status": "paid",
+                "order_id": str(order.id),
+            }
+        )
 
 # ============================================================
 # ORDER MANAGER: ORDERS
@@ -756,8 +1419,7 @@ class AdminOrderUpdateStatusView(APIView):
 
     def post(self, request, pk):
         return Response(
-            {"error": "Order managers cannot modify order status."},
-            status=403,
+            {"error": "Order managers cannot modify order status."}, status=403
         )
 
 
@@ -780,40 +1442,252 @@ class AdminRefundListView(APIView):
 class AdminRefundReviewView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_refunds"
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request, pk):
-        refund = get_object_or_404(Refund, pk=pk)
+        refund = get_object_or_404(
+            Refund.objects.select_related("order", "user"),
+            pk=pk,
+        )
+
         action = request.data.get("action")
-        note = request.data.get("note", "")
+        note = (request.data.get("note") or "").strip()
 
-        if action not in ["approve", "reject", "paid"]:
-            return Response({"error": "Invalid action."}, status=400)
+        if action not in [
+            "approve",
+            "reject",
+            "paid",
+            "dispatch_replacement",
+        ]:
+            return Response(
+                {"error": "Invalid action."},
+                status=400,
+            )
 
-        if action == "approve":
-            refund.status = "approved"
-            new_order_status = "refunded"
-        elif action == "reject":
-            refund.status = "rejected"
-            new_order_status = "delivered"
-        else:
-            refund.status = "paid"
-            new_order_status = "refunded"
+        if refund.status in ("paid", "rejected"):
+            return Response(
+                {"error": f"Refund already {refund.status}."},
+                status=400,
+            )
 
-        refund.review_note = note
-        refund.reviewed_by = request.user
-        refund.reviewed_at = timezone.now()
-        refund.save()
+        with transaction.atomic():
 
-        Order.objects.filter(pk=refund.order_id).update(status=new_order_status)
+            if action == "approve":
+                refund.status = "approved"
 
-        refund.refresh_from_db()
+            elif action == "reject":
+                refund.status = "rejected"
 
-        return Response(RefundSerializer(refund).data)
+                Order.objects.filter(
+                    pk=refund.order_id
+                ).update(status="delivered")
 
+            elif action == "paid":
+                refund.status = "paid"
+                refund.payment_reference = request.data.get(
+                    "payment_reference",
+                    "",
+                )
+                refund.payment_proof = request.FILES.get(
+                    "payment_proof"
+                )
 
-# ============================================================
-# SHIPPING MONITORING (read-only)
-# ============================================================
+                Order.objects.filter(
+                    pk=refund.order_id
+                ).update(status="refunded")
+
+            elif action == "dispatch_replacement":
+                refund.status = "paid"
+                refund.replacement_tracking_no = request.data.get(
+                    "tracking_no",
+                    "",
+                )
+                refund.replacement_dispatched_at = timezone.now()
+
+                Order.objects.filter(
+                    pk=refund.order_id
+                ).update(status="refunded")
+
+            refund.review_note = note
+            refund.reviewed_by = request.user
+            refund.reviewed_at = timezone.now()
+
+            refund.save()
+
+            # --------------------------------------------------
+            # RESTORE STOCK WHEN REFUND / REPLACEMENT IS FINAL
+            # --------------------------------------------------
+            if action in ("paid", "dispatch_replacement"):
+                order = (
+                    Order.objects
+                    .prefetch_related("items__image", "items__product")
+                    .get(pk=refund.order_id)
+                )
+
+                for item in order.items.all():
+                    if item.image:
+                        item.image.stock += item.quantity
+                        item.image.save(
+                            update_fields=["stock"]
+                        )
+                    else:
+                        inv = getattr(
+                            item.product,
+                            "inventory",
+                            None,
+                        )
+
+                        if inv:
+                            inv.stock += item.quantity
+                            inv.save(
+                                update_fields=["stock"]
+                            )
+
+            # --------------------------------------------------
+            # CUSTOMER NOTIFICATION
+            # --------------------------------------------------
+            from accounts.models import Notification
+
+            if action == "approve":
+                Notification.objects.create(
+                    user=refund.user,
+                    notification_type="refund",
+                    title="Refund Approved",
+                    message=(
+                        f"Your refund request for order "
+                        f"#{refund.order_id} has been approved."
+                        + (
+                            f" Manager note: {note}"
+                            if note
+                            else ""
+                        )
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "refund_approved",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "manager_id": str(request.user.id),
+                    },
+                    dedupe_key=(
+                        f"refund-approved-{refund.id}"
+                    ),
+                )
+
+            elif action == "reject":
+                Notification.objects.create(
+                    user=refund.user,
+                    notification_type="refund",
+                    title="Refund Rejected",
+                    message=(
+                        f"Your refund request for order "
+                        f"#{refund.order_id} was rejected."
+                        + (
+                            f" Reason: {note}"
+                            if note
+                            else ""
+                        )
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "refund_rejected",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "manager_id": str(request.user.id),
+                        "reason": note,
+                    },
+                    dedupe_key=(
+                        f"refund-rejected-{refund.id}"
+                    ),
+                )
+
+            elif action == "paid":
+                payment_reference = (
+                    refund.payment_reference or ""
+                )
+
+                proof_message = (
+                    " Payment proof has been submitted."
+                    if refund.payment_proof
+                    else ""
+                )
+
+                reference_message = (
+                    f" Payment reference: {payment_reference}."
+                    if payment_reference
+                    else ""
+                )
+
+                Notification.objects.create(
+                    user=refund.user,
+                    notification_type="refund",
+                    title="Refund Completed",
+                    message=(
+                        f"Your refund for order "
+                        f"#{refund.order_id} has been completed."
+                        f"{proof_message}"
+                        f"{reference_message}"
+                        + (
+                            f" Manager note: {note}"
+                            if note
+                            else ""
+                        )
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "refund_paid",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "manager_id": str(request.user.id),
+                        "payment_reference": payment_reference,
+                        "has_payment_proof": bool(
+                            refund.payment_proof
+                        ),
+                    },
+                    dedupe_key=(
+                        f"refund-paid-{refund.id}"
+                    ),
+                )
+
+            elif action == "dispatch_replacement":
+                tracking_no = (
+                    refund.replacement_tracking_no or ""
+                )
+
+                Notification.objects.create(
+                    user=refund.user,
+                    notification_type="refund",
+                    title="Replacement Dispatched",
+                    message=(
+                        f"Your replacement for order "
+                        f"#{refund.order_id} has been dispatched."
+                        + (
+                            f" Tracking number: {tracking_no}."
+                            if tracking_no
+                            else ""
+                        )
+                        + (
+                            f" Manager note: {note}"
+                            if note
+                            else ""
+                        )
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "replacement_dispatched",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "manager_id": str(request.user.id),
+                        "tracking_number": tracking_no,
+                    },
+                    dedupe_key=(
+                        f"replacement-dispatched-{refund.id}"
+                    ),
+                )
+
+        return Response(
+            RefundSerializer(refund).data
+        )
 class AdminShippingReviewView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "review_shipping"
@@ -902,76 +1776,180 @@ class OrderConfirmDeliveryView(APIView):
             "warranty_expires_at", "updated_at",
         ])
         return Response(OrderSerializer(order, context={"request": request}).data)
-
-
-# ============================================================
-# CHAT (customer + order manager)
-# ============================================================
 class RefundChatView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def _get_refund_for_user(self, request, refund_id):
         try:
-            refund = Refund.objects.select_related("user", "order").get(pk=refund_id)
+            refund = Refund.objects.select_related(
+                "user",
+                "order",
+                "reviewed_by",
+            ).get(pk=refund_id)
         except Refund.DoesNotExist:
-            return None, Response({"error": "Refund not found."}, status=404)
+            return None, Response(
+                {"error": "Refund not found."},
+                status=404,
+            )
 
         user = request.user
-        role_name = user.role.name if user.role else None
+        role_name = (
+            user.role.name
+            if user.role
+            else None
+        )
 
         if role_name == "customer":
             if refund.user_id != user.id:
-                return None, Response({"error": "Not allowed."}, status=403)
-        elif role_name == "order_manager":
+                return None, Response(
+                    {"error": "Not allowed."},
+                    status=403,
+                )
+
+        elif role_name in (
+            "order_manager",
+            "admin",
+            "store_manager",
+        ):
             pass
+
         else:
-            return None, Response({"error": "Not allowed."}, status=403)
+            return None, Response(
+                {"error": "Not allowed."},
+                status=403,
+            )
 
         return refund, None
 
     def get(self, request, refund_id):
-        refund, err = self._get_refund_for_user(request, refund_id)
+        refund, err = self._get_refund_for_user(
+            request,
+            refund_id,
+        )
+
         if err:
             return err
 
         thread, _ = ChatThread.objects.get_or_create(
             refund=refund,
-            defaults={"customer": refund.user},
+            defaults={
+                "customer": refund.user,
+            },
         )
 
-        role_name = request.user.role.name if request.user.role else None
-        if role_name == "order_manager" and thread.status == "queued":
-            thread.assigned_manager = request.user
-            thread.status = "active"
-            thread.save(update_fields=["assigned_manager", "status"])
+        role_name = (
+            request.user.role.name
+            if request.user.role
+            else None
+        )
+
+        # ------------------------------------------------------
+        # MANAGER OPENS QUEUED CHAT
+        # ------------------------------------------------------
+        if role_name in (
+            "order_manager",
+            "admin",
+            "store_manager",
+        ):
+            if thread.status == "queued":
+                thread.assigned_manager = request.user
+                thread.status = "active"
+
+                thread.save(
+                    update_fields=[
+                        "assigned_manager",
+                        "status",
+                    ]
+                )
+
+        # ------------------------------------------------------
+        # MARK OTHER MESSAGES AS READ
+        # ------------------------------------------------------
+        ChatMessage.objects.filter(
+            thread=thread,
+            is_read=False,
+        ).exclude(
+            sender=request.user
+        ).update(is_read=True)
 
         return Response(
-            ChatThreadSerializer(thread, context={"request": request}).data
+            ChatThreadSerializer(
+                thread,
+                context={"request": request},
+            ).data
         )
 
     def post(self, request, refund_id):
-        refund, err = self._get_refund_for_user(request, refund_id)
+        refund, err = self._get_refund_for_user(
+            request,
+            refund_id,
+        )
+
         if err:
             return err
 
         thread, _ = ChatThread.objects.get_or_create(
             refund=refund,
-            defaults={"customer": refund.user},
+            defaults={
+                "customer": refund.user,
+            },
         )
 
-        role_name = request.user.role.name if request.user.role else None
-        if role_name == "order_manager" and thread.status == "queued":
-            thread.assigned_manager = request.user
-            thread.status = "active"
-            thread.save(update_fields=["assigned_manager", "status"])
+        role_name = (
+            request.user.role.name
+            if request.user.role
+            else None
+        )
 
-        text = (request.data.get("text") or "").strip()
+        # ------------------------------------------------------
+        # MANAGER ACCESS / ASSIGNMENT
+        # ------------------------------------------------------
+        if role_name in (
+            "order_manager",
+            "admin",
+            "store_manager",
+        ):
+            if thread.status == "queued":
+                thread.assigned_manager = request.user
+                thread.status = "active"
+
+                thread.save(
+                    update_fields=[
+                        "assigned_manager",
+                        "status",
+                    ]
+                )
+
+            elif (
+                thread.status == "active"
+                and thread.assigned_manager
+                and thread.assigned_manager != request.user
+                and role_name != "admin"
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "You cannot reply. This chat "
+                            "is assigned to another manager."
+                        )
+                    },
+                    status=403,
+                )
+
+        text = (
+            request.data.get("text") or ""
+        ).strip()
+
         image = request.FILES.get("image")
 
         if not text and not image:
             return Response(
-                {"error": "Message must have text or an image."},
+                {
+                    "error": (
+                        "Message must have text or an image."
+                    )
+                },
                 status=400,
             )
 
@@ -981,11 +1959,167 @@ class RefundChatView(APIView):
             text=text,
             image=image,
         )
+
+        # ======================================================
+        # CUSTOMER -> MANAGER NOTIFICATION
+        # ======================================================
+        if role_name == "customer":
+
+            manager = thread.assigned_manager
+
+            if manager:
+                from accounts.models import Notification
+
+                Notification.objects.create(
+                    user=manager,
+                    notification_type="chat",
+                    title="New Refund Chat Message",
+                    message=(
+                        f"{request.user.full_name} sent you "
+                        f"a new message about refund "
+                        f"#{refund.id}."
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "refund_chat_message",
+                        "refund_id": str(refund.id),
+                        "thread_id": str(thread.id),
+                        "sender_id": str(request.user.id),
+                    },
+                    dedupe_key=(
+                        f"refund-chat-{msg.id}"
+                    ),
+                )
+
+            else:
+                # If nobody is assigned yet, notify staff with
+                # refund permission.
+                from accounts.models import Notification
+
+                User = request.user.__class__
+
+                managers = User.objects.filter(
+                    is_active=True,
+                ).exclude(
+                    id=request.user.id,
+                )
+
+                for manager in managers:
+                    try:
+                        if not manager.has_perm_code(
+                            "manage_refunds"
+                        ):
+                            continue
+                    except Exception:
+                        continue
+
+                    Notification.objects.create(
+                        user=manager,
+                        notification_type="chat",
+                        title="Customer Waiting in Refund Chat",
+                        message=(
+                            f"{request.user.full_name} sent a "
+                            f"new refund chat message."
+                        ),
+                        link=f"/refunds/{refund.id}",
+                        metadata={
+                            "event": "refund_chat_message",
+                            "refund_id": str(refund.id),
+                            "thread_id": str(thread.id),
+                            "sender_id": str(
+                                request.user.id
+                            ),
+                        },
+                        dedupe_key=(
+                            f"refund-chat-{msg.id}-"
+                            f"{manager.id}"
+                        ),
+                    )
+
+        # ======================================================
+        # MANAGER -> CUSTOMER NOTIFICATION
+        # ======================================================
+        elif role_name in (
+            "order_manager",
+            "admin",
+            "store_manager",
+        ):
+
+            from accounts.models import Notification
+
+            Notification.objects.create(
+                user=refund.user,
+                notification_type="chat",
+                title="New Message From Refund Manager",
+                message=(
+                    f"{request.user.full_name} sent you "
+                    f"a new message about refund "
+                    f"#{refund.id}."
+                ),
+                link=f"/refunds/{refund.id}",
+                metadata={
+                    "event": "refund_manager_chat_message",
+                    "refund_id": str(refund.id),
+                    "thread_id": str(thread.id),
+                    "sender_id": str(request.user.id),
+                },
+                dedupe_key=(
+                    f"refund-manager-chat-{msg.id}"
+                ),
+            )
+
         return Response(
-            ChatMessageSerializer(msg, context={"request": request}).data,
+            ChatMessageSerializer(
+                msg,
+                context={"request": request},
+            ).data,
             status=201,
         )
+class RefundChatCloseView(APIView):
+    permission_classes = [IsAuthenticated]
 
+    def post(self, request, refund_id):
+        try:
+            refund = Refund.objects.select_related("user").get(pk=refund_id)
+        except Refund.DoesNotExist:
+            return Response({"error": "Refund not found."}, status=404)
+
+        try:
+            thread = ChatThread.objects.get(refund=refund)
+        except ChatThread.DoesNotExist:
+            return Response({"error": "Chat thread not found."}, status=404)
+
+        role_name = request.user.role.name if request.user.role else None
+        
+        # 1. Customer can only close their own chat
+        if role_name == "customer":
+            if thread.customer_id != request.user.id:
+                return Response({"error": "Not allowed."}, status=403)
+        
+        # 2. Managers can close, but only if they are the assigned manager (Admin can close any)
+        elif role_name in ("order_manager", "admin", "store_manager"):
+            if thread.assigned_manager and thread.assigned_manager_id != request.user.id and role_name != "admin":
+                return Response({"error": "Only the assigned manager can close this chat."}, status=403)
+        else:
+            return Response({"error": "Not allowed."}, status=403)
+
+        thread.status = "closed"
+        thread.save(update_fields=["status", "updated_at"])
+
+        ChatMessage.objects.create(
+            thread=thread,
+            sender=request.user,
+            text=(
+                "This conversation has been closed by the customer." 
+                if role_name == "customer" else 
+                "This conversation has been closed by the order manager. "
+                "You can reopen it if you have more questions."
+            ),
+        )
+
+        return Response(
+            ChatThreadSerializer(thread, context={"request": request}).data
+        )
 
 class ManagerChatQueueView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -1027,19 +2161,16 @@ class ManagerChatDetailView(APIView):
 
     def get(self, request, thread_id):
         thread = self.get_thread(thread_id)
-
         if thread.status == "queued":
             thread.assigned_manager = request.user
             thread.status = "active"
             thread.save(update_fields=["assigned_manager", "status"])
-
         return Response(
             ChatThreadSerializer(thread, context={"request": request}).data
         )
 
     def post(self, request, thread_id):
         thread = self.get_thread(thread_id)
-
         if thread.status == "queued":
             thread.assigned_manager = request.user
             thread.status = "active"
@@ -1047,18 +2178,13 @@ class ManagerChatDetailView(APIView):
 
         text = (request.data.get("text") or "").strip()
         image = request.FILES.get("image")
-
         if not text and not image:
             return Response(
-                {"error": "Message must have text or an image."},
-                status=400,
+                {"error": "Message must have text or an image."}, status=400
             )
 
         msg = ChatMessage.objects.create(
-            thread=thread,
-            sender=request.user,
-            text=text,
-            image=image,
+            thread=thread, sender=request.user, text=text, image=image,
         )
         return Response(
             ChatMessageSerializer(msg, context={"request": request}).data,
@@ -1066,85 +2192,62 @@ class ManagerChatDetailView(APIView):
         )
 
 
-class RefundChatCloseView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "manage_refunds"
-
-    def post(self, request, refund_id):
-        try:
-            refund = Refund.objects.get(pk=refund_id)
-        except Refund.DoesNotExist:
-            return Response({"error": "Refund not found."}, status=404)
-
-        try:
-            thread = ChatThread.objects.get(refund=refund)
-        except ChatThread.DoesNotExist:
-            return Response({"error": "Chat thread not found."}, status=404)
-
-        if thread.assigned_manager and thread.assigned_manager_id != request.user.id:
-            return Response(
-                {"error": "Only the assigned manager can close this chat."},
-                status=403,
-            )
-
-        thread.status = "closed"
-        thread.save(update_fields=["status", "updated_at"])
-
-        ChatMessage.objects.create(
-            thread=thread,
-            sender=request.user,
-            text="This conversation has been closed by the order manager. "
-                 "You can reopen it if you have more questions.",
-        )
-
-        return Response(
-            ChatThreadSerializer(thread, context={"request": request}).data
-        )
-
-
 class RefundChatReopenView(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Changed argument from pk (thread_id) to refund_id to match frontend
     def post(self, request, refund_id):
         try:
-            refund = Refund.objects.select_related("user").get(pk=refund_id)
-        except Refund.DoesNotExist:
-            return Response({"error": "Refund not found."}, status=404)
-
-        if refund.user_id != request.user.id:
-            return Response({"error": "Not allowed."}, status=403)
-
-        if refund.status in ("rejected", "paid"):
+            thread = ChatThread.objects.select_related(
+                "customer", "refund", "refund__order"
+            ).get(refund_id=refund_id) # Look up by refund_id
+        except ChatThread.DoesNotExist:
             return Response(
-                {"error": "This refund is already finalized."},
-                status=400,
+                {"error": "Chat thread not found."},
+                status=404,
             )
 
-        try:
-            thread = ChatThread.objects.get(refund=refund)
-        except ChatThread.DoesNotExist:
-            return Response({"error": "Chat thread not found."}, status=404)
+        if thread.customer_id != request.user.id:
+            return Response(
+                {"error": "Only the customer can reopen this chat."},
+                status=403,
+            )
 
         if thread.status != "closed":
             return Response(
-                {"error": "This chat is already open."}, status=400
+                {"error": "This chat is not closed."},
+                status=400,
             )
 
         thread.status = "queued"
         thread.assigned_manager = None
-        thread.save(update_fields=["status", "assigned_manager", "updated_at"])
+        thread.save(
+            update_fields=[
+                "status",
+                "assigned_manager",
+                "updated_at",
+            ]
+        )
 
-        ChatMessage.objects.create(
-            thread=thread,
-            sender=request.user,
-            text="Customer reopened this conversation.",
+        from accounts.notification_service import (
+            notify_chat_queue,
+        )
+
+        queue_count = ChatThread.objects.filter(
+            status="queued"
+        ).count()
+
+        notify_chat_queue(
+            customer=request.user,
+            queue_count=queue_count,
         )
 
         return Response(
-            ChatThreadSerializer(thread, context={"request": request}).data
+            ChatThreadSerializer(
+                thread,
+                context={"request": request},
+            ).data
         )
-
-
 # ============================================================
 # RECOMMENDATIONS (AI proxy)
 # ============================================================
@@ -1215,6 +2318,7 @@ class OrdersByUserView(APIView):
                     {
                         "product": str(item.product_id) if item.product_id else None,
                         "product_name": item.product_name,
+                        "color": item.color,
                         "quantity": item.quantity,
                     }
                     for item in o.items.all()
@@ -1247,30 +2351,11 @@ class AIUserDataView(APIView):
             "purchases": [str(pid) for pid in purchased_ids if pid],
             "views": [str(pid) for pid in viewed_ids if pid],
         })
-class ProductVariantWriteView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "manage_products"
-
-    def post(self, request, pk):
-        product = get_object_or_404(Product, pk=pk)
-        s = ProductVariantSerializer(data=request.data)
-        s.is_valid(raise_exception=True)
-        s.save(product=product)
-        return Response(s.data, status=201)
-
-    def patch(self, request, pk, variant_id):
-        variant = get_object_or_404(ProductVariant, pk=variant_id, product__pk=pk)
-        s = ProductVariantSerializer(variant, data=request.data, partial=True)
-        s.is_valid(raise_exception=True)
-        s.save()
-        return Response(s.data)
-
-    def delete(self, request, pk, variant_id):
-        variant = get_object_or_404(ProductVariant, pk=variant_id, product__pk=pk)
-        variant.delete()
-        return Response(status=204)
 
 
+# ============================================================
+# PRODUCT MEDIA (overlay / video) — unchanged
+# ============================================================
 class ProductMediaUploadView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_products"
@@ -1287,12 +2372,13 @@ class ProductMediaUploadView(APIView):
         s.is_valid(raise_exception=True)
 
         if s.validated_data.get("is_primary"):
-            ProductMedia.objects.filter(product=product, is_primary=True).update(
-                is_primary=False
-            )
+            ProductMedia.objects.filter(
+                product=product, is_primary=True
+            ).update(is_primary=False)
 
         s.save(product=product)
         return Response(s.data, status=201)
+
 
 class ProductMediaDeleteView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -1307,9 +2393,32 @@ class ProductMediaDeleteView(APIView):
         media.delete()
         return Response(status=204)
 
+
+# ============================================================
+# VISUAL SEARCH (unchanged)
+# ============================================================
 class SearchByImageAPIView(APIView):
     permission_classes = [AllowAny]
     parser_classes = [JSONParser]
+
+    EXACT_HASH_DIFF = 6
+    REJECT_HASH_DIFF = 20
+    MAX_RELATED = 12
+
+    def _load_product_image(self, product):
+        media = product.media.filter(media_type="image", is_primary=True).first()
+        img_field = media.file if media else None
+        if not img_field:
+            img = product.images.filter(is_primary=True).first() or product.images.first()
+            img_field = img.image if img else None
+        if not img_field:
+            return None
+        if hasattr(img_field, "url") and str(img_field.url).startswith("http"):
+            r = requests.get(img_field.url, timeout=10)
+            r.raise_for_status()
+            return Image.open(BytesIO(r.content)).convert("RGB")
+        with img_field.open("rb") as f:
+            return Image.open(f).convert("RGB")
 
     def post(self, request):
         base64_image = request.data.get("image")
@@ -1317,93 +2426,325 @@ class SearchByImageAPIView(APIView):
             return Response({"error": "No image provided."}, status=400)
 
         try:
-            format, imgstr = base64_image.split(';base64,')
+            _, imgstr = base64_image.split(";base64,")
             image_bytes = base64.b64decode(imgstr)
         except Exception:
             return Response({"error": "Invalid image format."}, status=400)
 
         try:
-            # 1. Normalize the uploaded image
-            uploaded_img = Image.open(io.BytesIO(image_bytes)).convert('RGB')
-            uploaded_img = uploaded_img.resize((64, 64), Image.Resampling.LANCZOS)
+            uploaded_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
             uploaded_hash = imagehash.phash(uploaded_img)
-            
-            # Get average color
-            small = uploaded_img.resize((1, 1), Image.Resampling.LANCZOS)
-            uploaded_rgb = small.getpixel((0, 0))
 
-            # 2. Fetch ONLY products with a valid hex hash string
-            products = Product.objects.filter(
-                is_active=True,
-                image_hash__isnull=False,
-            ).exclude(image_hash="").exclude(image_hash="None")
+            products = (
+                Product.objects.filter(is_active=True, image_hash__isnull=False)
+                .exclude(image_hash="")
+                .exclude(image_hash="None")
+                .select_related("category", "inventory")
+            )
 
-            print(f"\n--- VISUAL SEARCH ---")
-            print(f"Uploaded Hash: {uploaded_hash} | RGB: {uploaded_rgb}")
-            print(f"Products to check: {products.count()}")
-
-            best_match = None
-            best_score = float('inf')
+            exact_matches = []
+            closest_product = None
+            lowest_hash_diff = float("inf")
+            target_category = None
 
             for product in products:
                 try:
-                    # Reject invalid hashes
                     if not product.image_hash or len(product.image_hash) < 10:
                         continue
+                    stored_hash = imagehash.hex_to_hash(product.image_hash)
+                    hash_diff = uploaded_hash - stored_hash
 
-                    prod_hash = imagehash.hex_to_hash(product.image_hash)
-                    hash_diff = uploaded_hash - prod_hash
-
-                    # Get product image
-                    media = product.media.filter(media_type="image", is_primary=True).first()
-                    img_field = media.file if media else None
-                    if not img_field:
-                        img = product.images.filter(is_primary=True).first() or product.images.first()
-                        img_field = img.image if img else None
-
-                    if not img_field:
+                    if hash_diff <= self.EXACT_HASH_DIFF:
+                        exact_matches.append(product)
                         continue
 
-                    # Download from Cloudinary or open locally
-                    if hasattr(img_field, 'url') and str(img_field.url).startswith('http'):
-                        r = requests.get(img_field.url, timeout=10)
-                        r.raise_for_status()
-                        p_img = Image.open(BytesIO(r.content)).convert('RGB')
-                    else:
-                        with img_field.open('rb') as f:
-                            p_img = Image.open(f).convert('RGB')
-
-                    p_img = p_img.resize((64, 64), Image.Resampling.LANCZOS)
-                    p_small = p_img.resize((1, 1), Image.Resampling.LANCZOS)
-                    p_rgb = p_small.getpixel((0, 0))
-
-                    color_diff = sum((a - b) ** 2 for a, b in zip(uploaded_rgb, p_rgb)) ** 0.5
-
-                    # Combined score
-                    score = (hash_diff * 0.4) + (color_diff * 0.6)
-
-                    print(f"{product.name[:15]:<15} | HashDiff: {hash_diff:<4} | ColorDiff: {color_diff:<6.1f} | Score: {score:.1f}")
-
-                    if score < best_score:
-                        best_score = score
-                        best_match = product
-                except Exception as e:
-                    print(f"Skipping {product.name}: {e}")
+                    if hash_diff < lowest_hash_diff:
+                        lowest_hash_diff = hash_diff
+                        closest_product = product
+                        if product.category:
+                            target_category = product.category
+                except Exception:
                     continue
 
-            # ALWAYS return a Response
-            if best_match and best_score <= 60:
-                print(f"--> MATCH: {best_match.name} (Score: {best_score:.1f})\n")
+            if exact_matches:
                 return Response({
-                    "matched_product_slug": best_match.slug,
-                    "product_name": best_match.name,
+                    "matched_product_slug": exact_matches[0].slug,
+                    "match_type": "exact",
+                    "results": ProductListSerializer(
+                        exact_matches, many=True, context={"request": request}
+                    ).data,
                 })
 
-            print(f"--> NO MATCH (Best: {best_score})\n")
+            if closest_product and lowest_hash_diff <= self.REJECT_HASH_DIFF and target_category:
+                related = self._get_category_products(target_category)
+                return Response({
+                    "matched_product_slug": None,
+                    "match_type": "related",
+                    "results": ProductListSerializer(
+                        related, many=True, context={"request": request}
+                    ).data,
+                })
+
             return Response({
-                "message": "No visually matching products found."
-            }, status=200)
+                "matched_product_slug": None,
+                "match_type": "none",
+                "results": [],
+                "message": "No visually similar products found.",
+            })
 
         except Exception as e:
             print(f"FATAL ERROR: {e}\n")
             return Response({"error": str(e)}, status=500)
+
+    def _get_category_products(self, category):
+        if not category:
+            return []
+        return list(
+            Product.objects.filter(is_active=True, category=category)
+            .select_related("inventory")[:self.MAX_RELATED]
+        )
+class CustomerConfirmRefundView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, refund_id):
+        try:
+            refund = Refund.objects.select_related(
+                "user",
+                "reviewed_by",
+                "order",
+            ).get(
+                pk=refund_id,
+                user=request.user,
+            )
+        except Refund.DoesNotExist:
+            return Response(
+                {"error": "Refund not found."},
+                status=404,
+            )
+
+        if refund.status != "paid":
+            return Response(
+                {
+                    "error": (
+                        "Manager has not completed the refund "
+                        "process yet."
+                    )
+                },
+                status=400,
+            )
+
+        action = request.data.get("action")
+
+        # ======================================================
+        # CUSTOMER CONFIRMED MONEY REFUND
+        # ======================================================
+        if action == "confirm_refund":
+
+            if refund.resolution_type != "refund_amount":
+                return Response(
+                    {"error": "This is not a money refund."},
+                    status=400,
+                )
+
+            if refund.customer_confirmed:
+                return Response(
+                    {"error": "Already confirmed."},
+                    status=400,
+                )
+
+            refund.customer_confirmed = True
+            refund.customer_confirmed_at = timezone.now()
+
+            refund.save(
+                update_fields=[
+                    "customer_confirmed",
+                    "customer_confirmed_at",
+                ]
+            )
+
+            # --------------------------------------------------
+            # NOTIFY THE MANAGER WHO HANDLED THIS REFUND
+            # --------------------------------------------------
+            from accounts.models import Notification
+
+            if refund.reviewed_by:
+                Notification.objects.create(
+                    user=refund.reviewed_by,
+                    notification_type="refund",
+                    title="Customer Confirmed Refund Receipt",
+                    message=(
+                        f"{request.user.full_name} confirmed "
+                        f"that the refund for order "
+                        f"#{refund.order_id} was received."
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "customer_confirmed_refund",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "customer_id": str(request.user.id),
+                    },
+                    dedupe_key=(
+                        f"customer-confirmed-refund-{refund.id}"
+                    ),
+                )
+
+            # --------------------------------------------------
+            # FALLBACK:
+            # IF THERE IS NO REVIEWED MANAGER, NOTIFY STAFF
+            # WITH REFUND PERMISSION.
+            # --------------------------------------------------
+            else:
+                User = request.user.__class__
+
+                managers = User.objects.filter(
+                    is_active=True,
+                ).exclude(
+                    id=request.user.id,
+                )
+
+                for manager in managers:
+                    try:
+                        if not manager.has_perm_code(
+                            "manage_refunds"
+                        ):
+                            continue
+                    except Exception:
+                        continue
+
+                    Notification.objects.create(
+                        user=manager,
+                        notification_type="refund",
+                        title="Customer Confirmed Refund Receipt",
+                        message=(
+                            f"{request.user.full_name} confirmed "
+                            f"that the refund for order "
+                            f"#{refund.order_id} was received."
+                        ),
+                        link=f"/refunds/{refund.id}",
+                        metadata={
+                            "event": "customer_confirmed_refund",
+                            "refund_id": str(refund.id),
+                            "order_id": str(refund.order_id),
+                            "customer_id": str(request.user.id),
+                        },
+                        dedupe_key=(
+                            f"customer-confirmed-refund-"
+                            f"{refund.id}-{manager.id}"
+                        ),
+                    )
+
+        # ======================================================
+        # CUSTOMER CONFIRMED REPLACEMENT
+        # ======================================================
+        elif action == "confirm_replacement":
+
+            if refund.resolution_type != "replacement":
+                return Response(
+                    {
+                        "error": (
+                            "This is not a replacement request."
+                        )
+                    },
+                    status=400,
+                )
+
+            if refund.customer_confirmed_replacement:
+                return Response(
+                    {"error": "Already confirmed."},
+                    status=400,
+                )
+
+            condition = request.data.get(
+                "condition",
+                "ok",
+            )
+
+            if condition not in [
+                "ok",
+                "damaged",
+            ]:
+                return Response(
+                    {
+                        "error": (
+                            "Condition must be 'ok' or 'damaged'."
+                        )
+                    },
+                    status=400,
+                )
+
+            refund.customer_confirmed_replacement = True
+            refund.customer_confirmed_replacement_at = timezone.now()
+            refund.replacement_condition = condition
+
+            refund.save(
+                update_fields=[
+                    "customer_confirmed_replacement",
+                    "customer_confirmed_replacement_at",
+                    "replacement_condition",
+                ]
+            )
+
+            # --------------------------------------------------
+            # NOTIFY ASSIGNED MANAGER
+            # --------------------------------------------------
+            from accounts.models import Notification
+
+            if refund.reviewed_by:
+                Notification.objects.create(
+                    user=refund.reviewed_by,
+                    notification_type="refund",
+                    title="Customer Confirmed Replacement",
+                    message=(
+                        f"{request.user.full_name} confirmed "
+                        f"receipt of the replacement for order "
+                        f"#{refund.order_id}. "
+                        f"Condition reported: {condition}."
+                    ),
+                    link=f"/refunds/{refund.id}",
+                    metadata={
+                        "event": "customer_confirmed_replacement",
+                        "refund_id": str(refund.id),
+                        "order_id": str(refund.order_id),
+                        "customer_id": str(request.user.id),
+                        "condition": condition,
+                    },
+                    dedupe_key=(
+                        f"customer-confirmed-replacement-"
+                        f"{refund.id}"
+                    ),
+                )
+
+        else:
+            return Response(
+                {"error": "Invalid action."},
+                status=400,
+            )
+
+        return Response(
+            {
+                "message": "Confirmation saved successfully."
+            }
+        )
+class ManagerChatUnreadCountView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_refunds"
+
+    def get(self, request):
+        count = ChatMessage.objects.filter(
+            thread__status="active",
+            is_read=False
+        ).exclude(sender=request.user).count()
+        return Response({"unread_count": count})
+
+# NEW VIEW: Unread Count for Customers
+class CustomerChatUnreadCountView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        count = ChatMessage.objects.filter(
+            thread__refund__user=request.user,
+            thread__status="active",
+            is_read=False
+        ).exclude(sender=request.user).count()
+        return Response({"unread_count": count})

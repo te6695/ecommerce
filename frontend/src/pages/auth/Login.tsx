@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Mail, Lock, Eye, EyeOff, ShieldCheck, X } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
@@ -17,6 +18,7 @@ type Props = {
 };
 
 export default function Login({ isModal, onClose }: Props) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { login, loginWith2FA, refreshMe, mergeGuestCart } = useAuth();
 
@@ -52,7 +54,7 @@ export default function Login({ isModal, onClose }: Props) {
         await mergeGuestCart();
         handleUserNavigation(data.user);
       } catch (e: any) {
-        setErr(e.response?.data?.error || "Telegram login failed");
+        setErr(e.response?.data?.error || t("auth.telegram_login_failed"));
       } finally {
         setLoading(false);
       }
@@ -64,9 +66,9 @@ export default function Login({ isModal, onClose }: Props) {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write phone"); 
+    script.setAttribute("data-request-access", "write phone");
     script.async = true;
-    
+
     document.getElementById("telegram-login-container")?.appendChild(script);
 
     return () => {
@@ -112,7 +114,7 @@ export default function Login({ isModal, onClose }: Props) {
         });
         return;
       }
-      setErr(data.error || "Login failed");
+      setErr(data.error || t("auth.login_failed"));
     } finally {
       setLoading(false);
     }
@@ -126,7 +128,7 @@ export default function Login({ isModal, onClose }: Props) {
       const user = await loginWith2FA(email, twoFACode, isBackupMode);
       handleUserNavigation(user);
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Invalid 2FA code");
+      setErr(e.response?.data?.error || t("auth.invalid_2fa"));
     } finally {
       setLoading(false);
     }
@@ -134,7 +136,7 @@ export default function Login({ isModal, onClose }: Props) {
 
   const onGoogleSuccess = async (credentialResponse: CredentialResponse) => {
     if (!credentialResponse.credential) {
-      setErr("No credential received from Google.");
+      setErr(t("auth.google_no_credential"));
       return;
     }
     setErr("");
@@ -166,7 +168,7 @@ export default function Login({ isModal, onClose }: Props) {
         });
         return;
       }
-      setErr(data.error || "Google login failed");
+      setErr(data.error || t("auth.google_login_failed"));
     } finally {
       setLoading(false);
     }
@@ -176,15 +178,31 @@ export default function Login({ isModal, onClose }: Props) {
   return (
     <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors'}`}>
       <div className={`bg-white dark:bg-gray-900 w-full transition-colors ${isModal ? 'p-6 sm:p-8' : 'border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm max-w-sm relative'}`}>
-        
+
         {!isModal && (
           <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
             <X className="w-5 h-5" />
           </button>
         )}
+       
+
+<div
+  role="note"
+  aria-label={t("nav.info")}
+  tabIndex={0}
+  className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300"
+>
+  <ShieldCheck
+    aria-hidden="true"
+    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
+  />
+  <span>{t("nav.info")}</span>
+</div>
+
+
 
         <h3 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
-          {requires2FA ? "Two-Factor Authentication" : "Sign in"}
+          {requires2FA ? t("auth.two_factor_title") : t("auth.sign_in")}
         </h3>
 
         {err && (
@@ -197,8 +215,8 @@ export default function Login({ isModal, onClose }: Props) {
           <form onSubmit={onVerify2FA} className="space-y-4">
             <p className="text-sm text-center text-gray-500 mb-4">
               {isBackupMode
-                ? "Enter one of your 8-character backup codes."
-                : "Enter the 6-digit code from your authenticator app."}
+                ? t("auth.two_factor_enter_backup")
+                : t("auth.two_factor_enter_app")}
             </p>
 
             <div className="flex justify-center mb-4 text-blue-600">
@@ -220,7 +238,7 @@ export default function Login({ isModal, onClose }: Props) {
               disabled={loading}
               className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
             >
-              {loading ? "Verifying..." : "Verify Code"}
+              {loading ? t("auth.verifying") : t("auth.verify_code")}
             </button>
 
             <button
@@ -233,8 +251,8 @@ export default function Login({ isModal, onClose }: Props) {
               className="w-full text-sm text-blue-600 dark:text-blue-400 hover:underline pt-2"
             >
               {isBackupMode
-                ? "Use Authenticator App instead"
-                : "Lost your device? Use a backup code"}
+                ? t("auth.use_authenticator")
+                : t("auth.use_backup_code")}
             </button>
 
             <button
@@ -247,7 +265,7 @@ export default function Login({ isModal, onClose }: Props) {
               }}
               className="w-full text-xs text-gray-500 hover:underline"
             >
-              ← Back to sign in
+              {t("auth.back_to_sign_in_link")}
             </button>
           </form>
         ) : (
@@ -255,7 +273,7 @@ export default function Login({ isModal, onClose }: Props) {
             <form onSubmit={onSubmit} className="space-y-4">
               <label className="block">
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Email
+                  {t("auth.email")}
                 </span>
                 <div className="relative mt-1">
                   <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -271,7 +289,7 @@ export default function Login({ isModal, onClose }: Props) {
 
               <label className="block">
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Password
+                  {t("auth.password")}
                 </span>
                 <div className="relative mt-1">
                   <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -286,7 +304,7 @@ export default function Login({ isModal, onClose }: Props) {
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                    title={showPassword ? "Hide password" : "Show password"}
+                    title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
                   >
                     {showPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -302,7 +320,7 @@ export default function Login({ isModal, onClose }: Props) {
                   to="/forgot-password"
                   className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  Forgot password?
+                  {t("auth.forgot_password")}
                 </Link>
               </div>
 
@@ -311,7 +329,7 @@ export default function Login({ isModal, onClose }: Props) {
                 disabled={loading}
                 className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
               >
-                {loading ? "Signing in..." : "Sign in"}
+                {loading ? t("auth.signing_in") : t("auth.sign_in")}
               </button>
             </form>
 
@@ -320,14 +338,14 @@ export default function Login({ isModal, onClose }: Props) {
                 <div className="w-full border-t border-gray-200 dark:border-gray-800"></div>
               </div>
               <span className="relative bg-white dark:bg-gray-900 px-3 text-xs uppercase text-gray-400 dark:text-gray-500 font-medium transition-colors">
-                Or continue with
+                {t("auth.or_continue_with")}
               </span>
             </div>
 
             <div className="flex flex-col items-center gap-3 w-full">
               <GoogleLogin
                 onSuccess={onGoogleSuccess}
-                onError={() => setErr("Google sign-in was cancelled or failed")}
+                onError={() => setErr(t("auth.google_cancelled"))}
                 text="signin_with"
                 theme="outline"
                 shape="rectangular"
@@ -338,7 +356,7 @@ export default function Login({ isModal, onClose }: Props) {
             </div>
 
             <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
-              New customer?{" "}
+              {t("auth.new_customer")}{" "}
               {isModal ? (
                 <button
                   onClick={() => {
@@ -348,11 +366,11 @@ export default function Login({ isModal, onClose }: Props) {
                   }}
                   className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
                 >
-                  Create account
+                  {t("auth.create_account")}
                 </button>
               ) : (
                 <Link to="/register" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
-                  Create account
+                  {t("auth.create_account")}
                 </Link>
               )}
             </p>

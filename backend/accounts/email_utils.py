@@ -162,6 +162,6 @@ def send_otp_email(
 
         raise OTPDeliveryError(
             "gmail_generic",
-            "Could not send the reset email. Please try again in a moment.",
+            "Could not send the  email. Please try again in a moment.check your connection",
             f"Gmail API error: {e}",
         )

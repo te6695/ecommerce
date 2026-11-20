@@ -4,6 +4,7 @@ import { useCart } from "../hooks/useCart";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
 import { ImageOff, Star, Check, Loader2 } from "lucide-react";
+import { t } from "i18next";
 
 export default function ProductCard({
   product,
@@ -120,7 +121,7 @@ export default function ProductCard({
             {product.discount_price ? (
               <>
                 <span className="font-bold text-blue-600">
-                  {Number(product.current_price).toFixed(2)} ETB
+                  {Number(product.current_price).toFixed(2)} {t("common.etb")}
                 </span>
                 <span className="text-xs line-through text-gray-400 ml-2">
                   {Number(product.price).toFixed(2)}
@@ -128,7 +129,7 @@ export default function ProductCard({
               </>
             ) : (
               <span className="font-bold text-blue-600">
-                {Number(product.current_price).toFixed(2)} ETB
+                {Number(product.current_price).toFixed(2)}{t("common.etb")}
               </span>
             )}
           </div>
@@ -149,7 +150,7 @@ export default function ProductCard({
               "Soon"
             ) : added ? (
               <>
-                <Check className="w-3 h-3" /> Added
+                <Check className="w-3 h-3" /> {t("product.added")}
               </>
             ) : loading ? (
               <Loader2 className="w-3 h-3 animate-spin" />

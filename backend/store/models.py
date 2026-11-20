@@ -10,6 +10,9 @@ import requests
 from io import BytesIO
 
 
+# ============================================================
+# CATEGORY
+# ============================================================
 class Category(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120, unique=True)
@@ -29,6 +32,9 @@ class Category(models.Model):
         return self.name
 
 
+# ============================================================
+# PRODUCT
+# ============================================================
 class Product(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=200)
@@ -55,11 +61,11 @@ class Product(models.Model):
         max_length=255, blank=True,
         help_text="Comma-separated keywords for search.",
     )
-    
-    # --- NEW FIELD FOR IMAGE SEARCH ---
+
+    # --- visual search hash ---
     image_hash = models.CharField(
-        max_length=64, blank=True, null=True, db_index=True, 
-        help_text="Perceptual hash for visual search"
+        max_length=64, blank=True, null=True, db_index=True,
+        help_text="Perceptual hash for visual search",
     )
 
     is_active = models.BooleanField(default=True)
@@ -84,39 +90,50 @@ class Product(models.Model):
             "count": agg["count"] or 0,
         }
 
+    @property
+    def total_image_stock(self):
+        """Aggregate stock across all per-color images (used by manager table)."""
+        return sum(img.stock for img in self.images.all())
+
     def generate_image_hash(self):
-        """Finds the primary image and calculates its visual fingerprint."""
+        """
+        Uses the primary image (falls back to first image / media) to compute
+        a perceptual hash for visual search. Same preprocessing as the search
+        endpoint so hashes are comparable.
+        """
         media = self.media.filter(media_type="image", is_primary=True).first()
         img_field = media.file if media else None
-        
+
         if not img_field:
             img = self.images.filter(is_primary=True).first() or self.images.first()
             img_field = img.image if img else None
 
-        if img_field:
-            try:
-                # Check if the file is hosted on a CDN (like Cloudinary)
-                if hasattr(img_field, 'url') and str(img_field.url).startswith('http'):
-                    # Download the image into memory
-                    response = requests.get(img_field.url, timeout=10)
-                    response.raise_for_status()
-                    img = Image.open(BytesIO(response.content))
-                else:
-                    # Local file
-                    with img_field.open('rb') as f:
-                        img = Image.open(f)
-                
-                # Calculate hash
-                hash_val = str(imagehash.phash(img))
-                
-                if self.image_hash != hash_val:
-                    Product.objects.filter(pk=self.pk).update(image_hash=hash_val)
-                    self.image_hash = hash_val
-                    print(f"Successfully hashed {self.name}: {hash_val}")
-            except Exception as e:
-                print(f"Failed to hash image for {self.name}: {e}")
+        if not img_field:
+            print(f"No image for {self.name}; cannot hash.")
+            return
+
+        try:
+            if hasattr(img_field, "url") and str(img_field.url).startswith("http"):
+                response = requests.get(img_field.url, timeout=10)
+                response.raise_for_status()
+                img = Image.open(BytesIO(response.content)).convert("RGB")
+            else:
+                with img_field.open("rb") as f:
+                    img = Image.open(f).convert("RGB")
+
+            hash_val = str(imagehash.phash(img))
+
+            if self.image_hash != hash_val:
+                Product.objects.filter(pk=self.pk).update(image_hash=hash_val)
+                self.image_hash = hash_val
+                print(f"Hashed {self.name}: {hash_val}")
+        except Exception as e:
+            print(f"Failed to hash image for {self.name}: {e}")
 
 
+# ============================================================
+# PRODUCT IMAGE — ONE IMAGE = ONE COLOR/SIZE OPTION WITH OWN STOCK
+# ============================================================
 class ProductImage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(
@@ -127,53 +144,90 @@ class ProductImage(models.Model):
     is_primary = models.BooleanField(default=False)
     order = models.PositiveIntegerField(default=0)
 
+    # --- per-color / per-size data ---
+    color = models.CharField(max_length=60, blank=True, default="")
+    color_hex = models.CharField(max_length=7, blank=True, default="")
+    size = models.CharField(max_length=40, blank=True, default="")
+    sku = models.CharField(max_length=120, blank=True, default="")
+    stock = models.PositiveIntegerField(default=0)
+    reorder_level = models.PositiveIntegerField(default=5)
+
     class Meta:
         ordering = ["-is_primary", "order", "id"]
 
+    def __str__(self):
+        label = " / ".join(p for p in (self.color, self.size) if p) or "default"
+        return f"{self.product.name} — {label}"
+
+    @property
+    def is_low(self):
+        """True only when stock is positive but at/below reorder level."""
+        return 0 < self.stock <= self.reorder_level
+
+    @property
+    def availability(self):
+        if self.stock == 0:
+            return "out"
+        if self.stock <= self.reorder_level:
+            return "low"
+        return "in"
 
 class ProductMedia(models.Model):
     """Extra gallery media: front/back overlay images and video previews."""
-    MEDIA_TYPES = [
-        ("image", "Image"),
-        ("video", "Video"),
-    ]
+    MEDIA_TYPES = [("image", "Image"), ("video", "Video")]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="media"
     )
-    variant = models.ForeignKey(
-        "ProductVariant", on_delete=models.SET_NULL, null=True, blank=True,
-        related_name="media",
+    # NEW: Link this media (e.g. overlay) to a specific color image
+    image = models.ForeignKey(
+        ProductImage, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="media_overlays",
+        help_text="If set, this overlay only shows for this specific color image."
     )
     media_type = models.CharField(max_length=10, choices=MEDIA_TYPES, default="image")
     file = models.FileField(upload_to="product_media/")
     alt_text = models.CharField(max_length=200, blank=True)
-    is_overlay = models.BooleanField(
-        default=False,
-        help_text="Show as small overlay on top of the main image (e.g. back view).",
-    )
-    overlay_x = models.FloatField(default=0.82, help_text="0..1 from left")
-    overlay_y = models.FloatField(default=0.08, help_text="0..1 from top")
-    overlay_width = models.FloatField(default=0.16, help_text="0..1 of container width")
+    is_overlay = models.BooleanField(default=False)
+    overlay_x = models.FloatField(default=0.82)
+    overlay_y = models.FloatField(default=0.08)
+    overlay_width = models.FloatField(default=0.16)
     is_primary = models.BooleanField(default=False)
     order = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["-is_primary", "order", "id"]
 
+# ============================================================
+# IMAGE HASH SIGNAL — only regenerate when the actual image changed
+# ============================================================
 @receiver(post_save, sender=ProductImage)
 @receiver(post_save, sender=ProductMedia)
 def update_product_image_hash(sender, instance, **kwargs):
-    """Triggers when an image is uploaded or updated."""
-    # Only recalculate if an image file exists and it's marked primary
-    if instance.product and (getattr(instance, 'is_primary', False) or sender == ProductImage):
+    """
+    Recalculate the product's perceptual hash only when the image file or
+    primary flag changes — not on stock/color/reorder edits.
+    """
+    update_fields = kwargs.get("update_fields")
+
+    # Skip if the update didn't touch the image or primary flag
+    if update_fields is not None:
+        if "image" not in update_fields and "is_primary" not in update_fields:
+            return
+
+    if instance.product and (
+        getattr(instance, "is_primary", False) or sender == ProductImage
+    ):
         instance.product.generate_image_hash()
 
 
-
+# ============================================================
+# INVENTORY — FALLBACK STOCK FOR PRODUCTS WITHOUT COLOR IMAGES
+# ============================================================
 class Inventory(models.Model):
     """
-    Stock is 1:1 with Product. Auto-updated later by order signals.
+    Fallback stock for a product that has no per-color images.
+    Products with color images keep their stock on ProductImage rows.
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.OneToOneField(
@@ -188,9 +242,12 @@ class Inventory(models.Model):
 
     @property
     def is_low(self):
-        return self.stock <= self.reorder_level
+        return 0 < self.stock <= self.reorder_level
 
 
+# ============================================================
+# REVIEW
+# ============================================================
 class Review(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(
@@ -207,13 +264,16 @@ class Review(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("product", "user")   # one review per user per product
+        unique_together = ("product", "user")
         ordering = ["-created_at"]
 
     def __str__(self):
         return f"{self.product.name} — {self.rating}★ by {self.user.email}"
 
 
+# ============================================================
+# CART
+# ============================================================
 class Cart(models.Model):
     """One cart per user. Guests use localStorage only."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -229,17 +289,36 @@ class CartItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    # which color/size image was selected (NULL → fall back to product inventory)
+    image = models.ForeignKey(
+        ProductImage, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="cart_items",
+    )
     quantity = models.PositiveIntegerField(default=1)
     added_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("cart", "product")
+        unique_together = ("cart", "product", "image")
+
+    @property
+    def unit_price(self):
+        return self.product.current_price
 
     @property
     def subtotal(self):
-        return self.product.current_price * self.quantity
+        return self.unit_price * self.quantity
+
+    @property
+    def stock(self):
+        if self.image:
+            return self.image.stock
+        inv = getattr(self.product, "inventory", None)
+        return inv.stock if inv else 0
 
 
+# ============================================================
+# ORDER
+# ============================================================
 class Order(models.Model):
     STATUS_CHOICES = [
         ("pending", "Pending payment"),
@@ -280,10 +359,9 @@ class Order(models.Model):
     delivered_at = models.DateTimeField(null=True, blank=True)
     confirmed_by_customer = models.BooleanField(default=False)
 
-    # Warranty expiry (set when delivered_at is set)
+    # Warranty expiry
     warranty_expires_at = models.DateTimeField(null=True, blank=True)
 
-    # Delivery condition (customer picks at confirmation)
     delivery_condition = models.CharField(
         max_length=20,
         choices=[
@@ -303,16 +381,15 @@ class Order(models.Model):
 
     @property
     def warranty_hours(self):
-        """Compute warranty duration based on categories in the order."""
-        # If any product belongs to an "electronics" category → 1 week
+        """Electronics category → 1 week; everything else → 24 hours."""
         categories = {
             item.product.category.slug
             for item in self.items.select_related("product__category")
             if item.product and item.product.category
         }
         if "electronics" in categories:
-            return 24 * 7   # 7 days
-        return 24           # 24 hours
+            return 24 * 7
+        return 24
 
     class Meta:
         ordering = ["-created_at"]
@@ -322,7 +399,16 @@ class OrderItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True)
-    # snapshot at purchase time
+
+    # snapshot of the color/size that was actually purchased
+    image = models.ForeignKey(
+        ProductImage, on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    product_image_url = models.URLField(blank=True, default="")
+    color = models.CharField(max_length=60, blank=True, default="")
+    color_hex = models.CharField(max_length=7, blank=True, default="")
+    size = models.CharField(max_length=40, blank=True, default="")
+
     product_name = models.CharField(max_length=200)
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
     quantity = models.PositiveIntegerField(default=1)
@@ -332,30 +418,43 @@ class OrderItem(models.Model):
         return self.unit_price * self.quantity
 
 
+# ============================================================
+# REFUND
+# ============================================================
 class Refund(models.Model):
     STATUS_CHOICES = [
         ("requested", "Requested"),
         ("approved", "Approved"),
         ("rejected", "Rejected"),
-        ("paid", "Paid"),
+        ("paid", "Resolved / Paid"), # Changed label for clarity
     ]
-    # Customer must choose one of these
     REASON_TYPE_CHOICES = [
         ("unfunctional", "Product is unfunctional / does not work"),
         ("wrong_item", "Product ordered is not what was delivered"),
+        ("damaged", "Product arrived damaged"),
+    ]
+    RESOLUTION_CHOICES = [
+        ("refund_amount", "Money Refund"),
+        ("replacement", "Product Replacement"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="refunds")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    
     reason = models.TextField()
     reason_type = models.CharField(
         max_length=30, choices=REASON_TYPE_CHOICES, default="unfunctional"
     )
+    resolution_type = models.CharField(
+        max_length=20, choices=RESOLUTION_CHOICES, default="refund_amount"
+    )
+    
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="requested")
     review_note = models.TextField(blank=True)
     proof_image = models.ImageField(upload_to="refunds/", null=True, blank=True)
+    
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -365,12 +464,32 @@ class Refund(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
 
+    # --- MONEY REFUND FIELDS ---
+    payment_reference = models.CharField(max_length=150, blank=True, default="", help_text="Bank/Telebirr Tx ID")
+    payment_proof = models.ImageField(upload_to="refund_proofs/", null=True, blank=True, help_text="Screenshot of transfer")
+    customer_confirmed = models.BooleanField(default=False, help_text="Customer confirmed they received the money")
+    customer_confirmed_at = models.DateTimeField(null=True, blank=True)
 
+    # --- REPLACEMENT FIELDS ---
+    replacement_tracking_no = models.CharField(max_length=150, blank=True, default="")
+    replacement_dispatched_at = models.DateTimeField(null=True, blank=True)
+    replacement_condition = models.CharField(
+        max_length=20,
+        choices=[("ok", "Received OK"), ("damaged", "Damaged again")],
+        blank=True,
+        default=""
+    )
+    customer_confirmed_replacement = models.BooleanField(default=False)
+    customer_confirmed_replacement_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Refund #{str(self.id)[:8]} - {self.get_resolution_type_display()}"    
+
+
+# ============================================================
+# CHAT
+# ============================================================
 class ChatThread(models.Model):
-    """
-    One chat per refund request. A customer opens it when they submit a refund.
-    An order_manager claims it (or is auto-assigned) to respond.
-    """
     STATUS_CHOICES = [
         ("queued", "Queued — waiting for a manager"),
         ("active", "Active — manager assigned"),
@@ -399,7 +518,7 @@ class ChatThread(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["created_at"]  # FIFO queue
+        ordering = ["created_at"]
 
 
 class ChatMessage(models.Model):
@@ -411,46 +530,25 @@ class ChatMessage(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
     )
     text = models.TextField(blank=True)
-    image = models.ImageField(
-        upload_to="chat_images/", null=True, blank=True
-    )
+    image = models.ImageField(upload_to="chat_images/", null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    is_read = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["created_at"]
+
+
+# ============================================================
+# PRODUCT VIEW (browsing history)
+# ============================================================
 class ProductView(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="product_views")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="product_views",
+    )
     product = models.ForeignKey(Product, on_delete=models.CASCADE)
     viewed_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-viewed_at"]
-class ProductVariant(models.Model):
-    """A specific color/size combination of a product with its own stock."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    product = models.ForeignKey(
-        Product, on_delete=models.CASCADE, related_name="variants"
-    )
-    color = models.CharField(max_length=60, blank=True)
-    color_hex = models.CharField(max_length=7, blank=True, default="")
-    size = models.CharField(max_length=40, blank=True)
-    sku = models.CharField(max_length=120, blank=True)
-    price_override = models.DecimalField(
-        max_digits=10, decimal_places=2, null=True, blank=True,
-        validators=[MinValueValidator(0)],
-    )
-    stock = models.PositiveIntegerField(default=0)
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["color", "size"]
-        unique_together = ("product", "color", "size")
-
-    def __str__(self):
-        parts = [self.color, self.size]
-        label = " / ".join(p for p in parts if p) or "default"
-        return f"{self.product.name} — {label}"
-
-

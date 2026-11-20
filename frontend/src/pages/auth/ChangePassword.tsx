@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   Lock,
   AlertCircle,
@@ -12,6 +13,7 @@ import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
 export default function ChangePassword() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { user, refreshMe, logout } = useAuth();
 
@@ -33,11 +35,11 @@ export default function ChangePassword() {
     setSuccess("");
 
     if (newPassword !== confirmPassword) {
-      setErr("New passwords do not match.");
+      setErr(t("change_password.new_passwords_dont_match"));
       return;
     }
     if (newPassword.length < 6) {
-      setErr("New password must be at least 6 characters.");
+      setErr(t("change_password.password_too_short"));
       return;
     }
 
@@ -50,7 +52,7 @@ export default function ChangePassword() {
 
       await refreshMe();
 
-      setSuccess("Password changed. Redirecting…");
+      setSuccess(t("change_password.changed_redirecting"));
 
       setTimeout(() => {
         if (!user) {
@@ -67,7 +69,7 @@ export default function ChangePassword() {
         d?.error ||
           d?.old_password?.[0] ||
           d?.new_password?.[0] ||
-          "Could not change password."
+          t("change_password.could_not_change")
       );
     } finally {
       setSaving(false);
@@ -79,13 +81,13 @@ export default function ChangePassword() {
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4">
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm text-center">
           <p className="text-gray-600 dark:text-gray-400 text-sm mb-4">
-            You need to sign in first.
+            {t("auth.need_sign_in")}
           </p>
           <button
             onClick={() => navigate("/login")}
             className="bg-blue-600 text-white px-4 py-2 rounded text-sm font-medium hover:bg-blue-700"
           >
-            Go to login
+            {t("auth.go_to_login")}
           </button>
         </div>
       </div>
@@ -96,10 +98,10 @@ export default function ChangePassword() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm w-full max-w-sm transition-colors">
         <h4 className="text-2xl font-bold mb-2 text-center text-gray-800 dark:text-gray-100">
-          Change password
+          {t("change_password.title")}
         </h4>
         <p className="text-xs text-center text-gray-500 dark:text-gray-400 mb-6">
-          Your admin requires you to set a new password before continuing.
+          {t("change_password.admin_required")}
         </p>
 
         {err && (
@@ -115,14 +117,14 @@ export default function ChangePassword() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <PasswordField
-            label="Current password"
+            label={t("change_password.current_password")}
             value={oldPassword}
             onChange={setOldPassword}
             show={showOld}
             onToggle={() => setShowOld((v) => !v)}
           />
           <PasswordField
-            label="New password"
+            label={t("change_password.new_password")}
             value={newPassword}
             onChange={setNewPassword}
             show={showNew}
@@ -130,7 +132,7 @@ export default function ChangePassword() {
             minLength={6}
           />
           <PasswordField
-            label="Confirm new password"
+            label={t("change_password.confirm_new_password")}
             value={confirmPassword}
             onChange={setConfirmPassword}
             show={showConfirm}
@@ -145,10 +147,10 @@ export default function ChangePassword() {
           >
             {saving ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" /> Updating…
+                <Loader2 className="w-4 h-4 animate-spin" /> {t("change_password.updating")}
               </>
             ) : (
-              "Update password"
+              t("change_password.update_password")
             )}
           </button>
         </form>
@@ -160,7 +162,7 @@ export default function ChangePassword() {
           }}
           className="block mx-auto mt-4 text-xs text-gray-500 dark:text-gray-400 hover:underline"
         >
-          Sign out instead
+          {t("change_password.sign_out_instead")}
         </button>
       </div>
     </div>
@@ -185,6 +187,7 @@ function PasswordField({
   onToggle: () => void;
   minLength?: number;
 }) {
+  const { t } = useTranslation();
   return (
     <label className="block">
       <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -204,8 +207,8 @@ function PasswordField({
           type="button"
           onClick={onToggle}
           className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-          title={show ? "Hide password" : "Show password"}
-          aria-label={show ? "Hide password" : "Show password"}
+          title={show ? t("auth.hide_password") : t("auth.show_password")}
+          aria-label={show ? t("auth.hide_password") : t("auth.show_password")}
         >
           {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>

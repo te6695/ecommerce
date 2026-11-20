@@ -2,38 +2,43 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    # public read
+    # ── public read ──────────────────────────────────────────
     path("categories/", views.CategoryListView.as_view()),
     path("products/", views.ProductListView.as_view()),
     path("products/search-by-image/", views.SearchByImageAPIView.as_view(), name="search-by-image"),
 
-    # admin: categories (write)
+    # ── admin: categories (write) ────────────────────────────
     path("categories/create/", views.CategoryCreateView.as_view()),
     path("categories/<uuid:pk>/", views.CategoryDetailView.as_view()),
 
-    # admin: products (write)
+    # ── admin: products (write) ──────────────────────────────
     path("products/create/", views.ProductCreateView.as_view()),
-    path("products/manage/<uuid:pk>/images/<uuid:image_id>/", views.ProductImageDeleteView.as_view()),
-    path("products/manage/<uuid:pk>/images/", views.ProductImageUploadView.as_view()),
     path("products/manage/<uuid:pk>/", views.ProductWriteDetailView.as_view()),
-    path("products/manage/<uuid:pk>/variants/", views.ProductVariantWriteView.as_view()),
-    path("products/manage/<uuid:pk>/variants/<uuid:variant_id>/", views.ProductVariantWriteView.as_view()),
+
+    # per-color images (upload + patch + delete in one view)
+    path("products/manage/<uuid:pk>/images/", views.ProductImageUploadView.as_view()),
+    path("products/manage/<uuid:pk>/images/<uuid:image_id>/", views.ProductImageUpdateView.as_view()),
+
+    # overlay images / video previews
     path("products/manage/<uuid:pk>/media/", views.ProductMediaUploadView.as_view()),
     path("products/manage/<uuid:pk>/media/<uuid:media_id>/", views.ProductMediaDeleteView.as_view()),
-    # admin: inventory
+
+    # ── admin: inventory (fallback stock + aggregate) ────────
     path("inventory/", views.InventoryListView.as_view()),
     path("inventory/<uuid:pk>/", views.InventoryUpdateView.as_view()),
 
-    # public detail
+    # ── reviews ──────────────────────────────────────────────
     path("products/<slug:slug>/reviews/", views.ReviewCreateView.as_view()),
+
+    # ── public product detail ────────────────────────────────
     path("products/<slug:slug>/", views.ProductDetailView.as_view()),
 
-    # cart
+    # ── cart ─────────────────────────────────────────────────
     path("cart/", views.CartView.as_view()),
     path("cart/add/", views.CartItemAddView.as_view()),
     path("cart/item/<uuid:item_id>/", views.CartItemUpdateView.as_view()),
 
-    # customer: orders
+    # ── customer: orders ─────────────────────────────────────
     path("orders/create/", views.OrderCreateView.as_view()),
     path("orders/my/", views.MyOrdersView.as_view()),
     path("orders/<uuid:pk>/", views.OrderDetailView.as_view()),            # GET + DELETE
@@ -41,30 +46,34 @@ urlpatterns = [
     path("orders/<uuid:pk>/refund/", views.OrderRefundRequestView.as_view()),
     path("orders/<uuid:pk>/confirm-delivery/", views.OrderConfirmDeliveryView.as_view()),
 
-    # payments
+    # ── payments ─────────────────────────────────────────────
     path("payments/verify/", views.ChapaVerifyView.as_view()),
 
-    # order manager: orders (read-only)
+    # ── order manager: orders (read-only) ────────────────────
     path("manage/orders/", views.AdminOrderListView.as_view()),
     path("manage/orders/<uuid:pk>/status/", views.AdminOrderUpdateStatusView.as_view()),
 
-    # order manager: shipping monitoring (read-only)
+    # ── order manager: shipping monitoring (read-only) ───────
     path("manage/shipping/review/", views.AdminShippingReviewView.as_view()),
     path("manage/shipping/ensure/", views.AdminShippingEnsureView.as_view()),
 
-    # order manager: refunds
+    # ── order manager: refunds ───────────────────────────────
     path("manage/refunds/", views.AdminRefundListView.as_view()),
     path("manage/refunds/<uuid:pk>/review/", views.AdminRefundReviewView.as_view()),
 
-    # chat
+    # ── chat ─────────────────────────────────────────────────
     path("refunds/<uuid:refund_id>/chat/", views.RefundChatView.as_view()),
+    path("refunds/<uuid:refund_id>/chat/close/", views.RefundChatCloseView.as_view()),
+    path("refunds/<uuid:refund_id>/chat/reopen/", views.RefundChatReopenView.as_view()),
     path("manage/chats/", views.ManagerChatQueueView.as_view()),
     path("manage/chats/<uuid:thread_id>/", views.ManagerChatDetailView.as_view()),
-    path(
-    "refunds/<uuid:refund_id>/chat/close/",views.RefundChatCloseView.as_view()),
-    path("refunds/<uuid:refund_id>/chat/reopen/",views.RefundChatReopenView.as_view()),
-    # recommendation
+    path("refunds/<uuid:refund_id>/confirm-receipt/", views.CustomerConfirmRefundView.as_view()),
+ 
+    path("chats/unread-count/", views.CustomerChatUnreadCountView.as_view()),
+    path("manage/chats/unread-count/", views.ManagerChatUnreadCountView.as_view()),
+
+    # ── AI / recommendation ──────────────────────────────────
     path("recommendations/", views.RecommendationProxyView.as_view()),
     path("orders/by-user/", views.OrdersByUserView.as_view()),
-    path("ai/user-data/", views.AIUserDataView.as_view())
+    path("ai/user-data/", views.AIUserDataView.as_view()),
 ]

@@ -50,20 +50,20 @@ export default function CheckoutPage() {
 
   return (
     <div className="p-4 max-w-4xl mx-auto">
-      <h1 className="text-xl font-bold mb-4">{t("checkout.title")}</h1>
+      <h4 className="text-xl font-bold mb-4">{t("checkout.title")}</h4>
 
       <div className="grid grid-cols-1 md:grid-cols-[1fr_300px] gap-5">
         <form onSubmit={submit} className="space-y-3">
           {err && <p className="text-red-600 text-xs bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2">{err}</p>}
-          
+
           <Field label={t("checkout.full_name")} value={form.full_name} onChange={(v) => setForm({ ...form, full_name: v })} required />
           <Field label={t("checkout.phone")} value={form.phone} onChange={(v) => setForm({ ...form, phone: v })} required />
-          
+
           <label className="block">
             <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{t("checkout.shipping_address")}</span>
             <textarea required rows={2} value={form.shipping_address} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-700 outline-none focus:ring-1 focus:ring-blue-500" />
           </label>
-          
+
           <label className="block">
             <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{t("checkout.note")}</span>
             <textarea rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-gray-800 dark:border-gray-700 outline-none focus:ring-1 focus:ring-blue-500" />
@@ -80,13 +80,13 @@ export default function CheckoutPage() {
             {cart.items.map((it: any) => (
               <div key={it.id} className="flex justify-between text-xs">
                 <span className="truncate pr-2 text-gray-600 dark:text-gray-400">{it.product_name} × {it.quantity}</span>
-                <span className="font-medium shrink-0">{it.subtotal} ETB</span>
+                <span className="font-medium shrink-0">{it.subtotal} {t("common.etb")}</span>
               </div>
             ))}
           </div>
           <div className="border-t pt-3 flex justify-between font-bold text-sm">
             <span>{t("checkout.total")}</span>
-            <span>{cart.total} ETB</span>
+            <span>{cart.total} {t("common.etb")}</span>
           </div>
         </aside>
       </div>

@@ -98,7 +98,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     full_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=20, blank=True)
     location = models.CharField(max_length=200, blank=True)
-
+    
+    pending_email = models.EmailField(blank=True, null=True)
     # OAuth
     google_id = models.CharField(max_length=100, blank=True, null=True, unique=True)
     is_google_user = models.BooleanField(default=False)
@@ -319,6 +320,7 @@ class PasswordResetOTP(models.Model):
     PURPOSE_CHOICES = [
         ("password_reset", "Password Reset"),
         ("email_verify", "Email Verification"),
+        ("email_change", "Email Change Confirmation"),
     ]
 
     user = models.ForeignKey(
@@ -349,3 +351,86 @@ class PasswordResetOTP(models.Model):
             f"OTP[{self.purpose}] for {self.user.email} "
             f"({'used' if self.is_used else 'active'})"
         )
+class Notification(models.Model):
+    TYPE_CHOICES = [
+        # Customer
+        ("payment_success", "Payment Successful"),
+        ("payment_failed", "Payment Failed"),
+        ("abandoned_cart", "Abandoned Cart"),
+        ("refund_deadline", "Refund Deadline"),
+        ("price_discount", "Price Discount"),
+
+        # Staff
+        ("refund_request", "Refund Request"),
+        ("delivery_verification_overdue", "Delivery Verification Overdue"),
+        ("chat_queue", "Chat Queue"),
+        ("low_stock", "Low Stock"),
+        ("frequent_purchase", "Frequently Purchased Product"),
+
+        # Existing/general
+        ("order", "Order"),
+        ("payment", "Payment"),
+        ("shipping", "Shipping"),
+        ("delivery", "Delivery"),
+        ("checkout_dropoff", "Checkout Drop-off"),
+        ("browse_abandonment", "Browse Abandonment"),
+        ("back_in_stock", "Back in Stock"),
+        ("promotion", "Promotion"),
+        ("new_product", "New Product"),
+        ("review", "Review"),
+        ("welcome", "Welcome"),
+        ("win_back", "Win Back"),
+        ("refund", "Refund"),
+        ("chat", "Chat"),
+    ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+
+    notification_type = models.CharField(
+        max_length=40,
+        choices=TYPE_CHOICES,
+    )
+
+    title = models.CharField(max_length=255)
+    message = models.TextField()
+
+    link = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+    )
+
+    dedupe_key = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        db_index=True,
+    )
+
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
+    )
+
+    is_read = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "is_read", "-created_at"]
+            ),
+            models.Index(
+                fields=["notification_type", "-created_at"]
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user.email} - {self.title}"

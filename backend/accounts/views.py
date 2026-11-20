@@ -34,6 +34,7 @@ from store.models import Order
 from .models import (
     Role, UserPermission, PermissionCatalog,
     PasswordResetOTP, AccountAppeal,
+    Notification,
 )
 from .permissions import HasPermCode
 from .serializers import (
@@ -110,7 +111,7 @@ class Setup2FAView(APIView):
         totp = pyotp.TOTP(secret)
         provisioning_uri = totp.provisioning_uri(
             name=user.email,
-            issuer_name="AI Store",
+            issuer_name="Store",
         )
 
         img = qrcode.make(provisioning_uri)
@@ -230,6 +231,21 @@ class CustomerSignupView(APIView):
         s = CustomerSignupSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         user = s.save()
+
+        Notification.objects.create(
+            user=user,
+            notification_type="account",
+            title="Welcome to our Store",
+            message=(
+                "Your account has been created successfully. "
+                "you can start shopping."
+            ),
+            link="/",
+            metadata={
+                "event": "customer_registered",
+            },
+        )
+
         return Response(
             {
                 "message": "Verification code sent to your email.",
@@ -272,8 +288,9 @@ class LoginView(APIView):
         if not user.is_active:
             return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
-        # ---- NEW: email verification gate ----
-        if not user.is_email_verified:
+        is_admin = user.is_superuser or (user.role and user.role.name == "admin")
+        
+        if not user.is_email_verified and not is_admin:
             return Response(
                 {
                     "error": "Please verify your email first.",
@@ -387,7 +404,152 @@ class MeView(APIView):
         data["locked_fields"] = ["phone", "location"] if has_active else []
         return Response(data)
 
+# ============================================================
+# NOTIFICATIONS
+# ============================================================
 
+class NotificationListView(APIView):
+    """
+    Returns the authenticated user's notifications.
+
+    GET /auth/notifications/
+
+    Optional:
+        ?unread=true
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        qs = Notification.objects.filter(
+            user=request.user
+        ).order_by("-created_at")
+
+        unread_only = request.query_params.get("unread")
+
+        if unread_only == "true":
+            qs = qs.filter(is_read=False)
+
+        notifications = []
+
+        for notification in qs[:100]:
+            notifications.append({
+                "id": str(notification.id),
+                "notification_type": notification.notification_type,
+                "title": notification.title,
+                "message": notification.message,
+                "link": notification.link,
+                "metadata": notification.metadata or {},
+                "is_read": notification.is_read,
+                "created_at": notification.created_at,
+                "read_at": notification.read_at,
+            })
+
+        unread_count = Notification.objects.filter(
+            user=request.user,
+            is_read=False,
+        ).count()
+
+        return Response({
+            "notifications": notifications,
+            "unread_count": unread_count,
+        })
+
+
+class NotificationMarkReadView(APIView):
+    """
+    Marks one notification as read.
+
+    POST /auth/notifications/<notification_id>/read/
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, notification_id):
+        notification = get_object_or_404(
+            Notification,
+            id=notification_id,
+            user=request.user,
+        )
+
+        if not notification.is_read:
+            notification.is_read = True
+            notification.read_at = timezone.now()
+            notification.save(
+                update_fields=["is_read", "read_at"]
+            )
+
+        return Response({
+            "message": "Notification marked as read.",
+            "id": str(notification.id),
+            "is_read": True,
+        })
+
+
+class NotificationMarkAllReadView(APIView):
+    """
+    Marks all notifications belonging to the current user as read.
+
+    POST /auth/notifications/read-all/
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        now = timezone.now()
+
+        updated = Notification.objects.filter(
+            user=request.user,
+            is_read=False,
+        ).update(
+            is_read=True,
+            read_at=now,
+        )
+
+        return Response({
+            "message": "All notifications marked as read.",
+            "updated": updated,
+        })
+
+
+class NotificationUnreadCountView(APIView):
+    """
+    Returns only the unread notification count.
+
+    GET /auth/notifications/unread-count/
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        count = Notification.objects.filter(
+            user=request.user,
+            is_read=False,
+        ).count()
+
+        return Response({
+            "unread_count": count,
+        })
+class NotificationDeleteView(APIView):
+    """
+    Deletes one notification belonging to the current user.
+
+    DELETE /auth/notifications/<notification_id>/delete/
+    """
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, notification_id):
+        notification = get_object_or_404(
+            Notification,
+            id=notification_id,
+            user=request.user,
+        )
+
+        notification.delete()
+
+        return Response(
+            {
+                "message": "Notification deleted.",
+                "id": str(notification_id),
+            },
+            status=status.HTTP_204_NO_CONTENT,
+        )
 class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -894,18 +1056,22 @@ class GenerateTelegramLinkView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        code = secrets.token_hex(8)
-        request.user.telegram_link_code = code
-        request.user.save(update_fields=["telegram_link_code"]) 
-        
-        # Make sure this matches your exact bot username
-        bot_username = "dbuis_bot" 
-        link = f"https://t.me/{bot_username}?start={code}"
-        
-        print(f" Generated Link for {request.user.email}: {link}")
-        
-        return Response({"link": link})
+        user = request.user
 
+        # Telegram is a login method — only customers may link it.
+        if not user.role or user.role.name != "customer":
+            return Response(
+                {"error": "Telegram linking is only available for customers."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        code = secrets.token_hex(8)
+        user.telegram_link_code = code
+        user.save(update_fields=["telegram_link_code"])
+
+        bot_username = "dbuis_bot"
+        link = f"https://t.me/{bot_username}?start={code}"
+        return Response({"link": link})
 class TelegramWebhookView(APIView):
     """Receives messages from Telegram."""
     permission_classes = [] 
@@ -930,7 +1096,7 @@ class TelegramWebhookView(APIView):
         # 1. Handle plain /start (No code)
         if text == "/start":
             self.send_telegram_message(token, chat_id, 
-                "Welcome to the AI Store Bot!\n\n")
+                "Welcome to  our Store Bot!\n\n")
 
         # 2. Handle /start with a linking code
         elif text.startswith("/start "):
@@ -1085,3 +1251,283 @@ class ResendSignupOTPView(APIView):
             "message": "If that email is registered and unverified, "
                        "a new code has been sent."
         })
+
+class StaffProfileUpdateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    # Strict allowlist — email is completely removed
+    ALLOWED_FIELDS = {"full_name", "phone", "location"}
+
+    def patch(self, request):
+        user = request.user
+
+        if user.role and user.role.name == "customer":
+            return Response(
+                {"error": "Use the customer profile endpoint."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        unknown = set(request.data.keys()) - self.ALLOWED_FIELDS
+        if unknown:
+            return Response(
+                {"error": f"Fields not allowed: {', '.join(sorted(unknown))}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        errors = {}
+        updated = []
+
+        # ---- full_name ----
+        if "full_name" in request.data:
+            new_name = str(request.data["full_name"]).strip()
+            if not new_name:
+                errors["full_name"] = "Full name cannot be empty."
+            elif new_name != user.full_name:
+                user.full_name = new_name
+                updated.append("full_name")
+
+        # ---- phone ----
+        if "phone" in request.data:
+            new_phone = str(request.data["phone"]).strip()
+            digits = (
+                new_phone.replace("+", "").replace(" ", "").replace("-", "")
+            )
+            if new_phone and not digits.isdigit():
+                errors["phone"] = "Phone must contain digits only."
+            elif new_phone != user.phone:
+                user.phone = new_phone
+                updated.append("phone")
+
+        # ---- location ----
+        if "location" in request.data:
+            new_location = str(request.data["location"]).strip()
+            if new_location != user.location:
+                user.location = new_location
+                updated.append("location")
+
+        if errors:
+            return Response(
+                {"errors": errors, "updated": updated},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if updated:
+            user.save(update_fields=updated)
+
+        return Response({
+            "updated": updated,
+            "user": UserSerializer(user).data,
+        })
+class StaffChangePasswordView(APIView):
+   
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+
+        if user.role and user.role.name == "customer":
+            return Response(
+                {"error": "Use the customer password endpoint."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        s = ChangePasswordSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        if not user.check_password(s.validated_data["old_password"]):
+            return Response(
+                {"error": "Current password is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(s.validated_data["new_password"])
+        user.must_change_password = False
+        user.save(update_fields=["password", "must_change_password"])
+
+        return Response({"message": "Password changed successfully."})
+# ============================================================
+# ADMIN EMAIL CHANGE (confirm via OLD email)
+# ============================================================
+class RequestEmailChangeView(APIView):
+    
+    permission_classes = [IsAuthenticated]
+    OTP_EXPIRY_MINUTES = 10
+
+    def post(self, request):
+        user = request.user
+
+        # Admin-only
+        if not user.role or user.role.name != "admin":
+            return Response(
+                {"error": "Only admins can change email."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        new_email = str(request.data.get("new_email", "")).strip().lower()
+
+        if not new_email:
+            return Response(
+                {"errors": {"new_email": "New email is required."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from django.core.validators import validate_email
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_email(new_email)
+        except DjangoValidationError:
+            return Response(
+                {"errors": {"new_email": "Enter a valid email address."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if new_email == user.email.lower():
+            return Response(
+                {"errors": {"new_email": "This is already your email."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if User.objects.filter(email__iexact=new_email).exclude(
+            pk=user.pk
+        ).exists():
+            return Response(
+                {"errors": {"new_email": "This email is already in use."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Store the pending target
+        user.pending_email = new_email
+        user.save(update_fields=["pending_email"])
+
+        # Invalidate any previous email_change OTPs
+        PasswordResetOTP.objects.filter(
+            user=user, purpose="email_change", is_used=False
+        ).update(is_used=True)
+
+        code = f"{random.randint(0, 999999):06d}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            code=code,
+            purpose="email_change",
+            expires_at=timezone.now() + timedelta(
+                minutes=self.OTP_EXPIRY_MINUTES
+            ),
+        )
+
+        try:
+            send_otp_email(
+                user,
+                code,
+                self.OTP_EXPIRY_MINUTES,
+                subject="Confirm your email change",
+            )
+        except OTPDeliveryError as e:
+            logger.error(
+                f"[EmailChange] delivery failed for {user.email}: "
+                f"{e.code} {e.detail}"
+            )
+            # Clear pending on failure so nothing is half-applied
+            user.pending_email = None
+            user.save(update_fields=["pending_email"])
+            return Response(
+                {"error": e.user_msg, "code": e.code},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        # Do NOT leak the new email in the response — the OTP goes
+        # to the current inbox, which is the trust anchor.
+        return Response({
+            "message": (
+                f"A confirmation code was sent to your current email "
+                f"({_mask_email(user.email)})."
+            ),
+            "pending_email": _mask_email(new_email),
+        })
+
+
+class ConfirmEmailChangeView(APIView):
+    
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+
+        if not user.role or user.role.name != "admin":
+            return Response(
+                {"error": "Only admins can change email."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not user.pending_email:
+            return Response(
+                {"error": "No pending email change. Start again."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        code = str(request.data.get("code", "")).strip()
+
+        otp = PasswordResetOTP.objects.filter(
+            user=user,
+            code=code,
+            purpose="email_change",
+            is_used=False,
+        ).order_by("-created_at").first()
+
+        if not otp or not otp.is_valid():
+            return Response(
+                {"errors": {"code": "Invalid or expired code."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp.attempts += 1
+        otp.save(update_fields=["attempts"])
+
+        new_email = user.pending_email.lower()
+
+        # Re-check uniqueness (race-safe)
+        if User.objects.filter(email__iexact=new_email).exclude(
+            pk=user.pk
+        ).exists():
+            user.pending_email = None
+            user.save(update_fields=["pending_email"])
+            return Response(
+                {"errors": {"new_email": "This email is now in use."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Apply atomically
+        user.email = new_email
+        user.pending_email = None
+        # Keep is_email_verified True — they proved control of the
+        # old address; nothing else to verify.
+        user.save(update_fields=["email", "pending_email"])
+
+        otp.is_used = True
+        otp.save(update_fields=["is_used"])
+
+        # Audit trail (optional but recommended for admins)
+        Notification.objects.create(
+            user=user,
+            notification_type="account",
+            title="Email changed",
+            message=f"Your account email was changed to {new_email}.",
+            metadata={"event": "admin_email_changed"},
+        )
+
+        return Response({
+            "message": "Email updated. You can now log in with the new address.",
+            "user": UserSerializer(user).data,
+        })
+
+
+def _mask_email(email: str) -> str:
+    """a****@domain.com — for safe UI display."""
+    try:
+        local, domain = email.split("@", 1)
+        if len(local) <= 2:
+            masked = local[0] + "*"
+        else:
+            masked = local[0] + "*" * (len(local) - 2) + local[-1]
+        return f"{masked}@{domain}"
+    except Exception:
+        return email

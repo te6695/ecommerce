@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Mail, Lock, Eye, EyeOff, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Mail, Lock, Eye, EyeOff, X, ShieldCheck } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
@@ -17,6 +18,7 @@ type Props = {
 };
 
 export default function Register({ isModal, onClose }: Props) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { refreshMe, mergeGuestCart } = useAuth();
   const [email, setEmail] = useState("");
@@ -25,25 +27,25 @@ export default function Register({ isModal, onClose }: Props) {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const TELEGRAM_BOT_NAME = "dbuis_bot"; 
+  const TELEGRAM_BOT_NAME = "dbuis_bot";
 
   useEffect(() => {
     window.onTelegramAuth = async (user: any) => {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", { 
-          id_token: user.id_token 
+        const { data } = await api.post("/auth/telegram/login/", {
+          id_token: user.id_token
         });
-        
+
         localStorage.setItem("access_token", data.tokens.access);
         localStorage.setItem("refresh_token", data.tokens.refresh);
         await refreshMe();
         await mergeGuestCart();
-        
+
         navigate(data.is_new ? "/complete-profile" : "/dashboard");
       } catch (e: any) {
-        setErr(e.response?.data?.error || "Telegram signup failed");
+        setErr(e.response?.data?.error || t("auth.telegram_signup_failed"));
       } finally {
         setLoading(false);
       }
@@ -55,9 +57,9 @@ export default function Register({ isModal, onClose }: Props) {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write phone"); 
+    script.setAttribute("data-request-access", "write phone");
     script.async = true;
-    
+
     document.getElementById("telegram-login-container")?.appendChild(script);
 
     return () => {
@@ -81,7 +83,7 @@ export default function Register({ isModal, onClose }: Props) {
         data?.email?.[0] ||
         data?.password?.[0] ||
         data?.error ||
-        "Signup failed";
+        t("auth.signup_failed");
       setErr(msg);
     } finally {
       setLoading(false);
@@ -90,7 +92,7 @@ export default function Register({ isModal, onClose }: Props) {
 
   const onGoogleSuccess = async (credentialResponse: CredentialResponse) => {
     if (!credentialResponse.credential) {
-      setErr("No credential received from Google.");
+      setErr(t("auth.google_no_credential"));
       return;
     }
     setErr("");
@@ -108,28 +110,37 @@ export default function Register({ isModal, onClose }: Props) {
       const msg =
         e.response?.data?.error ||
         (typeof e.response?.data === "string"
-          ? "Server error — check backend terminal"
+          ? t("auth.server_error")
           : JSON.stringify(e.response?.data || {})) ||
-        "Google signup failed";
+        t("auth.google_signup_failed");
       setErr(msg);
     } finally {
       setLoading(false);
     }
   };
 
-  // Wrapper for both Modal and Standalone routing
+  
   return (
     <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors'}`}>
       <div className={`bg-white dark:bg-gray-900 w-full transition-colors ${isModal ? 'p-6 sm:p-8' : 'border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm max-w-sm relative'}`}>
-        
+
         {!isModal && (
           <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
             <X className="w-5 h-5" />
           </button>
         )}
+    <div
+  role="note"
+  aria-label="Your information is protected"
+  tabIndex={0}
+  className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300"
+>
+  <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+  <span>{t("nav.info")}</span>
+</div>
 
         <h5 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
-          Create account
+            {t("auth.create_account")}
         </h5>
 
         {err && (
@@ -141,7 +152,7 @@ export default function Register({ isModal, onClose }: Props) {
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Email
+              {t("auth.email")}
             </label>
             <div className="relative mt-1">
               <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -157,7 +168,7 @@ export default function Register({ isModal, onClose }: Props) {
 
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Password
+              {t("auth.password")}
             </label>
             <div className="relative mt-1">
               <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -173,7 +184,7 @@ export default function Register({ isModal, onClose }: Props) {
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                title={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -183,13 +194,13 @@ export default function Register({ isModal, onClose }: Props) {
               </button>
             </div>
           </div>
-
+        
           <button
             type="submit"
             disabled={loading}
             className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
           >
-            {loading ? "Creating account..." : "Sign up"}
+            {loading ? t("auth.creating_account") : t("auth.sign_up")}
           </button>
         </form>
 
@@ -198,14 +209,14 @@ export default function Register({ isModal, onClose }: Props) {
             <div className="w-full border-t border-gray-200 dark:border-gray-800"></div>
           </div>
           <span className="relative bg-white dark:bg-gray-900 px-3 text-xs uppercase text-gray-400 dark:text-gray-500 font-medium transition-colors">
-            Or sign up with
+            {t("auth.or_sign_up_with")}
           </span>
         </div>
 
         <div className="flex flex-col items-center gap-3 w-full">
           <GoogleLogin
             onSuccess={onGoogleSuccess}
-            onError={() => setErr("Google signup failed")}
+            onError={() => setErr(t("auth.google_signup_failed"))}
             text="signup_with"
             theme="outline"
             shape="rectangular"
@@ -216,7 +227,7 @@ export default function Register({ isModal, onClose }: Props) {
         </div>
 
         <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
-          Already have an account?{" "}
+          {t("auth.already_have_account")}{" "}
           {isModal ? (
             <button
               onClick={() => {
@@ -226,11 +237,11 @@ export default function Register({ isModal, onClose }: Props) {
               }}
               className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
             >
-              Sign in
+              {t("auth.sign_in")}
             </button>
           ) : (
             <Link to="/login" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
-              Sign in
+              {t("auth.sign_in")}
             </Link>
           )}
         </p>

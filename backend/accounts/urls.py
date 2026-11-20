@@ -48,4 +48,37 @@ urlpatterns = [
     path("appeals/", views.AdminAppealListView.as_view()),
     path("appeals/pending-count/", views.AdminPendingAppealCountView.as_view()),
     path("appeals/<int:appeal_id>/review/", views.AdminAppealReviewView.as_view()),
+    # ---------- notifications ----------
+    path(
+        "notifications/",
+        views.NotificationListView.as_view(),
+        name="notifications",
+    ),
+
+    path(
+        "notifications/<int:notification_id>/read/",
+        views.NotificationMarkReadView.as_view(),
+        name="notification-read",
+    ),
+
+    path(
+        "notifications/read-all/",
+        views.NotificationMarkAllReadView.as_view(),
+        name="notification-read-all",
+    ),
+
+    path(
+        "notifications/unread-count/",
+        views.NotificationUnreadCountView.as_view(),
+        name="notification-unread-count",
+    ),
+    path(
+        "notifications/<int:notification_id>/delete/",
+        views.NotificationDeleteView.as_view(),
+        name="notification-delete",
+    ),
+    path("staff/profile/", views.StaffProfileUpdateView.as_view(), name="staff-profile"),
+    path("staff/change-password/", views.StaffChangePasswordView.as_view(), name="staff-change-password"),
+    path("staff/email/request/", views.RequestEmailChangeView.as_view()),
+    path("staff/email/confirm/", views.ConfirmEmailChangeView.as_view()),
 ]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useAuth } from "../../context/AuthContext";
 import TwoFactorSettings from "../../components/TwoFactorSettings";
 import api from "../../api/axios";
@@ -14,10 +15,11 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-  Send, // <--- ADDED
+  Send,
 } from "lucide-react";
 
 export default function Profile() {
+  const { t } = useTranslation();
   const { user, refreshMe } = useAuth();
 
   const lockedFields: string[] = (user as any)?.locked_fields || [];
@@ -74,26 +76,26 @@ export default function Profile() {
       if (!locationLocked && form.location !== (user?.location || "")) payload.location = form.location;
 
       if (Object.keys(payload).length === 0) {
-        setProfileSuccess("No changes to save.");
+        setProfileSuccess(t("profile.no_changes"));
         return;
       }
 
       const { data } = await api.patch("/auth/profile/", payload);
 
       if (data.errors) {
-        setProfileErr(Object.values(data.errors).join(" ") || "Could not save.");
+        setProfileErr(Object.values(data.errors).join(" ") || t("profile.could_not_save_field"));
         return;
       }
 
       await refreshMe();
-      setProfileSuccess("Profile updated successfully.");
+      setProfileSuccess(t("profile.updated_success"));
       setTimeout(() => setProfileSuccess(""), 3000);
     } catch (e: any) {
       const d = e.response?.data;
       setProfileErr(
         d?.errors
           ? Object.values(d.errors).join(" ")
-          : d?.error || "Could not save profile."
+          : d?.error || t("profile.could_not_save")
       );
     } finally {
       setSavingProfile(false);
@@ -106,11 +108,11 @@ export default function Profile() {
     setPwSuccess("");
 
     if (pwForm.new_password !== pwForm.confirm_password) {
-      setPwErr("New passwords do not match.");
+      setPwErr(t("profile.new_passwords_dont_match"));
       return;
     }
     if (pwForm.new_password.length < 6) {
-      setPwErr("New password must be at least 6 characters.");
+      setPwErr(t("profile.password_too_short"));
       return;
     }
 
@@ -121,13 +123,13 @@ export default function Profile() {
         new_password: pwForm.new_password,
       });
       setPwForm({ old_password: "", new_password: "", confirm_password: "" });
-      setPwSuccess("Password changed successfully.");
+      setPwSuccess(t("profile.password_changed"));
       setTimeout(() => setPwSuccess(""), 3000);
     } catch (e: any) {
       setPwErr(
         e.response?.data?.error ||
           e.response?.data?.detail ||
-          "Could not change password."
+          t("profile.could_not_change_password")
       );
     } finally {
       setSavingPw(false);
@@ -142,7 +144,7 @@ export default function Profile() {
       setTelegramLink(data.link);
       window.open(data.link, "_blank");
     } catch (e) {
-      alert("Could not generate Telegram link.");
+      alert(t("profile.telegram_link_failed"));
     } finally {
       setTelegramLoading(false);
     }
@@ -151,12 +153,12 @@ export default function Profile() {
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-0">
       <h3 className="text-sm md:text-base font-bold mb-3 md:mb-4">
-        Profile settings
+        {t("profile.title")}
       </h3>
 
       {/* ---- Profile details ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-          {profileErr && (
+        {profileErr && (
           <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
             <AlertCircle className="w-3 h-3 shrink-0" /> {profileErr}
           </p>
@@ -170,44 +172,36 @@ export default function Profile() {
         <form onSubmit={saveProfile} className="space-y-2.5 md:space-y-3">
           <Field
             icon={<Mail className="w-3.5 h-3.5" />}
-            label="Email"
+            label={t("profile.email")}
             value={user?.email || ""}
             onChange={() => {}}
             disabled
-            hint="Email cannot be changed. Contact support if you need to update it."
+            hint={t("auth.email_cannot_change")}
           />
 
           <Field
             icon={<UserIcon className="w-3.5 h-3.5" />}
-            label="Full name"
+            label={t("profile.full_name")}
             value={form.full_name}
             onChange={(v) => setForm({ ...form, full_name: v })}
           />
 
           <Field
             icon={<Phone className="w-3.5 h-3.5" />}
-            label="Phone number"
+            label={t("profile.phone")}
             value={form.phone}
             onChange={(v) => setForm({ ...form, phone: v })}
             disabled={phoneLocked}
-            hint={
-              phoneLocked
-                ? "You have an active order in shipping. Phone cannot be changed until all orders are delivered or canceled."
-                : undefined
-            }
+            hint={phoneLocked ? t("profile.phone_locked") : undefined}
           />
 
           <Field
             icon={<MapPin className="w-3.5 h-3.5" />}
-            label="Shipping address"
+            label={t("profile.shipping_address")}
             value={form.location}
             onChange={(v) => setForm({ ...form, location: v })}
             disabled={locationLocked}
-            hint={
-              locationLocked
-                ? "You have an active order in shipping. Address cannot be changed until all orders are delivered or canceled."
-                : undefined
-            }
+            hint={locationLocked ? t("profile.address_locked") : undefined}
           />
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -218,15 +212,15 @@ export default function Profile() {
             >
               {savingProfile ? (
                 <>
-                  <Loader2 className="w-3 h-3 animate-spin" /> Saving…
+                  <Loader2 className="w-3 h-3 animate-spin" /> {t("profile.saving")}
                 </>
               ) : (
-                "Save changes"
+                t("profile.save_changes")
               )}
             </button>
             {(phoneLocked || locationLocked) && (
               <span className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                <AlertCircle className="w-3 h-3 shrink-0" /> Some fields are locked due to active shipping
+                <AlertCircle className="w-3 h-3 shrink-0" /> {t("profile.fields_locked_notice")}
               </span>
             )}
           </div>
@@ -236,7 +230,7 @@ export default function Profile() {
       {/* ---- Change password ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
         <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-           Change password
+          {t("profile.change_password")}
         </h3>
 
         {pwErr && (
@@ -252,21 +246,21 @@ export default function Profile() {
 
         <form onSubmit={savePassword} className="space-y-2.5 md:space-y-3">
           <PasswordField
-            label="Current password"
+            label={t("auth.current_password")}
             value={pwForm.old_password}
             onChange={(v) => setPwForm({ ...pwForm, old_password: v })}
             show={showOld}
             onToggleShow={() => setShowOld((v) => !v)}
           />
           <PasswordField
-            label="New password"
+            label={t("auth.new_password")}
             value={pwForm.new_password}
             onChange={(v) => setPwForm({ ...pwForm, new_password: v })}
             show={showNew}
             onToggleShow={() => setShowNew((v) => !v)}
           />
           <PasswordField
-            label="Confirm new password"
+            label={t("auth.confirm_new_password")}
             value={pwForm.confirm_password}
             onChange={(v) => setPwForm({ ...pwForm, confirm_password: v })}
             show={showConfirm}
@@ -280,10 +274,10 @@ export default function Profile() {
           >
             {savingPw ? (
               <>
-                <Loader2 className="w-3 h-3 animate-spin" /> Updating…
+                <Loader2 className="w-3 h-3 animate-spin" /> {t("profile.updating")}
               </>
             ) : (
-              "Update password"
+              t("profile.update_password")
             )}
           </button>
         </form>
@@ -292,7 +286,7 @@ export default function Profile() {
       {/* ---- Two-factor authentication ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
         <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <ShieldCheck className="w-3.5 h-3.5" /> Two-factor authentication
+          <ShieldCheck className="w-3.5 h-3.5" /> {t("profile.two_factor")}
         </h3>
         <div className="text-xs">
           <TwoFactorSettings />
@@ -302,12 +296,12 @@ export default function Profile() {
       {/* ---- Telegram Integration ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
         <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <Send className="w-3.5 h-3.5" /> Telegram Notifications
+          <Send className="w-3.5 h-3.5" /> {t("profile.telegram_notifications")}
         </h2>
         <p className="text-[11px] text-gray-500 mb-3">
-          Connect your Telegram account to get real-time updates on your orders and chat with support.
+          {t("profile.telegram_desc")}
         </p>
-        
+
         {!telegramLink ? (
           <button
             onClick={handleConnectTelegram}
@@ -316,22 +310,22 @@ export default function Profile() {
           >
             {telegramLoading ? (
               <>
-                <Loader2 className="w-3 h-3 animate-spin" /> Generating...
+                <Loader2 className="w-3 h-3 animate-spin" /> {t("profile.generating")}
               </>
             ) : (
-              "Connect Telegram"
+              t("profile.connect_telegram")
             )}
           </button>
         ) : (
           <div className="bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 p-3 rounded text-[11px]">
-            <p>Click the button below to link your account in Telegram:</p>
+            <p>{t("profile.click_link_below")}</p>
             <a
               href={telegramLink}
               target="_blank"
               rel="noreferrer"
               className="inline-block mt-2 bg-blue-600 text-white px-3 py-1.5 rounded"
             >
-              Open Telegram Bot
+              {t("profile.open_telegram_bot")}
             </a>
           </div>
         )}
@@ -407,6 +401,7 @@ function PasswordField({
   show: boolean;
   onToggleShow: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <label className="block">
       <span className="text-[11px] font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
@@ -423,8 +418,8 @@ function PasswordField({
           type="button"
           onClick={onToggleShow}
           className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-          title={show ? "Hide password" : "Show password"}
-          aria-label={show ? "Hide password" : "Show password"}
+          title={show ? t("auth.hide_password") : t("auth.show_password")}
+          aria-label={show ? t("auth.hide_password") : t("auth.show_password")}
         >
           {show ? (
             <EyeOff className="w-3.5 h-3.5" />

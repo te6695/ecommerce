@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import api from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 import { ShieldCheck, ShieldAlert, Key } from "lucide-react";
 
 export default function TwoFactorSettings() {
+  const { t } = useTranslation();
   const { user, refreshMe } = useAuth();
   const [qrCode, setQrCode] = useState("");
   const [secret, setSecret] = useState("");
@@ -24,7 +26,7 @@ export default function TwoFactorSettings() {
       setBackupCodes(data.backup_codes);
       setStep(2);
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not start setup.");
+      setErr(e.response?.data?.error || t("two_factor.could_not_start"));
     } finally {
       setLoading(false);
     }
@@ -39,7 +41,7 @@ export default function TwoFactorSettings() {
       await refreshMe();
       setStep(3);
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Invalid code.");
+      setErr(e.response?.data?.error || t("two_factor.invalid_code"));
     } finally {
       setLoading(false);
     }
@@ -54,7 +56,7 @@ export default function TwoFactorSettings() {
       await refreshMe();
       setDisableCode("");
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not disable 2FA.");
+      setErr(e.response?.data?.error || t("two_factor.could_not_disable"));
     } finally {
       setLoading(false);
     }
@@ -68,11 +70,10 @@ export default function TwoFactorSettings() {
           <ShieldCheck className="w-6 h-6 text-green-600 dark:text-green-400 shrink-0" />
           <div>
             <h3 className="text-xs font-semibold text-green-800 dark:text-green-300">
-              Two-Factor Authentication is Enabled
+              {t("two_factor.enabled_title")}
             </h3>
             <p className="text-[11px] text-green-700 dark:text-green-400 mt-1">
-              Your account is secure. You will need your authenticator app or a
-              backup code to log in.
+              {t("two_factor.enabled_desc")}
             </p>
           </div>
         </div>
@@ -86,7 +87,7 @@ export default function TwoFactorSettings() {
         <form onSubmit={disable2FA} className="flex gap-2 items-center">
           <input
             type="text"
-            placeholder="Enter 6-digit code to disable"
+            placeholder={t("two_factor.enter_code_to_disable")}
             value={disableCode}
             onChange={(e) => setDisableCode(e.target.value)}
             required
@@ -97,7 +98,7 @@ export default function TwoFactorSettings() {
             disabled={loading}
             className="bg-red-600 text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-red-700 disabled:opacity-50"
           >
-            {loading ? "Disabling…" : "Disable 2FA"}
+            {loading ? t("two_factor.disabling") : t("two_factor.disable")}
           </button>
         </form>
       </div>
@@ -109,7 +110,7 @@ export default function TwoFactorSettings() {
     <div className="border border-gray-200 dark:border-gray-800 rounded-lg p-4 bg-white dark:bg-gray-900">
       <div className="flex items-center gap-2 mb-4">
         <ShieldAlert className="w-5 h-5 text-blue-600" />
-        <h2 className="text-sm font-bold">Two-Factor Authentication</h2>
+        <h2 className="text-sm font-bold">{t("two_factor.setup_title")}</h2>
       </div>
 
       {err && (
@@ -121,15 +122,14 @@ export default function TwoFactorSettings() {
       {step === 1 && (
         <div>
           <p className="text-[11px] text-gray-600 dark:text-gray-400 mb-3">
-            Add an extra layer of security to your account by requiring a
-            6-digit code from your phone when logging in.
+            {t("two_factor.setup_intro")}
           </p>
           <button
             onClick={startSetup}
             disabled={loading}
             className="bg-blue-600 text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
           >
-            {loading ? "Starting..." : "Set Up 2FA"}
+            {loading ? t("two_factor.starting") : t("two_factor.set_up")}
           </button>
         </div>
       )}
@@ -138,10 +138,10 @@ export default function TwoFactorSettings() {
         <div className="space-y-4">
           <div>
             <h3 className="text-xs font-semibold mb-1.5">
-              1. Scan the QR Code
+              {t("two_factor.scan_title")}
             </h3>
             <p className="text-[11px] text-gray-500 mb-2">
-              Use Google Authenticator, Authy, or any TOTP app.
+              {t("two_factor.scan_desc")}
             </p>
             <img
               src={qrCode}
@@ -149,7 +149,7 @@ export default function TwoFactorSettings() {
               className="border rounded-lg w-40 h-40"
             />
             <p className="text-[10px] text-gray-500 mt-2">
-              Or enter this key manually:{" "}
+              {t("two_factor.manual_key")}{" "}
               <code className="font-mono bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">
                 {secret}
               </code>
@@ -158,11 +158,10 @@ export default function TwoFactorSettings() {
 
           <div>
             <h3 className="text-xs font-semibold mb-1.5">
-              2. Save Backup Codes
+              {t("two_factor.save_codes_title")}
             </h3>
             <p className="text-[11px] text-gray-500 mb-2">
-              Save these 8-character codes in a safe place. You will need them
-              if you lose your device.
+              {t("two_factor.save_codes_desc")}
             </p>
             <div className="grid grid-cols-2 gap-1.5 bg-gray-50 dark:bg-gray-800 p-3 rounded border border-gray-200 dark:border-gray-700">
               {backupCodes.map((bc, i) => (
@@ -177,9 +176,9 @@ export default function TwoFactorSettings() {
           </div>
 
           <form onSubmit={verifySetup}>
-            <h3 className="text-xs font-semibold mb-1.5">3. Verify Code</h3>
+            <h3 className="text-xs font-semibold mb-1.5">{t("two_factor.verify_title")}</h3>
             <p className="text-[11px] text-gray-500 mb-2">
-              Enter the 6-digit code from your app to finish setup.
+              {t("two_factor.verify_desc")}
             </p>
             <div className="flex gap-2">
               <input
@@ -195,7 +194,7 @@ export default function TwoFactorSettings() {
                 disabled={loading}
                 className="bg-green-600 text-white px-3 py-1.5 rounded text-xs font-medium hover:bg-green-700 disabled:opacity-50"
               >
-                {loading ? "Verifying..." : "Enable 2FA"}
+                {loading ? t("two_factor.verifying") : t("two_factor.enable")}
               </button>
             </div>
           </form>
@@ -205,9 +204,9 @@ export default function TwoFactorSettings() {
       {step === 3 && (
         <div className="text-center py-4">
           <ShieldCheck className="w-10 h-10 text-green-500 mx-auto mb-2" />
-          <h3 className="text-sm font-bold text-green-600 mb-1">Success!</h3>
+          <h3 className="text-sm font-bold text-green-600 mb-1">{t("two_factor.success_title")}</h3>
           <p className="text-[11px] text-gray-600 dark:text-gray-400">
-            Two-factor authentication is now enabled for your account.
+            {t("two_factor.success_desc")}
           </p>
         </div>
       )}

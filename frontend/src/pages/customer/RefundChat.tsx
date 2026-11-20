@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Send, Loader2, X, Paperclip, MessageSquare, Lock, RotateCcw } from "lucide-react";
+import { Send, Loader2, X, Paperclip, MessageSquare, Lock, RotateCcw, FileText } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
@@ -30,181 +30,150 @@ export default function RefundChat({ refundId, onClose }: { refundId: number; on
   const isCustomer = user?.role === "customer";
   const isManager = user?.role === "order_manager";
 
-  const load = async () => {
+  const load = async (isBackground = false) => {
     try {
       const { data } = await api.get(`/store/refunds/${refundId}/chat/`);
       setThread(data);
-      setErr("");
+      setErr(""); // Clear errors on successful load
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not load chat.");
+      if (!isBackground) {
+        setErr(e.response?.data?.error || "Failed to load chat. It may be closed or unavailable.");
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
-    const id = setInterval(load, 4000);
-    return () => clearInterval(id);
-    // eslint-disable-next-line
+    load(false); 
+    const interval = setInterval(() => load(true), 5000); 
+    return () => clearInterval(interval);
   }, [refundId]);
 
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [thread?.messages.length]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim() && !image) return;
+    if ((!text.trim() && !image) || sending) return;
     setSending(true);
     setErr("");
     try {
       const fd = new FormData();
       if (text.trim()) fd.append("text", text.trim());
       if (image) fd.append("image", image);
+
       await api.post(`/store/refunds/${refundId}/chat/`, fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
+      
       setText("");
       setImage(null);
       if (inputFileRef.current) inputFileRef.current.value = "";
       await load();
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not send message.");
+      setErr(e.response?.data?.error || t("common.could_not_submit_refund"));
     } finally {
       setSending(false);
     }
   };
 
-  const closeConversation = async () => {
-    if (!confirm("End this conversation?")) return;
+  const endChat = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await api.post(`/store/refunds/${refundId}/chat/close/`);
       await load();
+      if (isCustomer) onClose();
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not close chat.");
+      setErr(e.response?.data?.error || "Failed to close chat.");
     } finally {
       setBusy(false);
     }
   };
 
-  const reopenConversation = async () => {
-    if (!confirm("Reopen this conversation?")) return;
+  const reopenChat = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await api.post(`/store/refunds/${refundId}/chat/reopen/`);
       await load();
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not reopen chat.");
+      setErr(e.response?.data?.error || t("common.could_not_cancel"));
     } finally {
       setBusy(false);
     }
   };
 
   const isClosed = thread?.status === "closed";
+  const isQueued = thread?.status === "queued";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div
-        className="bg-white dark:bg-gray-900 rounded-lg shadow-xl border border-gray-200 dark:border-gray-800 w-full max-w-lg h-[80vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-xl w-full max-w-lg h-[600px] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-blue-600" />
             <div>
-              <h2 className="font-bold text-sm">{t("chat.title")}</h2>
-              {thread?.status === "queued" && (
-                <p className="text-[11px] text-amber-600 flex items-center gap-1">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  {t("chat.waiting")}
-                </p>
-              )}
-              {thread?.status === "active" && (
-                <p className="text-[11px] text-emerald-600">
-                  {isCustomer && thread.manager_name
-                    ? `${t("chat.connected")} ${thread.manager_name}`
-                    : `${t("chat.chat_with")} ${thread.customer_name || "customer"}`}
-                </p>
-              )}
-              {isClosed && (
-                <p className="text-[11px] text-gray-500 flex items-center gap-1">
-                  <Lock className="w-3 h-3" /> {t("chat.closed")}
+              <h5 className="text-sm font-bold">{t("chat.title")}</h5>
+              {thread && (
+                <p className="text-[10px] text-gray-500">
+                  {isQueued ? t("chat.waiting") :
+                   isClosed ? t("chat.closed") :
+                   thread.manager_name ? `${t("chat.connected")} ${thread.manager_name}` :
+                   t("chat.waiting")}
                 </p>
               )}
             </div>
           </div>
-
-          <div className="flex items-center gap-1">
-            {isManager && !isClosed && (
-              <button
-                onClick={closeConversation}
-                disabled={busy}
-                className="text-[11px] px-2.5 py-1 rounded border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50 flex items-center gap-1"
-                title={t("chat.end_chat")}
-              >
-                <Lock className="w-3 h-3" /> {t("chat.end_chat")}
-              </button>
-            )}
-
-            {isCustomer && isClosed && (
-              <button
-                onClick={reopenConversation}
-                disabled={busy}
-                className="text-[11px] px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
-                title={t("chat.reopen")}
-              >
-                <RotateCcw className="w-3 h-3" /> {t("chat.reopen")}
-              </button>
-            )}
-
-            <button onClick={onClose} className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800" aria-label="Close chat">
-              <X className="w-4 h-4 text-gray-500" />
-            </button>
-          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50 dark:bg-gray-950">
+        {/* Messages */}
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50 dark:bg-gray-950/50">
           {loading ? (
-            <p className="text-xs text-gray-500 flex items-center gap-2">
-              <Loader2 className="w-3 h-3 animate-spin" /> …
-            </p>
-          ) : !thread || thread.messages.length === 0 ? (
-            <div className="text-center text-xs text-gray-500 mt-8">
-              <p>{t("chat.no_messages")}</p>
-              <p className="mt-1">
-                {isCustomer ? t("chat.describe_issue") : t("chat.start_conversation")}
-              </p>
+            <div className="flex items-center justify-center h-full text-gray-400">
+              <Loader2 className="w-5 h-5 animate-spin" />
+            </div>
+          ) : !thread?.messages.length ? (
+            <div className="flex flex-col items-center justify-center h-full text-center text-gray-400">
+              <MessageSquare className="w-8 h-8 mb-2 opacity-50" />
+              <p className="text-xs">{t("chat.no_messages")}</p>
+              <p className="text-[10px] mt-1">{t("chat.start_conversation")}</p>
             </div>
           ) : (
             thread.messages.map((m) => {
-              const mine = m.sender === user?.id;
+              const mine = m.sender === user?.id || m.sender_email === user?.email;
+              const isManagerMsg = m.sender_role === "order_manager";
               return (
-                <div key={m.id} className={"flex " + (mine ? "justify-end" : "justify-start")}>
-                  <div
-                    className={
-                      "max-w-[80%] rounded-lg px-3 py-2 text-sm " +
-                      (mine
-                        ? "bg-blue-600 text-white"
-                        : "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700")
-                    }
-                  >
-                    <p className="text-[10px] opacity-70 mb-0.5">
-                      {m.sender_name || m.sender_email} · {new Date(m.created_at).toLocaleTimeString()}
-                    </p>
-                    {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
-                    {m.image && (
-                      <a href={m.image} target="_blank" rel="noopener noreferrer">
-                        <img src={m.image} alt="attachment" className="mt-2 rounded max-w-full max-h-64 cursor-zoom-in" />
-                      </a>
+                <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                  <div className={`max-w-[75%] rounded-lg px-3 py-2 text-xs ${
+                    mine ? "bg-blue-600 text-white" :
+                    isManagerMsg ? "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700" :
+                    "bg-gray-200 dark:bg-gray-800"
+                  }`}>
+                    {!mine && (
+                      <p className="text-[10px] font-semibold mb-0.5 opacity-70">
+                        {isManagerMsg ? `${t("chat.chat_with")} ${m.sender_name || m.sender_email}` : (m.sender_name || m.sender_email)}
+                      </p>
                     )}
+                    {m.image && (
+                      m.image.endsWith('.pdf') ? (
+                        <a href={m.image} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-blue-200 underline mb-1">
+                           <FileText className="w-4 h-4" /> View Document
+                        </a>
+                      ) : (
+                        <img src={m.image} alt="attachment" className="rounded mb-1 max-w-full max-h-40 object-cover" />
+                      )
+                    )}
+                    {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                    <p className={`text-[9px] mt-1 ${mine ? "text-blue-100" : "text-gray-400"}`}>
+                      {new Date(m.created_at).toLocaleTimeString()}
+                    </p>
                   </div>
                 </div>
               );
@@ -212,85 +181,78 @@ export default function RefundChat({ refundId, onClose }: { refundId: number; on
           )}
         </div>
 
-        {isClosed && isCustomer && (
-          <div className="px-4 py-2 text-[11px] text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
-            {t("chat.customer_closed_banner")}
-          </div>
-        )}
-
-        {isClosed && isManager && (
-          <div className="px-4 py-2 text-[11px] text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
-            {t("chat.manager_closed_banner")}
+        {/* Banner for closed/queued */}
+        {isClosed && (
+          <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200 dark:border-amber-900 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span className="flex-1">
+              {isCustomer ? t("chat.customer_closed_banner") : t("chat.manager_closed_banner")}
+            </span>
+            <button onClick={reopenChat} disabled={busy} className="font-medium underline hover:no-underline flex items-center gap-1">
+              <RotateCcw className="w-3 h-3" /> {t("chat.reopen")}
+            </button>
           </div>
         )}
 
         {err && (
-          <p className="px-4 py-2 text-red-600 text-xs bg-red-50 dark:bg-red-950/40 border-t border-red-200 dark:border-red-900">
-            {err}
-          </p>
+          <p className="px-4 py-1 text-[10px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border-t border-red-200 dark:border-red-900">{err}</p>
         )}
 
-        <form onSubmit={send} className="border-t border-gray-200 dark:border-gray-800 p-3">
-          {image && (
-            <div className="mb-2 flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 rounded px-2 py-1">
-              <span className="truncate">📎 {image.name} ({Math.round(image.size / 1024)} KB)</span>
-              <button
-                type="button"
-                onClick={() => { setImage(null); if (inputFileRef.current) inputFileRef.current.value = ""; }}
-                className="text-red-500 hover:underline ml-2 shrink-0"
-              >
-                {t("chat.remove")}
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-end gap-2">
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={
-                isClosed
-                  ? isCustomer
-                    ? t("chat.reopen_to_send")
-                    : t("chat.closed_placeholder")
-                  : t("chat.type_message")
-              }
-              rows={1}
-              disabled={isClosed}
-              className="flex-1 border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg px-3 py-2 text-sm resize-none focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:opacity-50"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send(e as any);
-                }
-              }}
-            />
+        {/* Input */}
+        {!isClosed ? (
+          <form onSubmit={send} className="p-3 border-t border-gray-200 dark:border-gray-800 flex items-center gap-2 bg-white dark:bg-gray-900">
             <input
-              ref={inputFileRef}
               type="file"
-              accept="image/*"
-              className="hidden"
+              accept="image/*,.pdf,.doc,.docx"
+              ref={inputFileRef}
               onChange={(e) => setImage(e.target.files?.[0] || null)}
+              className="hidden"
             />
             <button
               type="button"
               onClick={() => inputFileRef.current?.click()}
-              disabled={isClosed}
-              className="p-2 rounded border border-gray-300 dark:border-gray-700 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
+              className="p-2 text-gray-400 hover:text-blue-600 transition-colors"
               title={t("chat.attach")}
             >
               <Paperclip className="w-4 h-4" />
             </button>
+            {image && (
+              <span className="text-[10px] text-gray-500 max-w-[100px] truncate" title={image.name}>
+                {image.name}
+              </span>
+            )}
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={t("chat.type_message")}
+              className="flex-1 border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-2 text-xs bg-white dark:bg-gray-800 outline-none focus:ring-1 focus:ring-blue-500"
+            />
             <button
               type="submit"
-              disabled={sending || isClosed || (!text.trim() && !image)}
-              className="bg-blue-600 text-white rounded-lg px-3 py-2 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={t("chat.send")}
+              disabled={sending || (!text.trim() && !image)}
+              className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 transition-colors"
             >
               {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             </button>
+          </form>
+        ) : (
+          <div className="p-3 border-t border-gray-200 dark:border-gray-800 text-center text-[11px] text-gray-400 bg-gray-50 dark:bg-gray-900">
+            {t("chat.closed_placeholder")}
           </div>
-        </form>
+        )}
+
+        {/* End Chat button for customer */}
+        {isCustomer && thread?.status === "active" && (
+          <div className="px-3 pb-3 bg-white dark:bg-gray-900">
+            <button
+              onClick={endChat}
+              disabled={busy}
+              className="w-full py-1.5 text-[11px] text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded border border-red-200 dark:border-red-900 font-medium transition-colors"
+            >
+              {t("chat.end_chat")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

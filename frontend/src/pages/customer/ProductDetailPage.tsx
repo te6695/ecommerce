@@ -4,41 +4,73 @@ import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useCart } from "../../hooks/useCart";
 import { useAuth } from "../../context/AuthContext";
-import { ImageOff, Loader2, Play, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight } from "lucide-react";
 
-type Review = {
-  id: string; rating: number; comment: string; created_at: string;
-  user_email: string; user_name: string;
+// ============================================================
+// TYPES
+// ============================================================
+type Review = { 
+  id: string; 
+  rating: number; 
+  comment: string; 
+  created_at: string; 
+  user_email: string; 
+  user_name: string; 
 };
 
-type Variant = {
-  id: string; color: string; color_hex: string; size: string; sku: string;
-  price_override: string | null; stock: number; is_active: boolean;
+type ProductImage = {
+  id: string;
+  image: string;
+  url: string;
+  alt_text: string;
+  is_primary: boolean;
+  order: number;
+  color: string;
+  size: string;
+  sku: string;
+  stock: number;
+  reorder_level: number;
+  is_low: boolean;
+  availability: "in" | "low" | "out";
 };
 
-type MediaItem = {
-  id: string; media_type: "image" | "video"; url: string; alt_text: string;
-  is_overlay: boolean; overlay_x: number; overlay_y: number;
-  overlay_width: number; is_primary: boolean; order: number;
+type MediaItem = { 
+  id: string; 
+  media_type: "image" | "video"; 
+  url: string; 
+  alt_text: string; 
+  is_overlay: boolean; 
+  overlay_x: number; 
+  overlay_y: number; 
+  overlay_width: number; 
+  is_primary: boolean; 
+  order: number; 
+  image: string | null;
 };
 
 type ProductDetail = {
-  id: string; name: string; slug: string; description: string;
-  price: string; discount_price: string | null; current_price: string;
-  brand: string; category: string | null;
-  images: { id: string; image: string; alt_text: string; is_primary: boolean }[];
-  primary_image: string | null;
+  id: string; 
+  name: string; 
+  slug: string; 
+  description: string; 
+  price: string; 
+  discount_price: string | null; 
+  current_price: string;
+  brand: string; 
+  category: string | null; 
+  images: ProductImage[];
   media: MediaItem[];
-  variants: Variant[];
+  primary_image: string | null;
   average_rating: { average: number; count: number };
-  availability: {
-    state: "in" | "low" | "out"; stock: number; reorder_level: number; can_buy: boolean;
-  };
+  availability: { state: "in" | "low" | "out"; stock: number; reorder_level: number; can_buy: boolean; };
   reviews?: Review[];
 };
 
+// ============================================================
+// MAIN COMPONENT
+// ============================================================
 export default function ProductDetailPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { slug = "" } = useParams();
   const navigate = useNavigate();
   const { add } = useCart();
@@ -54,112 +86,177 @@ export default function ProductDetailPage() {
   const [reviewErr, setReviewErr] = useState("");
   const [addErr, setAddErr] = useState("");
 
-  const [selectedColor, setSelectedColor] = useState<string>("");
+  // Selection state
+  const [selectedImageId, setSelectedImageId] = useState<string>("");
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
   const [showVideo, setShowVideo] = useState(false);
-  const [showOverlay, setShowOverlay] = useState(true);
 
+  // ============================================================
+  // LOAD PRODUCT
+  // ============================================================
   const load = () => {
     setLoading(true);
-    api.get(`/store/products/${slug}/`)
+    const currentLang = i18n.language.startsWith("am") ? "am" : "en";
+    
+    api.get(`/store/products/${slug}/`, {
+      headers: { "Accept-Language": currentLang }
+    })
       .then(({ data }) => {
         setProduct(data);
         setReviews(data.reviews || []);
-        const variants: Variant[] = data.variants || [];
-        const colors = Array.from(new Set(variants.map(v => v.color).filter(Boolean)));
-        const sizes = Array.from(new Set(variants.map(v => v.size).filter(Boolean)));
-        setSelectedColor(colors[0] || "");
-        setSelectedSize(sizes[0] || "");
+        
+        // Auto-select the primary image (or the first available one)
+        const primary = data.images.find((img: ProductImage) => img.is_primary) || data.images[0];
+        if (primary) {
+          setSelectedImageId(primary.id);
+          setSelectedSize(primary.size || "");
+        }
       })
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [slug]);
+  useEffect(load, [slug, i18n.language]);
 
-  const colors = useMemo(() => {
-    if (!product?.variants) return [];
-    const map = new Map<string, string>();
-    product.variants.forEach(v => {
-      if (v.color) map.set(v.color, v.color_hex || "#cccccc");
-    });
-    return Array.from(map.entries()).map(([name, hex]) => ({ name, hex }));
+  // ============================================================
+  // DERIVED STATE (Images, Stock, Sizes)
+  // ============================================================
+  const selectedImage = useMemo(() => {
+    if (!product) return null;
+    return product.images.find(img => img.id === selectedImageId) || product.images[0] || null;
+  }, [product, selectedImageId]);
+
+  // Find all unique sizes available across all images
+  const availableSizes = useMemo(() => {
+    if (!product) return [];
+    const sizes = product.images.map(img => img.size).filter(Boolean);
+    return Array.from(new Set(sizes)) as string[];
   }, [product]);
 
-  const sizes = useMemo(() => {
-    if (!product?.variants) return [];
-    return Array.from(new Set(
-      product.variants.filter(v => !selectedColor || v.color === selectedColor).map(v => v.size).filter(Boolean)
-    ));
-  }, [product, selectedColor]);
-
-  const selectedVariant = useMemo(() => {
-    if (!product?.variants) return null;
-    return product.variants.find(v =>
-      (!selectedColor || v.color === selectedColor) && (!selectedSize || v.size === selectedSize)
-    ) || null;
-  }, [product, selectedColor, selectedSize]);
-
+  // Gallery (Primary images first, then overlay candidates, then videos)
   const galleryImages = useMemo(() => {
     if (!product) return [];
+    
+    // Per-color images
+    const fromImages = product.images.map(i => ({
+      id: i.id,
+      url: i.image,
+      alt: i.alt_text || product.name,
+      isOverlay: false,
+      overlay_x: 0, 
+      overlay_y: 0, 
+      overlay_width: 0,
+      stock: i.stock,
+      size: i.size,
+      color: i.color
+    }));
+
+    // Extra media images (overlays, etc.)
     const fromMedia = (product.media || []).filter(m => m.media_type === "image").map(m => ({
-      id: m.id, url: m.url, alt: m.alt_text, isOverlay: m.is_overlay,
-      overlay_x: m.overlay_x, overlay_y: m.overlay_y, overlay_width: m.overlay_width,
+      id: m.id,
+      url: m.url,
+      alt: m.alt_text || product.name,
+      isOverlay: m.is_overlay,
+      overlay_x: m.overlay_x,
+      overlay_y: m.overlay_y,
+      overlay_width: m.overlay_width,
+      stock: 0,
+      size: "",
+      color: ""
     }));
-    const fromImages = (product.images || []).map(i => ({
-      id: i.id, url: i.image, alt: i.alt_text || product.name,
-      isOverlay: false, overlay_x: 0, overlay_y: 0, overlay_width: 0,
-    }));
-    return [...fromMedia, ...fromImages];
+
+    return [...fromImages, ...fromMedia];
   }, [product]);
 
   const videos = useMemo(() => (product?.media || []).filter(m => m.media_type === "video"), [product]);
 
+  // OVERLAY LOGIC: Moved ABOVE the early returns
+  const activeOverlay = useMemo(() => {
+    if (!product || !selectedImageId) return null;
+    
+    const applicableOverlays = product.media.filter(
+      m => m.media_type === "image" && m.is_overlay && (!m.image || m.image === selectedImageId)
+    );
+
+    // Return the most specific one (the one tied to the image) or fallback to the global one
+    return applicableOverlays.find(m => m.image === selectedImageId) || applicableOverlays[0] || null;
+  }, [product, selectedImageId]);
+
+  // ============================================================
+  // EARLY RETURNS (MUST BE AFTER ALL HOOKS)
+  // ============================================================
   if (loading) return <p className="p-4 text-xs text-center text-gray-500">{t("product.loading")}</p>;
   if (!product) return <p className="p-4 text-xs text-center text-gray-500">{t("product.not_found")}</p>;
 
-  const baseAvail = product.availability ?? { state: "out", stock: 0, reorder_level: 0, can_buy: false };
-  const variantStock = selectedVariant ? selectedVariant.stock : baseAvail.stock;
-  const reorder = baseAvail.reorder_level;
-  const isComingSoon = variantStock === 0;
-  const isLowStock = variantStock > 0 && variantStock <= reorder;
-  const canBuy = variantStock > 0;
-  const displayPrice = selectedVariant?.price_override ?? product.current_price;
+  // ============================================================
+  // AVAILABILITY & PRICING (Normal variables, no hooks)
+  // ============================================================
+  const currentStock = selectedImage ? selectedImage.stock : (product.availability?.stock || 0);
+  const reorderLevel = selectedImage ? selectedImage.reorder_level : (product.availability?.reorder_level || 0);
+  
+  const isOutOfStock = currentStock === 0;
+  const isLowStock = currentStock > 0 && currentStock <= reorderLevel;
+  const canBuy = currentStock > 0;
+
+  const displayPrice = product.current_price;
   const activeImg = galleryImages[activeMediaIdx];
-  const overlayCandidates = galleryImages.filter(i => i.isOverlay);
+
+  // ============================================================
+  // ACTIONS
+  // ============================================================
+  const handleSizeSelect = (size: string) => {
+    setSelectedSize(size);
+    if (!product) return;
+    
+    const currentIsCompatible = selectedImage?.size === size || !selectedImage?.size;
+    if (!currentIsCompatible) {
+      const compatibleImg = product.images.find(img => img.size === size && img.stock > 0) 
+                         || product.images.find(img => img.size === size);
+      if (compatibleImg) {
+        setSelectedImageId(compatibleImg.id);
+        const idx = galleryImages.findIndex(g => g.id === compatibleImg.id);
+        if (idx !== -1) setActiveMediaIdx(idx);
+      }
+    }
+  };
 
   const onAdd = async () => {
     if (!canBuy || adding) return;
-    if (qty > variantStock) {
-      setAddErr(`Only ${variantStock} available.`);
+    if (qty > currentStock) {
+      setAddErr(t("common.only_available", { count: currentStock }));
       setTimeout(() => setAddErr(""), 2500);
       return;
     }
-    setAdding(true);
-    setAddErr("");
+    
+    setAdding(true); setAddErr("");
     try {
       if (user) {
-        await api.post("/store/cart/add/", {
-          product: product.id, variant_id: selectedVariant?.id || null, quantity: Math.max(1, qty),
+        await api.post("/store/cart/add/", { 
+          product: product.id, 
+          image: selectedImage?.id || null, 
+          size: selectedSize || "", 
+          quantity: Math.max(1, qty) 
         });
         window.dispatchEvent(new Event("cart-updated"));
       } else {
         const addedQty = add({
-            productId: product.id, slug: product.slug,
-            name: product.name + (selectedVariant ? ` (${selectedVariant.color})` : ""),
-            price: Math.round(Number(displayPrice) * 100), image: product.primary_image, stock: variantStock,
+            productId: product.id, 
+            slug: product.slug,
+            name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
+            price: Math.round(Number(displayPrice) * 100), 
+            image: selectedImage?.url || product.primary_image, 
+            stock: currentStock,
+            imageId: selectedImage?.id
           }, Math.max(1, qty));
         if (addedQty === 0) {
-          setAddErr("Max stock in cart."); setTimeout(() => setAddErr(""), 2500); return;
+          setAddErr(t("common.max_stock_cart")); setTimeout(() => setAddErr(""), 2500); return;
         }
       }
       navigate("/cart");
     } catch (err: any) {
-      setAddErr(err?.response?.data?.error || "Could not add to cart.");
+      setAddErr(err?.response?.data?.error || t("common.could_not_add_cart"));
       setTimeout(() => setAddErr(""), 2500);
-    } finally {
-      setAdding(false);
-    }
+    } finally { setAdding(false); }
   };
 
   const submitReview = async (e: React.FormEvent) => {
@@ -170,23 +267,29 @@ export default function ProductDetailPage() {
       setMyComment("");
       load();
     } catch (e: any) {
-      setReviewErr(e.response?.data?.error || "Could not submit review.");
+      setReviewErr(e.response?.data?.error || t("common.could_not_submit_review"));
     }
   };
 
+  // ============================================================
+  // RENDER
+  // ============================================================
   return (
     <div className="max-w-4xl mx-auto px-3 py-4">
-      <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-blue-600 mb-3 flex items-center gap-1">
-        ← {t("product.back")}
-      </button>
+      <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-blue-600 mb-3 flex items-center gap-1">← {t("product.back")}</button>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white dark:bg-gray-900 rounded-xl p-4 sm:p-5 border border-gray-200 dark:border-gray-800 shadow-sm">
         
-        {/* GALLERY */}
+        {/* ======================= LEFT: GALLERY ======================= */}
         <div className="flex flex-col-reverse sm:flex-row gap-3">
+          {/* Thumbnails */}
           <div className="flex sm:flex-col gap-2 overflow-x-auto sm:overflow-y-auto max-h-[350px] shrink-0 scrollbar-hide">
             {galleryImages.map((img, idx) => (
-              <button key={img.id} onClick={() => { setActiveMediaIdx(idx); setShowVideo(false); }}
+              <button key={img.id} onClick={() => { 
+                  setActiveMediaIdx(idx); 
+                  setShowVideo(false);
+                  if (img.stock !== undefined) setSelectedImageId(img.id);
+                }}
                 className={`w-12 h-12 rounded border transition shrink-0 ${activeMediaIdx === idx && !showVideo ? "border-blue-600 ring-1 ring-blue-600" : "border-gray-200 dark:border-gray-700"}`}>
                 <img src={img.url} alt={img.alt} className="w-full h-full object-cover" />
               </button>
@@ -199,6 +302,7 @@ export default function ProductDetailPage() {
             ))}
           </div>
 
+          {/* Main Image / Video Area */}
           <div className="flex-1">
             <div className="aspect-square rounded-lg overflow-hidden bg-gray-50 dark:bg-gray-800 relative border border-gray-100 dark:border-gray-800">
               {showVideo && videos[0] ? (
@@ -206,24 +310,33 @@ export default function ProductDetailPage() {
               ) : activeImg ? (
                 <>
                   <img src={activeImg.url} alt={activeImg.alt} className="w-full h-full object-cover" />
-                  {overlayCandidates.length > 0 && showOverlay && (
-                    <div className="absolute border border-white shadow-md rounded-md overflow-hidden cursor-pointer"
+                  
+                  {/* OVERLAY RENDERING */}
+                  {activeOverlay && (
+                    <div 
+                      className="absolute border-2 border-white shadow-xl rounded-md overflow-hidden cursor-pointer z-10 hover:scale-105 transition-transform bg-white"
                       style={{
-                        left: `${(activeImg.isOverlay ? overlayCandidates.find(o => o.id !== activeImg.id)?.overlay_x ?? 0.82 : activeImg.overlay_x ?? 0.82) * 100}%`,
-                        top: `${(activeImg.isOverlay ? overlayCandidates.find(o => o.id !== activeImg.id)?.overlay_y ?? 0.08 : activeImg.overlay_y ?? 0.08) * 100}%`,
-                        width: `${(activeImg.isOverlay ? overlayCandidates.find(o => o.id !== activeImg.id)?.overlay_width ?? 0.16 : activeImg.overlay_width ?? 0.16) * 100}%`,
+                        left: `${activeOverlay.overlay_x * 100}%`,
+                        top: `${activeOverlay.overlay_y * 100}%`,
+                        width: `${(activeOverlay.overlay_width || 0.16) * 100}%`,
                         transform: "translate(-50%, -50%)",
                       }}
-                      onClick={() => { const other = overlayCandidates.find(o => o.id !== activeImg.id); if (other) { const idx = galleryImages.findIndex(g => g.id === other.id); if (idx >= 0) setActiveMediaIdx(idx); } }}
+                      onClick={() => {
+                        // Clicking the overlay switches to it as the main image
+                        const idx = galleryImages.findIndex(g => g.id === activeOverlay.id);
+                        if (idx !== -1) setActiveMediaIdx(idx);
+                      }}
+                      title="View alternate angle"
                     >
-                      <img src={overlayCandidates.find(o => o.id !== activeImg.id)?.url} alt="other" className="w-full h-full object-cover" />
+                      <img src={activeOverlay.url} alt="alternate view" className="w-full h-full object-cover" />
                     </div>
                   )}
                 </>
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-gray-400"><ImageOff className="w-8 h-8" /></div>
               )}
-
+              
+              {/* Navigation Arrows */}
               {galleryImages.length > 1 && !showVideo && (
                 <>
                   <button onClick={() => setActiveMediaIdx(i => (i - 1 + galleryImages.length) % galleryImages.length)} className="absolute left-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronLeft size={16} /></button>
@@ -234,44 +347,72 @@ export default function ProductDetailPage() {
           </div>
         </div>
 
-        {/* INFO */}
+        {/* ======================= RIGHT: DETAILS ======================= */}
         <div className="flex flex-col">
-          <p className="text-[10px] uppercase tracking-wider text-gray-400 mb-0.5">{product.category || "General"}</p>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">{product.name}</h1>
+          <p className="text-[10px] uppercase tracking-wider text-gray-400 mb-0.5">{product.category || t("common.general")}</p>
+          <h4 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">{product.name}</h4>
+          
           <div className="flex items-center gap-2 mb-3 text-xs text-gray-500">
             <Stars value={product.average_rating.average} />
             <span>{product.average_rating.average} ({product.average_rating.count})</span>
           </div>
+          
           <div className="text-2xl font-extrabold text-blue-600 mb-2 flex items-baseline gap-2">
-            {Number(displayPrice).toFixed(2)} ETB
-            {product.discount_price && !selectedVariant?.price_override && (
+            {Number(displayPrice).toFixed(2)} {t("common.etb")}
+            {product.discount_price && (
               <span className="text-xs font-normal line-through text-gray-400">{Number(product.price).toFixed(2)}</span>
             )}
           </div>
+          
           <p className="text-xs text-gray-600 dark:text-gray-400 mb-4 line-clamp-3">{product.description || t("product.no_description")}</p>
 
-          {colors.length > 0 && (
-            <div className="mb-3">
-              <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">Color: <span className="text-gray-500">{selectedColor}</span></p>
-              <div className="flex flex-wrap gap-1.5">
-                {colors.map(c => (
-                  <button key={c.name} onClick={() => { setSelectedColor(c.name); setSelectedSize(""); }}
-                    className={`w-6 h-6 rounded-full border-2 transition ${selectedColor === c.name ? "border-blue-600 ring-1" : "border-gray-200"}`}
-                    style={{ backgroundColor: c.hex }} />
+          {/* Color / Image Selector */}
+          {product.images.length > 0 && (
+            <div className="mb-4">
+              <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">
+                {t("common.color")}: <span className="text-gray-500">{selectedImage?.color || t("common.default")}</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {product.images.map(img => (
+                  <button 
+                    key={img.id} 
+                    onClick={() => { 
+                      setSelectedImageId(img.id); 
+                      setSelectedSize(img.size || ""); 
+                      const idx = galleryImages.findIndex(g => g.id === img.id);
+                      if (idx !== -1) setActiveMediaIdx(idx);
+                    }}
+                    className={`w-12 h-12 rounded-lg border-2 overflow-hidden transition ${selectedImageId === img.id ? "border-blue-600 ring-2 ring-blue-100" : "border-gray-200 hover:border-gray-300"}`}
+                    title={img.color}
+                  >
+                    <img src={img.image} alt={img.color} className="w-full h-full object-cover" />
+                  </button>
                 ))}
               </div>
             </div>
           )}
 
-          {sizes.length > 0 && (
+          {/* Size Selector */}
+          {availableSizes.length > 0 && (
             <div className="mb-4">
-              <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">Size: <span className="text-gray-500">{selectedSize}</span></p>
+              <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">
+                {t("common.size")}: <span className="text-gray-500">{selectedSize || t("common.default")}</span>
+              </p>
               <div className="flex flex-wrap gap-1.5">
-                {sizes.map(s => {
-                  const out = !product.variants.find(v => (!selectedColor || v.color === selectedColor) && v.size === s)?.stock;
+                {availableSizes.map(s => {
+                  const hasStock = product.images.some(img => img.size === s && img.stock > 0);
                   return (
-                    <button key={s} disabled={out} onClick={() => setSelectedSize(s)}
-                      className={`px-2 py-1 rounded border text-xs ${selectedSize === s ? "border-blue-600 bg-blue-50 text-blue-700 font-semibold" : out ? "border-gray-200 text-gray-300 cursor-not-allowed" : "border-gray-300 hover:border-gray-400"}`}>
+                    <button 
+                      key={s} 
+                      disabled={!hasStock} 
+                      onClick={() => handleSizeSelect(s)}
+                      className={`px-3 py-1 rounded border text-xs transition
+                        ${selectedSize === s 
+                          ? "border-blue-600 bg-blue-50 text-blue-700 font-semibold" 
+                          : !hasStock 
+                            ? "border-gray-200 text-gray-300 cursor-not-allowed line-through" 
+                            : "border-gray-300 hover:border-gray-400"}`}
+                    >
                       {s}
                     </button>
                   );
@@ -280,17 +421,23 @@ export default function ProductDetailPage() {
             </div>
           )}
 
-          <div className="mb-4 text-xs">
-            <span className={isComingSoon ? "text-amber-600 font-medium" : isLowStock ? "text-orange-600 font-medium" : "text-gray-500"}>
-              {isComingSoon ? t("product.coming_soon") : `${t("product.in_stock")}: ${variantStock}`}
+          {/* Stock Badge */}
+          <div className="mb-4 text-xs font-medium">
+            <span className={isOutOfStock ? "text-red-500" : isLowStock ? "text-orange-500" : "text-green-600"}>
+              {isOutOfStock 
+                ? t("product.coming_soon") 
+                : isLowStock 
+                  ? `Low stock: only ${currentStock} left!` 
+                  : `${t("product.in_stock")}: ${currentStock}`}
             </span>
           </div>
 
+          {/* Add to Cart */}
           <div className="flex items-center gap-2 mt-auto">
             <div className="flex items-center border border-gray-300 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 h-10">
               <button onClick={() => setQty(Math.max(1, qty - 1))} disabled={!canBuy || qty <= 1} className="px-2.5 text-sm disabled:opacity-40">−</button>
               <span className="w-8 text-center text-xs font-semibold">{qty}</span>
-              <button onClick={() => setQty(Math.min(qty + 1, variantStock))} disabled={!canBuy || qty >= variantStock} className="px-2.5 text-sm disabled:opacity-40">+</button>
+              <button onClick={() => setQty(Math.min(qty + 1, currentStock))} disabled={!canBuy || qty >= currentStock} className="px-2.5 text-sm disabled:opacity-40">+</button>
             </div>
             <button onClick={onAdd} disabled={!canBuy || adding} className="flex-1 h-10 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400 transition flex items-center justify-center gap-1.5">
               {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : !canBuy ? t("product.coming_soon") : t("product.add_to_cart")}
@@ -300,9 +447,9 @@ export default function ProductDetailPage() {
         </div>
       </div>
 
-      {/* REVIEWS */}
+      {/* ======================= REVIEWS ======================= */}
       <section className="mt-5 bg-white dark:bg-gray-900 rounded-xl p-4 border border-gray-200 dark:border-gray-800 shadow-sm">
-        <h2 className="text-sm font-bold mb-3">{t("product.reviews")} ({reviews.length})</h2>
+        <h5 className="text-sm font-bold mb-3">{t("product.reviews")} ({reviews.length})</h5>
         {user && (
           <form onSubmit={submitReview} className="mb-4 space-y-2">
             {reviewErr && <p className="text-red-600 text-xs">{reviewErr}</p>}

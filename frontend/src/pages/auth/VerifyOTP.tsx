@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { KeyRound } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
 export default function VerifyOTP() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const { refreshMe, mergeGuestCart } = useAuth();
@@ -56,7 +58,7 @@ export default function VerifyOTP() {
         data?.email?.[0] ||
         data?.non_field_errors?.[0] ||
         data?.error ||
-        "Invalid or expired code.";
+        t("verify_otp.invalid_expired");
       setErr(msg);
     } finally {
       setLoading(false);
@@ -69,17 +71,17 @@ export default function VerifyOTP() {
     setResending(true);
     try {
       await api.post(resendUrl, { email });
-      setInfo("A new code has been sent to your email.");
+      setInfo(t("verify_otp.new_code_sent"));
       setCode("");
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not resend code.");
+      setErr(e.response?.data?.error || t("verify_otp.could_not_resend"));
     } finally {
       setResending(false);
     }
   };
 
   const title =
-    mode === "signup" ? "Verify your email" : "Verify your code";
+    mode === "signup" ? t("verify_otp.title_signup") : t("verify_otp.title_reset");
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors">
@@ -91,10 +93,9 @@ export default function VerifyOTP() {
           {title}
         </h4>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 text-center">
-          We sent a 6-digit code to <strong>{email}</strong>.
+          {t("verify_otp.sent_to")} <strong>{email}</strong>.
         </p>
 
-        {/* ...rest identical to your current file... */}
         {err && (
           <p className="text-red-600 dark:text-red-400 text-sm mb-3 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
             {err}
@@ -108,7 +109,7 @@ export default function VerifyOTP() {
 
         <label className="block mb-3">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            Email
+            {t("auth.email")}
           </span>
           <input
             type="email"
@@ -121,7 +122,7 @@ export default function VerifyOTP() {
 
         <label className="block mb-4">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            6-digit code
+            {t("verify_otp.code_label")}
           </span>
           <div className="relative mt-1">
             <KeyRound className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
@@ -143,7 +144,7 @@ export default function VerifyOTP() {
           disabled={loading}
           className="w-full bg-blue-600 text-white py-2 rounded font-medium hover:bg-blue-700 disabled:opacity-50"
         >
-          {loading ? "Verifying..." : "Verify code"}
+          {loading ? t("verify_otp.verifying") : t("verify_otp.verify")}
         </button>
 
         <div className="text-center mt-4">
@@ -153,7 +154,7 @@ export default function VerifyOTP() {
             disabled={resending}
             className="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
           >
-            {resending ? "Sending..." : "Resend code"}
+            {resending ? t("verify_otp.resending") : t("verify_otp.resend")}
           </button>
         </div>
 
@@ -162,7 +163,7 @@ export default function VerifyOTP() {
             to="/login"
             className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
           >
-            Back to sign in
+            {t("auth.back_to_sign_in")}
           </Link>
         </p>
       </form>

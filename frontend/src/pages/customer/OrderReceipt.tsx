@@ -28,7 +28,7 @@ export default function OrderReceipt() {
   useEffect(() => {
     api.get(`/store/orders/${id}/`)
       .then(({ data }) => setOrder(data))
-      .catch((e: any) => setErr(e.response?.data?.error || "Could not load receipt."))
+      .catch((e: any) => setErr(e.response?.data?.error || t("common.could_not_load_receipt")))
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -59,7 +59,7 @@ export default function OrderReceipt() {
         style={{ direction: "ltr" }}
       >
         <div className="text-center border-b pb-6 mb-6">
-          <h1 className="text-3xl font-bold mb-2 text-black">Shop</h1>
+          <h4 className="text-3xl font-bold mb-2 text-black">{t("common.shop")}</h4>
           <p className="text-sm text-gray-500">{t("receipt.official_receipt")}</p>
         </div>
 
@@ -99,8 +99,8 @@ export default function OrderReceipt() {
               <tr key={item.id} className="border-b border-gray-100">
                 <td className="py-3">{item.product_name}</td>
                 <td className="py-3 text-center">{item.quantity}</td>
-                <td className="py-3 text-right">{item.unit_price} ETB</td>
-                <td className="py-3 text-right">{item.subtotal} ETB</td>
+                <td className="py-3 text-right">{item.unit_price} {t("common.etb")}</td>
+                <td className="py-3 text-right">{item.subtotal} {t("common.etb")}</td>
               </tr>
             ))}
           </tbody>
@@ -110,7 +110,7 @@ export default function OrderReceipt() {
           <div className="w-1/2">
             <div className="flex justify-between py-1">
               <span className="text-gray-500">{t("receipt.subtotal")}</span>
-              <span>{order.total_amount} ETB</span>
+              <span>{order.total_amount} {t("common.etb")}</span>
             </div>
             <div className="flex justify-between py-1">
               <span className="text-gray-500">{t("receipt.shipping")}</span>
@@ -118,7 +118,7 @@ export default function OrderReceipt() {
             </div>
             <div className="flex justify-between py-2 border-t-2 border-gray-300 mt-2 text-lg font-bold">
               <span>{t("receipt.total_paid")}</span>
-              <span>{order.total_amount} ETB</span>
+              <span>{order.total_amount} {t("common.etb")}</span>
             </div>
           </div>
         </div>
@@ -140,7 +140,7 @@ export default function OrderReceipt() {
               {t("receipt.refund_status")} <span className="uppercase">{order.refund.status}</span>
             </p>
             <p><span className="font-semibold">{t("receipt.reason")}</span> {order.refund.reason}</p>
-            <p><span className="font-semibold">{t("receipt.amount")}</span> {order.refund.amount} ETB</p>
+            <p><span className="font-semibold">{t("receipt.amount")}</span> {order.refund.amount} {t("common.etb")}</p>
             {order.refund.review_note && (
               <p><span className="font-semibold">{t("receipt.admin_note")}</span> {order.refund.review_note}</p>
             )}
@@ -151,7 +151,9 @@ export default function OrderReceipt() {
           <p>{t("receipt.thank_you")}</p>
           <p>{t("receipt.contact")}</p>
           <p className="mt-2">{t("receipt.computer_generated")}</p>
+          <img src="sign.png" alt="signature" />
         </div>
+        
       </div>
     </div>
   );

@@ -44,10 +44,7 @@ INSTALLED_APPS = [
     "accounts",
     "store",
     "payments",
-    "recommendations",
-    # NOTE: we do NOT add `cloudinary_storage` / `cloudinary` to INSTALLED_APPS.
-    # We use the cloudinary SDK directly via our custom STORAGES backend.
-    # This avoids the abandoned django-cloudinary-storage package.
+    
 ]
 
 
@@ -57,8 +54,9 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
-    "corsheaders.middleware.CorsMiddleware",
+    "corsheaders.middleware.CorsMiddleware",    
     "django.contrib.sessions.middleware.SessionMiddleware",
+    'django.middleware.locale.LocaleMiddleware',
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -134,7 +132,18 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Africa/Addis_Ababa"
 USE_I18N = True
 USE_TZ = True
+LANGUAGE_COOKIE_NAME = 'django_language'
+LANGUAGE_COOKIE_AGE = 60 * 60 * 24 * 365  # 1 year
+LANGUAGE_COOKIE_PATH = '/'
 
+LANGUAGES = [
+    ('en', 'English'),
+    ('am', 'Amharic'),
+]
+
+LOCALE_PATHS = [
+    BASE_DIR / 'locale',
+]
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"

@@ -165,8 +165,8 @@ export default function ManageUsers() {
                   {tab === "customers" && (
                     <th className="px-2 py-2 text-left">Status</th>
                   )}
-                  {tab === "customers" && (
-                    <th className="px-2 py-2 text-left">Reason</th>
+                  {tab === "customers" &&   (
+                    <th className="px-2 py-2 text-left">why blocked</th>
                   )}
                   <th className="px-2 py-2 text-right">Actions</th>
                 </tr>

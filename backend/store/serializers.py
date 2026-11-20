@@ -1,44 +1,71 @@
 from rest_framework import serializers
 from django.utils.text import slugify
+from django.utils.translation import get_language
+import re
 
 from .models import (
     Category, Product, ProductImage, Inventory, Review,
     CartItem, Order, OrderItem, Refund,
-    ChatThread, ChatMessage,
-    ProductVariant, ProductMedia,   # ← ADDED
+    ChatThread, ChatMessage, ProductMedia,
 )
 
 
 # ============================================================
-# CATEGORIES / PRODUCTS
+# CATEGORIES
 # ============================================================
+
 class CategorySerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+    description = serializers.SerializerMethodField()
+
     class Meta:
         model = Category
-        fields = ["id", "name", "slug", "image"]
-
-
-class ProductImageSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ProductImage
-        fields = ["id", "image", "alt_text", "is_primary", "order"]
-
-
-# ---- Variants & Media (defined BEFORE consumers) ----
-class ProductVariantSerializer(serializers.ModelSerializer):
-    price_override = serializers.DecimalField(
-        max_digits=10, decimal_places=2,
-        required=False, allow_null=True, min_value=0,
-    )
-    stock = serializers.IntegerField(required=False, min_value=0)
-
-    class Meta:
-        model = ProductVariant
         fields = [
-            "id", "color", "color_hex", "size", "sku",
-            "price_override", "stock", "is_active",
+            "id", "name", "name_am", "slug", "description",
+            "description_am", "image", "is_active",
         ]
 
+    def get_name(self, obj):
+        lang = get_language()
+        return obj.name_am if lang == "am" and obj.name_am else obj.name
+
+    def get_description(self, obj):
+        lang = get_language()
+        return (
+            obj.description_am
+            if lang == "am" and obj.description_am
+            else obj.description
+        )
+
+
+class CategoryWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = [
+            "id", "name", "name_am", "slug", "description",
+            "description_am", "image", "is_active",
+        ]
+        read_only_fields = ["id", "slug"]
+
+    def validate_name(self, value):
+        qs = Category.objects.filter(name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                "A category with this name already exists."
+            )
+        return value
+
+    def create(self, validated_data):
+        if not validated_data.get("slug"):
+            validated_data["slug"] = slugify(validated_data["name"])
+        return super().create(validated_data)
+
+
+# ============================================================
+# PRODUCT MEDIA (overlay image / video)
+# ============================================================
 
 class ProductMediaSerializer(serializers.ModelSerializer):
     url = serializers.SerializerMethodField()
@@ -53,6 +80,7 @@ class ProductMediaSerializer(serializers.ModelSerializer):
         model = ProductMedia
         fields = [
             "id", "media_type", "url", "file", "alt_text",
+            "image",
             "is_overlay", "overlay_x", "overlay_y", "overlay_width",
             "is_primary", "order",
         ]
@@ -77,7 +105,12 @@ class ProductMediaSerializer(serializers.ModelSerializer):
             if media_type == "image":
                 if ext not in self.IMAGE_EXTENSIONS:
                     raise serializers.ValidationError(
-                        {"file": f"Unsupported image format: .{ext}. Allowed: {sorted(self.IMAGE_EXTENSIONS)}"}
+                        {
+                            "file": (
+                                f"Unsupported image format: .{ext}. "
+                                f"Allowed: {sorted(self.IMAGE_EXTENSIONS)}"
+                            )
+                        }
                     )
                 if f.size > self.MAX_IMAGE_MB * 1024 * 1024:
                     raise serializers.ValidationError(
@@ -86,7 +119,12 @@ class ProductMediaSerializer(serializers.ModelSerializer):
             elif media_type == "video":
                 if ext not in self.VIDEO_EXTENSIONS:
                     raise serializers.ValidationError(
-                        {"file": f"Unsupported video format: .{ext}. Allowed: {sorted(self.VIDEO_EXTENSIONS)}"}
+                        {
+                            "file": (
+                                f"Unsupported video format: .{ext}. "
+                                f"Allowed: {sorted(self.VIDEO_EXTENSIONS)}"
+                            )
+                        }
                     )
                 if f.size > self.MAX_VIDEO_MB * 1024 * 1024:
                     raise serializers.ValidationError(
@@ -97,17 +135,81 @@ class ProductMediaSerializer(serializers.ModelSerializer):
                     {"media_type": "Must be 'image' or 'video'."}
                 )
 
-        # Overlay only makes sense for images
-        if attrs.get("is_overlay") and attrs.get("media_type") == "video":
+        if attrs.get("is_overlay") and media_type == "video":
             raise serializers.ValidationError(
                 {"is_overlay": "Video cannot be used as overlay."}
             )
 
+        # overlay coordinate sanity check
+        for coord in ("overlay_x", "overlay_y", "overlay_width"):
+            v = attrs.get(coord)
+            if v is not None and not (0 <= v <= 1):
+                raise serializers.ValidationError(
+                    {coord: "Must be between 0 and 1."}
+                )
+
         return attrs
 
-# ---- Product list/detail ----
+
+# ============================================================
+# PRODUCT IMAGES  (one image = one color/size with own stock)
+# ============================================================
+
+class ProductImageSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+    is_low = serializers.BooleanField(read_only=True)
+    availability = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = ProductImage
+        fields = [
+            "id", "image", "url", "alt_text", "is_primary", "order",
+            "color", "color_hex", "size", "sku",
+            "stock", "reorder_level", "is_low", "availability",
+        ]
+        read_only_fields = ["id", "url", "is_low", "availability"]
+
+    def get_url(self, obj):
+        if not obj.image:
+            return None
+        request = self.context.get("request")
+        url = obj.image.url
+        return request.build_absolute_uri(url) if request else url
+
+
+class ProductImageWriteSerializer(serializers.ModelSerializer):
+    image = serializers.ImageField(required=False)
+    stock = serializers.IntegerField(required=False, min_value=0)
+    reorder_level = serializers.IntegerField(required=False, min_value=0)
+    color_hex = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+
+    class Meta:
+        model = ProductImage
+        fields = [
+            "id", "image", "alt_text", "is_primary", "order",
+            "color", "color_hex", "size", "sku", "stock", "reorder_level",
+        ]
+        read_only_fields = ["id"]
+
+    def validate_color_hex(self, value):
+        if value and not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            raise serializers.ValidationError(
+                "Must be a hex color like #RRGGBB."
+            )
+        return value.lower() if value else ""
+
+    def validate(self, attrs):
+        if self.instance is None and not attrs.get("image"):
+            raise serializers.ValidationError({"image": "Image is required."})
+        return attrs
+# ============================================================
+# PRODUCT (LIST)
+# ============================================================
+
 class ProductListSerializer(serializers.ModelSerializer):
-    category = serializers.CharField(source="category.name", read_only=True)
+    name = serializers.SerializerMethodField()
+    description = serializers.SerializerMethodField()
+    category = serializers.SerializerMethodField()
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     primary_image = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
@@ -120,15 +222,39 @@ class ProductListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = [
-            "id", "name", "slug", "price", "discount_price", "current_price",
-            "category", "category_slug", "brand", "tags",
-            "primary_image", "average_rating",
-            "availability",
-            "is_active",
-            "stock",
+            "id", "name", "slug", "description", "price", "discount_price",
+            "current_price", "category", "category_slug", "brand", "tags",
+            "primary_image", "average_rating", "availability",
+            "is_active", "stock",
         ]
 
+    def get_name(self, obj):
+        lang = get_language()
+        return obj.name_am if lang == "am" and obj.name_am else obj.name
+
+    def get_description(self, obj):
+        lang = get_language()
+        return (
+            obj.description_am
+            if lang == "am" and obj.description_am
+            else obj.description
+        )
+
+    def get_category(self, obj):
+        if not obj.category:
+            return None
+        lang = get_language()
+        return (
+            obj.category.name_am
+            if lang == "am" and obj.category.name_am
+            else obj.category.name
+        )
+
     def get_stock(self, obj):
+        # Aggregate across all per-color images
+        total = sum(img.stock for img in obj.images.all())
+        if total > 0:
+            return total
         inv = getattr(obj, "inventory", None)
         return inv.stock if inv else 0
 
@@ -136,15 +262,16 @@ class ProductListSerializer(serializers.ModelSerializer):
         return getattr(obj, "inventory", None)
 
     def get_primary_image(self, obj):
-        # Prefer ProductMedia marked primary
+        # prefer dedicated media primary
         media = obj.media.filter(media_type="image", is_primary=True).first()
         if media and media.file:
             request = self.context.get("request")
             url = media.file.url
             return request.build_absolute_uri(url) if request else url
 
+        # fall back to per-color image primary / first
         img = obj.images.filter(is_primary=True).first() or obj.images.first()
-        if not img:
+        if not img or not img.image:
             return None
         request = self.context.get("request")
         url = img.image.url
@@ -154,71 +281,50 @@ class ProductListSerializer(serializers.ModelSerializer):
         return obj.average_rating
 
     def get_availability(self, obj):
-        """
-        state:
-          - "out"  → stock == 0
-          - "low"  → stock <= reorder_level
-          - "in"   → otherwise
-        """
-        inv = self._inv(obj)
-        stock = inv.stock if inv else 0
-        reorder = inv.reorder_level if inv else 0
+        total = self.get_stock(obj)
 
-        if stock == 0:
+        reorder_vals = [img.reorder_level for img in obj.images.all()]
+        inv = self._inv(obj)
+        reorder = (
+            max(reorder_vals)
+            if reorder_vals
+            else (inv.reorder_level if inv else 0)
+        )
+
+        if total == 0:
             state = "out"
-        elif stock <= reorder:
+        elif total <= reorder:
             state = "low"
         else:
             state = "in"
 
         return {
             "state": state,
-            "stock": stock,
+            "stock": total,
             "reorder_level": reorder,
-            "can_buy": stock > 0,
+            "can_buy": total > 0,
         }
 
 
+# ============================================================
+# PRODUCT (DETAIL)  — includes images[] + media[]
+# ============================================================
+
 class ProductDetailSerializer(ProductListSerializer):
     images = ProductImageSerializer(many=True, read_only=True)
-    variants = ProductVariantSerializer(many=True, read_only=True)
     media = ProductMediaSerializer(many=True, read_only=True)
-    description = serializers.CharField()
-    tags = serializers.CharField()
+    name_am = serializers.CharField(read_only=True)
+    description_am = serializers.CharField(read_only=True)
 
     class Meta(ProductListSerializer.Meta):
         fields = ProductListSerializer.Meta.fields + [
-            "description", "tags", "images", "variants", "media", "created_at",
+            "images", "media", "created_at", "name_am", "description_am",
         ]
 
 
-class ReviewSerializer(serializers.ModelSerializer):
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-    user_name = serializers.CharField(source="user.full_name", read_only=True)
-
-    class Meta:
-        model = Review
-        fields = ["id", "rating", "comment", "created_at", "user_email", "user_name"]
-
-
-class CategoryWriteSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Category
-        fields = ["id", "name", "slug", "description", "image", "is_active"]
-
-    def validate_name(self, value):
-        qs = Category.objects.filter(name__iexact=value)
-        if self.instance:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError("A category with this name already exists.")
-        return value
-
-    def create(self, validated_data):
-        if not validated_data.get("slug"):
-            validated_data["slug"] = slugify(validated_data["name"])
-        return super().create(validated_data)
-
+# ============================================================
+# PRODUCT (WRITE)
+# ============================================================
 
 class ProductWriteSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(
@@ -253,7 +359,9 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             validated_data["slug"] = slug
 
         product = Product.objects.create(**validated_data)
-        Inventory.objects.create(product=product, stock=stock, reorder_level=reorder)
+        Inventory.objects.create(
+            product=product, stock=stock, reorder_level=reorder
+        )
         return product
 
     def update(self, instance, validated_data):
@@ -275,74 +383,214 @@ class ProductWriteSerializer(serializers.ModelSerializer):
         return instance
 
 
+# ============================================================
+# INVENTORY  (fallback stock + aggregate)
+# ============================================================
+
 class InventorySerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     product_slug = serializers.CharField(source="product.slug", read_only=True)
     is_low = serializers.BooleanField(read_only=True)
+    total_image_stock = serializers.SerializerMethodField()
+    image_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Inventory
         fields = [
             "id", "product", "product_name", "product_slug",
-            "stock", "reorder_level", "is_low", "updated_at",
+            "stock", "reorder_level", "is_low",
+            "total_image_stock", "image_count", "updated_at",
         ]
-        read_only_fields = ["id", "updated_at", "product_name", "product_slug", "is_low"]
+        read_only_fields = [
+            "id", "updated_at", "product_name", "product_slug",
+            "is_low", "total_image_stock", "image_count",
+        ]
+
+    def get_total_image_stock(self, obj):
+        return sum(img.stock for img in obj.product.images.all())
+
+    def get_image_count(self, obj):
+        return obj.product.images.count()
+
+
+# ============================================================
+# REVIEW
+# ============================================================
+
+class ReviewSerializer(serializers.ModelSerializer):
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+    user_name = serializers.CharField(source="user.full_name", read_only=True)
+
+    class Meta:
+        model = Review
+        fields = [
+            "id", "rating", "comment", "created_at",
+            "user_email", "user_name",
+        ]
 
 
 # ============================================================
 # CART
 # ============================================================
+
 class CartItemSerializer(serializers.ModelSerializer):
     product_id = serializers.UUIDField(source="product.id", read_only=True)
     product_slug = serializers.CharField(source="product.slug", read_only=True)
-    product_name = serializers.CharField(source="product.name", read_only=True)
-    unit_price = serializers.DecimalField(
-        source="product.current_price", max_digits=12, decimal_places=2, read_only=True
+    product_name = serializers.SerializerMethodField()
+    image_id = serializers.UUIDField(source="image.id", read_only=True, allow_null=True)
+    image_url = serializers.SerializerMethodField()
+    color = serializers.CharField(source="image.color", read_only=True, default="")
+    color_hex = serializers.CharField(
+        source="image.color_hex", read_only=True, default=""
     )
-    image = serializers.SerializerMethodField()
-    subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
-    stock = serializers.SerializerMethodField()
+    size = serializers.CharField(source="image.size", read_only=True, default="")
+    unit_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True
+    )
+    subtotal = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True
+    )
+    stock = serializers.IntegerField(read_only=True)
+    availability = serializers.SerializerMethodField()
 
     class Meta:
         model = CartItem
         fields = [
             "id", "product_id", "product_slug", "product_name",
-            "unit_price", "image", "quantity", "subtotal", "stock",
+            "image_id", "image_url", "color", "color_hex", "size",
+            "unit_price", "quantity", "subtotal", "stock", "availability",
         ]
 
-    def get_image(self, obj):
-        media = obj.product.media.filter(media_type="image", is_primary=True).first()
-        if media and media.file:
-            request = self.context.get("request")
-            url = media.file.url
-            return request.build_absolute_uri(url) if request else url
+    def get_product_name(self, obj):
+        lang = get_language()
+        return (
+            obj.product.name_am
+            if lang == "am" and obj.product.name_am
+            else obj.product.name
+        )
 
-        img = obj.product.images.filter(is_primary=True).first() or obj.product.images.first()
-        if not img:
+    def get_image_url(self, obj):
+        if not obj.image or not obj.image.image:
             return None
         request = self.context.get("request")
-        url = img.image.url
+        url = obj.image.image.url
         return request.build_absolute_uri(url) if request else url
 
-    def get_stock(self, obj):
-        inv = getattr(obj.product, "inventory", None)
-        return inv.stock if inv else 0
+    def get_availability(self, obj):
+        s = obj.stock
+        if s == 0:
+            return "out"
+        if obj.image and s <= obj.image.reorder_level:
+            return "low"
+        return "in"
 
 
 # ============================================================
-# ORDER ITEMS
+# ORDER
 # ============================================================
+
 class OrderItemSerializer(serializers.ModelSerializer):
-    subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    subtotal = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True
+    )
 
     class Meta:
         model = OrderItem
-        fields = ["id", "product_name", "unit_price", "quantity", "subtotal"]
+        fields = [
+            "id", "product_name", "product_image_url",
+            "color", "color_hex", "size",
+            "unit_price", "quantity", "subtotal",
+        ]
 
+
+class OrderSerializer(serializers.ModelSerializer):
+    items = OrderItemSerializer(many=True, read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+    delivered_at = serializers.DateTimeField(read_only=True)
+    confirmed_by_customer = serializers.BooleanField(read_only=True)
+    delivery_condition = serializers.CharField(read_only=True)
+    delivery_condition_display = serializers.CharField(
+        source="get_delivery_condition_display", read_only=True
+    )
+    delivery_condition_note = serializers.CharField(read_only=True)
+    warranty_expires_at = serializers.DateTimeField(read_only=True)
+    warranty_active = serializers.BooleanField(read_only=True)
+    refund = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = [
+            "id", "status", "status_display",
+            "full_name", "phone", "shipping_address", "note",
+            "user_email", "total_amount", "chapa_checkout_url",
+            "created_at", "paid_at", "delivered_at",
+            "confirmed_by_customer", "delivery_condition",
+            "delivery_condition_display", "delivery_condition_note",
+            "warranty_expires_at", "warranty_active",
+            "items", "refund",
+        ]
+
+    def get_refund(self, obj):
+        r = obj.refunds.order_by("-created_at").first()
+        return RefundSerializer(r, context=self.context).data if r else None
+
+
+# ============================================================
+# REFUND
+# ============================================================
+
+class RefundSerializer(serializers.ModelSerializer):
+    ALLOWED_REASON_TYPES = ["unfunctional", "wrong_item", "damaged"]
+
+    order_id = serializers.UUIDField(source="order.id", read_only=True)
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+    proof_image = serializers.ImageField(read_only=True)
+    payment_proof = serializers.ImageField(read_only=True)
+    reason_type_display = serializers.CharField(
+        source="get_reason_type_display", read_only=True
+    )
+    resolution_type_display = serializers.CharField(
+        source="get_resolution_type_display", read_only=True
+    )
+    has_chat = serializers.SerializerMethodField()
+    chat_status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Refund
+        fields = [
+            "id", "order_id", "user_email", "reason",
+            "reason_type", "reason_type_display", "resolution_type", "resolution_type_display", "amount",
+            "status", "review_note", "proof_image", "created_at",
+            "has_chat", "chat_status", 
+            # Money Refund
+            "payment_reference", "payment_proof", "customer_confirmed", "customer_confirmed_at",
+            # Replacement
+            "replacement_tracking_no", "replacement_dispatched_at", "replacement_condition", "customer_confirmed_replacement", "customer_confirmed_replacement_at"
+        ]
+        read_only_fields = [
+            "status", "review_note", "created_at", "has_chat", "chat_status",
+            "payment_reference", "payment_proof", "customer_confirmed", "customer_confirmed_at",
+            "replacement_tracking_no", "replacement_dispatched_at", "replacement_condition", "customer_confirmed_replacement", "customer_confirmed_replacement_at"
+        ]
+
+    def validate_reason_type(self, value):
+        if value not in self.ALLOWED_REASON_TYPES:
+            raise serializers.ValidationError(
+                "Refund reason must be 'unfunctional', 'wrong_item', or 'damaged'."
+            )
+        return value
+
+    def get_has_chat(self, obj):
+        return hasattr(obj, "chat")
+
+    def get_chat_status(self, obj):
+        return obj.chat.status if hasattr(obj, "chat") else None
 
 # ============================================================
 # CHAT
 # ============================================================
+
 class ChatMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source="sender.full_name", read_only=True)
     sender_email = serializers.EmailField(source="sender.email", read_only=True)
@@ -352,8 +600,8 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatMessage
         fields = [
-            "id", "thread", "sender", "sender_name", "sender_email",
-            "sender_role", "text", "image", "created_at",
+            "id", "thread", "sender", "sender_name",
+            "sender_email", "sender_role", "text", "image", "created_at",
         ]
         read_only_fields = ["id", "sender", "thread", "created_at"]
 
@@ -373,101 +621,13 @@ class ChatThreadSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatThread
         fields = [
-            "id", "refund", "order_id", "customer", "customer_name",
-            "customer_email", "assigned_manager", "manager_name",
-            "status", "status_display",
-            "created_at", "updated_at", "messages",
+            "id", "refund", "order_id",
+            "customer", "customer_name", "customer_email",
+            "assigned_manager", "manager_name",
+            "status", "status_display", "created_at", "updated_at",
+            "messages",
         ]
         read_only_fields = [
-            "id", "customer", "assigned_manager", "status",
-            "created_at", "updated_at",
+            "id", "customer", "assigned_manager",
+            "status", "created_at", "updated_at",
         ]
-
-
-# ============================================================
-# REFUND
-# ============================================================
-class RefundSerializer(serializers.ModelSerializer):
-    ALLOWED_REASON_TYPES = ["unfunctional", "wrong_item"]
-
-    order_id = serializers.UUIDField(source="order.id", read_only=True)
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-    proof_image = serializers.ImageField(read_only=True)
-    reason_type_display = serializers.CharField(
-        source="get_reason_type_display", read_only=True
-    )
-    has_chat = serializers.SerializerMethodField()
-    chat_status = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Refund
-        fields = [
-            "id", "order_id", "user_email",
-            "reason", "reason_type", "reason_type_display",
-            "amount", "status", "review_note",
-            "proof_image", "created_at",
-            "has_chat", "chat_status",
-        ]
-        read_only_fields = [
-            "status", "review_note", "created_at",
-            "has_chat", "chat_status",
-        ]
-
-    def validate_reason_type(self, value):
-        if value not in self.ALLOWED_REASON_TYPES:
-            raise serializers.ValidationError(
-                "Refund reason must be 'unfunctional' or 'wrong_item'. "
-                "Physical damage is not a valid refund reason."
-            )
-        return value
-
-    def get_has_chat(self, obj):
-        return hasattr(obj, "chat")
-
-    def get_chat_status(self, obj):
-        if not hasattr(obj, "chat"):
-            return None
-        return obj.chat.status
-
-
-# ============================================================
-# ORDER
-# ============================================================
-class OrderSerializer(serializers.ModelSerializer):
-    items = OrderItemSerializer(many=True, read_only=True)
-    status_display = serializers.CharField(
-        source="get_status_display", read_only=True
-    )
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-
-    delivered_at = serializers.DateTimeField(read_only=True)
-    confirmed_by_customer = serializers.BooleanField(read_only=True)
-    delivery_condition = serializers.CharField(read_only=True)
-    delivery_condition_display = serializers.CharField(
-        source="get_delivery_condition_display", read_only=True
-    )
-    delivery_condition_note = serializers.CharField(read_only=True)
-
-    warranty_expires_at = serializers.DateTimeField(read_only=True)
-    warranty_active = serializers.BooleanField(read_only=True)
-
-    refund = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Order
-        fields = [
-            "id", "status", "status_display",
-            "full_name", "phone", "shipping_address", "note",
-            "user_email",
-            "total_amount", "chapa_checkout_url",
-            "created_at", "paid_at",
-            "delivered_at", "confirmed_by_customer",
-            "delivery_condition", "delivery_condition_display",
-            "delivery_condition_note",
-            "warranty_expires_at", "warranty_active",
-            "items", "refund",
-        ]
-
-    def get_refund(self, obj):
-        r = obj.refunds.order_by("-created_at").first()
-        return RefundSerializer(r, context=self.context).data if r else None
