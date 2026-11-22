@@ -14,17 +14,34 @@ export default function ForgotPassword() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
+
+    const trimmed = email.trim().toLowerCase();
+    if (!trimmed) {
+      setErr(t("auth.email_required"));
+      return;
+    }
+
     setLoading(true);
     try {
-      await api.post("/auth/password/reset/request/", { email });
-      navigate("/verify-otp", { state: { email } });
+      await api.post("/auth/password/reset/request/", { email: trimmed });
+
+      // ✅ Only redirect AFTER the server confirmed the email exists
+      //    (backend returns 200 only when a user was found)
+      navigate("/verify-otp", { state: { email: trimmed } });
     } catch (e: any) {
+      const status = e.response?.status;
       const data = e.response?.data || {};
 
-      // Server gave us a specific, user-friendly message
-      if (data.error) {
+      if (status === 404) {
+        // Email not registered — do NOT redirect
+        setErr(
+          data.error ||
+            t("password_reset.email_not_found") ||
+            "No account found with this email address."
+        );
+      } else if (data.error) {
         setErr(data.error);
-      } else if (e.response?.status === 429) {
+      } else if (status === 429) {
         setErr(t("password_reset.too_many_attempts"));
       } else {
         setErr(t("password_reset.something_wrong"));
@@ -64,6 +81,7 @@ export default function ForgotPassword() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
+              autoComplete="email"
               className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
             />
           </div>

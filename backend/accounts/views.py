@@ -976,9 +976,6 @@ class SetPasswordView(APIView):
         return Response({"message": "Password set successfully."})
 
 
-# ============================================================
-# PASSWORD RESET VIA OTP
-# ============================================================
 class RequestPasswordResetView(APIView):
     permission_classes = [AllowAny]
     OTP_EXPIRY_MINUTES = 10
@@ -986,42 +983,48 @@ class RequestPasswordResetView(APIView):
     def post(self, request):
         s = RequestPasswordResetSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        email = s.validated_data["email"]
+        email = s.validated_data["email"].lower().strip()
 
         user = User.objects.filter(
             email__iexact=email, is_active=True
         ).first()
 
-        if user:
-            PasswordResetOTP.objects.filter(
-                user=user, is_used=False
-            ).update(is_used=True)
-
-            code = f"{random.randint(0, 999999):06d}"
-            PasswordResetOTP.objects.create(
-                user=user,
-                code=code,
-                expires_at=timezone.now() + timedelta(
-                    minutes=self.OTP_EXPIRY_MINUTES
-                ),
+        # ── NEW: reject unknown emails explicitly ──
+        if not user:
+            return Response(
+                {"error": "No account found with this email address."},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
-            try:
-                send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
-            except OTPDeliveryError as e:
-                logger.error(
-                    f"[OTP] Delivery failed ({e.code}) for {user.email}: "
-                    f"{e.detail}"
-                )
-                return Response(
-                    {"error": e.user_msg, "code": e.code},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
+        # Invalidate any previous unused OTPs
+        PasswordResetOTP.objects.filter(
+            user=user, is_used=False
+        ).update(is_used=True)
+
+        code = f"{random.randint(0, 999999):06d}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            code=code,
+            expires_at=timezone.now() + timedelta(
+                minutes=self.OTP_EXPIRY_MINUTES
+            ),
+        )
+
+        try:
+            send_otp_email(user, code, self.OTP_EXPIRY_MINUTES)
+        except OTPDeliveryError as e:
+            logger.error(
+                f"[OTP] Delivery failed ({e.code}) for {user.email}: "
+                f"{e.detail}"
+            )
+            return Response(
+                {"error": e.user_msg, "code": e.code},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         return Response({
-            "message": "If that email exists, a reset code has been sent."
+            "message": "A reset code has been sent to your email.",
         })
-
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]
