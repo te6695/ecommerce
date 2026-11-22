@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useCart } from "../../hooks/useCart";
 import { useAuth } from "../../context/AuthContext";
-import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight } from "lucide-react";
+import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight,Zap } from "lucide-react";
 
 // ============================================================
 // TYPES
@@ -81,6 +81,7 @@ export default function ProductDetailPage() {
   const [qty, setQty] = useState(1);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [buying, setBuying] = useState(false);
   const [myRating, setMyRating] = useState(5);
   const [myComment, setMyComment] = useState("");
   const [reviewErr, setReviewErr] = useState("");
@@ -259,6 +260,47 @@ export default function ProductDetailPage() {
     } finally { setAdding(false); }
   };
 
+const onBuyNow = async () => {
+  if (!canBuy || buying || adding) return;
+
+  setBuying(true);
+  setAddErr("");
+  try {
+    if (user) {
+      await api.post("/store/cart/add/", {
+        product: product.id,
+        image: selectedImage?.id || null,
+        size: selectedSize || "",
+        quantity: 1,
+      });
+      window.dispatchEvent(new Event("cart-updated"));
+    } else {
+      const addedQty = add(
+        {
+          productId: product.id,
+          slug: product.slug,
+          name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
+          price: Math.round(Number(displayPrice) * 100),
+          image: selectedImage?.url || product.primary_image,
+          stock: currentStock,
+          imageId: selectedImage?.id,
+        },
+        1
+      );
+      if (addedQty === 0) {
+        setAddErr(t("common.max_stock_cart"));
+        setTimeout(() => setAddErr(""), 2500);
+        return;
+      }
+    }
+    navigate("/checkout");
+  } catch (err: any) {
+    setAddErr(err?.response?.data?.error || t("common.could_not_add_cart"));
+    setTimeout(() => setAddErr(""), 2500);
+  } finally {
+    setBuying(false);
+  }
+};
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     setReviewErr("");
@@ -432,14 +474,38 @@ export default function ProductDetailPage() {
             </span>
           </div>
 
-          {/* Add to Cart */}
+                    {/* Quantity + Buy Now + Add to Cart */}
           <div className="flex items-center gap-2 mt-auto">
+            {/* Qty stepper — applies to Add to Cart only */}
             <div className="flex items-center border border-gray-300 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 h-10">
               <button onClick={() => setQty(Math.max(1, qty - 1))} disabled={!canBuy || qty <= 1} className="px-2.5 text-sm disabled:opacity-40">−</button>
               <span className="w-8 text-center text-xs font-semibold">{qty}</span>
               <button onClick={() => setQty(Math.min(qty + 1, currentStock))} disabled={!canBuy || qty >= currentStock} className="px-2.5 text-sm disabled:opacity-40">+</button>
             </div>
-            <button onClick={onAdd} disabled={!canBuy || adding} className="flex-1 h-10 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400 transition flex items-center justify-center gap-1.5">
+
+            {/* Buy Now — always exactly 1 item → /checkout */}
+            <button
+              onClick={onBuyNow}
+              disabled={!canBuy || buying || adding}
+              className="h-10 px-3 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-gray-400 transition flex items-center justify-center gap-1"
+              title="Buy now (1 item)"
+            >
+              {buying ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <Zap className="w-4 h-4" />
+                  <span className="hidden sm:inline">Buy Now</span>
+                </>
+              )}
+            </button>
+
+            {/* Add to Cart — unchanged, uses qty stepper */}
+            <button
+              onClick={onAdd}
+              disabled={!canBuy || adding || buying}
+              className="flex-1 h-10 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400 transition flex items-center justify-center gap-1.5"
+            >
               {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : !canBuy ? t("product.coming_soon") : t("product.add_to_cart")}
             </button>
           </div>
