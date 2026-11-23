@@ -117,7 +117,14 @@
     "loading": "በመጫን ላይ…",
     "not_found": "ምርት አልተገኘም።",
     "low_stock": "አነስተኛ ክምችት",
-    "coming_soon": "በቅርቡ ይመጣል"
+    "coming_soon": "በቅርቡ ይመጣል",     
+    "only_left": "{{count}} ብቻ ቀርቷል",
+    "buy": "ግዛ",
+    "add": "ጨምር",
+    "soon": "በቅርቡ",
+    "max_stock_cart": "በጋሪ ውስጥ ያለው ከፍተኛ ክምችት",
+    "could_not_add": "መጨመር አልተቻለም",
+    "could_not_buy": "አሁን መግዛት አልተቻለም"
   },
   "receipt": {
     "loading": "ደረሰኝ በመጫን ላይ...",

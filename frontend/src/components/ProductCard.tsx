@@ -23,7 +23,6 @@ export default function ProductCard({
   const [buying, setBuying] = useState(false);
   const [err, setErr] = useState("");
 
-  // ---------- availability ----------
   const availability = product.availability ?? {
     state: "out" as const,
     stock: 0,
@@ -35,7 +34,13 @@ export default function ProductCard({
   const isLowStock = availability.state === "low";
   const canBuy = availability.can_buy;
 
-  // ---------- Add to Cart (kept as-is) ----------
+  const getPrimaryImageId = () => {
+    if (product.images && product.images.length > 0) {
+      return product.images[0].id;
+    }
+    return undefined;
+  };
+
   const onAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -58,12 +63,13 @@ export default function ProductCard({
             name: product.name,
             price: Math.round(Number(product.current_price) * 100),
             image: product.primary_image,
+            imageId: getPrimaryImageId(),
             stock: stock,
           },
           1
         );
         if (addedQty === 0) {
-          setErr("Max stock in cart");
+          setErr(t("product.max_stock_cart"));
           setTimeout(() => setErr(""), 2000);
           return;
         }
@@ -71,14 +77,13 @@ export default function ProductCard({
       setAdded(true);
       setTimeout(() => setAdded(false), 1200);
     } catch (err: any) {
-      setErr(err?.response?.data?.error || "Could not add");
+      setErr(err?.response?.data?.error || t("product.could_not_add"));
       setTimeout(() => setErr(""), 2000);
     } finally {
       setLoading(false);
     }
   };
 
-  // ---------- Buy Now (exactly 1 unit, straight to checkout) ----------
   const onBuyNow = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -93,6 +98,7 @@ export default function ProductCard({
           quantity: 1,
         });
         window.dispatchEvent(new Event("cart-updated"));
+        navigate("/checkout");
       } else {
         const addedQty = add(
           {
@@ -101,19 +107,21 @@ export default function ProductCard({
             name: product.name,
             price: Math.round(Number(product.current_price) * 100),
             image: product.primary_image,
+            imageId: getPrimaryImageId(),
             stock: stock,
           },
           1
         );
         if (addedQty === 0) {
-          setErr("Max stock in cart");
+          setErr(t("product.max_stock_cart"));
           setTimeout(() => setErr(""), 2000);
           return;
         }
+        sessionStorage.setItem("buy_now_guest", "true");
+        navigate("/checkout");
       }
-      navigate("/checkout");
     } catch (err: any) {
-      setErr(err?.response?.data?.error || "Could not buy now");
+      setErr(err?.response?.data?.error || t("product.could_not_buy"));
       setTimeout(() => setErr(""), 2000);
     } finally {
       setBuying(false);
@@ -125,10 +133,9 @@ export default function ProductCard({
   return (
     <div
       onClick={onClick}
-      className="group cursor-pointer rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden hover:shadow-lg transition"
+      className="group cursor-pointer rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden hover:shadow-lg transition flex flex-col h-full"
     >
-      {/* Compact image area */}
-      <div className="aspect-square bg-gray-100 dark:bg-gray-800 overflow-hidden relative">
+      <div className="aspect-square bg-gray-100 dark:bg-gray-800 overflow-hidden relative shrink-0">
         {product.primary_image ? (
           <img
             src={product.primary_image}
@@ -143,29 +150,30 @@ export default function ProductCard({
 
         {isComingSoon && (
           <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
-            Coming Soon
+            {t("product.coming_soon")}
           </span>
         )}
         {isLowStock && (
           <span className="absolute top-2 left-2 bg-orange-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
-            Only {stock} left
+            {t("product.only_left", { count: stock })}
           </span>
         )}
       </div>
 
-      {/* Compact details */}
-      <div className="p-3">
-        <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5 truncate">
-          {product.category || "Uncategorized"}
-        </p>
-        <h3 className="font-medium text-xs line-clamp-1 mb-1">{product.name}</h3>
+      <div className="p-3 flex flex-col flex-1 justify-between">
+        <div>
+          <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5 truncate">
+            {product.category || "Uncategorized"}
+          </p>
+          <h3 className="font-medium text-xs line-clamp-1 mb-1">{product.name}</h3>
 
-        <div className="flex items-center gap-1 mb-1.5">
-          <Stars value={rating.average} />
-          <span className="text-[10px] text-gray-500">({rating.count})</span>
+          <div className="flex items-center gap-1 mb-1.5">
+            <Stars value={rating.average} />
+            <span className="text-[10px] text-gray-500">({rating.count})</span>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center justify-between gap-1 mt-auto pt-1">
           <div className="min-w-0">
             {product.discount_price ? (
               <>
@@ -184,7 +192,6 @@ export default function ProductCard({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Buy Now — instant single-item checkout */}
             <button
               onClick={onBuyNow}
               disabled={!canBuy || buying || loading}
@@ -194,18 +201,17 @@ export default function ProductCard({
                   ? "bg-gray-100 dark:bg-gray-800 text-gray-400 cursor-not-allowed"
                   : "bg-emerald-600 text-white hover:bg-emerald-700")
               }
-              title="Buy now"
+              title={t("product.buy")}
             >
               {buying ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <>
-                  <Zap className="w-3 h-3" /> Buy
+                  <Zap className="w-3 h-3" /> {t("product.buy")}
                 </>
               )}
             </button>
 
-            {/* Add to Cart — unchanged */}
             <button
               onClick={onAdd}
               disabled={!canBuy || added || loading || buying}
@@ -219,7 +225,7 @@ export default function ProductCard({
               }
             >
               {!canBuy ? (
-                "Soon"
+                t("product.soon")
               ) : added ? (
                 <>
                   <Check className="w-3 h-3" />
@@ -227,7 +233,7 @@ export default function ProductCard({
               ) : loading ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
-                "Add"
+                t("product.add")
               )}
             </button>
           </div>

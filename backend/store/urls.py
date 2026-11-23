@@ -36,8 +36,9 @@ urlpatterns = [
     # ── cart ─────────────────────────────────────────────────
     path("cart/", views.CartView.as_view()),
     path("cart/add/", views.CartItemAddView.as_view()),
-    path("cart/item/<uuid:item_id>/", views.CartItemUpdateView.as_view()),
-
+    path("cart/item/<uuid:pk>/", views.CartItemUpdateView.as_view()),
+    
+    
     # ── customer: orders ─────────────────────────────────────
     path("orders/create/", views.OrderCreateView.as_view()),
     path("orders/my/", views.MyOrdersView.as_view()),

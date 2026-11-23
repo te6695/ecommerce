@@ -116,7 +116,14 @@
     "loading": "Loading...",
     "not_found": "Product not found.",
     "low_stock": "Low stock",
-    "coming_soon": "Coming Soon"
+    "coming_soon": "Coming Soon",
+    "only_left": "Only {{count}} left",
+    "buy": "Buy",
+    "add": "Add",
+    "soon": "Soon",
+    "max_stock_cart": "Max stock in cart",
+    "could_not_add": "Could not add",
+    "could_not_buy": "Could not buy now"
   },
   "receipt": {
     "loading": "Loading receipt...",

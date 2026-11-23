@@ -9,6 +9,7 @@ import Login from "../auth/Login";
 import Register from "../auth/Register";
 
 export type Product = {
+  images: any;
   id: string;
   name: string;
   slug: string;

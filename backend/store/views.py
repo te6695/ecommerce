@@ -6,6 +6,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, Avg, Count
+from django.db.models import ProtectedError
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 import requests
@@ -24,7 +25,7 @@ from .serializers import (
     ProductMediaSerializer,ProductImageWriteSerializer,                        
 )
 from accounts.permissions import HasPermCode
-from django.db import transaction
+from django.db import transaction,IntegrityError
 from django.conf import settings
 from payments.chapa import initialize_payment, verify_payment
 import base64
@@ -629,12 +630,13 @@ class CartItemAddView(APIView):
                     {"error": "Selected image not found."},
                     status=404,
                 )
-
         elif product.images.exists():
-            return Response(
-                {"error": "Please select a color/image option."},
-                status=400,
-            )
+            # --- FIX: Auto-select primary or in-stock image ---
+            selected_image = product.images.filter(is_primary=True).first()
+            if not selected_image:
+                selected_image = product.images.filter(stock__gt=0).first()
+            if not selected_image:
+                selected_image = product.images.first()
 
         if selected_image:
             stock = selected_image.stock
@@ -698,95 +700,91 @@ class CartItemAddView(APIView):
                 ),
             }
         )
+
 class CartItemUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, pk):
+        """Update the quantity of a cart item."""
         cart = get_or_create_cart(request.user)
 
         try:
-            item = cart.items.select_related(
-                "product",
-                "image",
-            ).get(pk=pk)
+            item = cart.items.select_related("product", "image").get(pk=pk)
         except CartItem.DoesNotExist:
-            return Response(
-                {"error": "Cart item not found."},
-                status=404,
-            )
+            return Response({"error": "Cart item not found."}, status=404)
 
         try:
-            quantity = int(
-                request.data.get("quantity", 0)
-            )
+            quantity = int(request.data.get("quantity", 1))
         except (TypeError, ValueError):
-            return Response(
-                {"error": "Quantity must be a valid integer."},
-                status=400,
-            )
+            return Response({"error": "Quantity must be a valid integer."}, status=400)
 
+        # --- TREAT 0 AS DELETE ---
         if quantity <= 0:
-            item.delete()
-            cart.save(update_fields=["updated_at"])
+            try:
+                with transaction.atomic():
+                    # Remove ONLY from the cart. Product stays safe in store.
+                    CartItem.objects.filter(pk=item.pk).delete()
+                    cart.save(update_fields=["updated_at"])
+            except Exception as e:
+                return Response({"error": f"Could not remove item: {str(e)}"}, status=400)
+            
+            items = cart.items.select_related("product", "image").all()
+            return Response({
+                "items": CartItemSerializer(items, many=True, context={"request": request}).data,
+                "total": sum(i.subtotal for i in items),
+            })
 
-            items = cart.items.select_related(
-                "product",
-                "image",
-            ).all()
-
-            return Response(
-                {
-                    "items": CartItemSerializer(
-                        items,
-                        many=True,
-                        context={"request": request},
-                    ).data,
-                    "total": sum(
-                        i.subtotal for i in items
-                    ),
-                }
-            )
-
-        stock = item.stock
+        # --- SAFELY CHECK STOCK ---
+        stock = 0
+        if item.image:
+            stock = item.image.stock or 0
+        elif hasattr(item.product, "inventory") and item.product.inventory:
+            stock = item.product.inventory.stock or 0
 
         if quantity > stock:
-            return Response(
-                {
-                    "error": f"Only {stock} available."
-                },
-                status=400,
-            )
+            return Response({"error": f"Only {stock} available."}, status=400)
 
-        item.quantity = quantity
-        item.added_at = timezone.now()
+        # --- UPDATE QUANTITY ---
+        try:
+            with transaction.atomic():
+                # Use .update() to bypass model save() validation crashes
+                CartItem.objects.filter(pk=item.pk).update(
+                    quantity=quantity,
+                    added_at=timezone.now()
+                )
+                cart.save(update_fields=["updated_at"])
+        except Exception as e:
+            return Response({"error": f"Could not update: {str(e)}"}, status=400)
 
-        item.save(
-            update_fields=[
-                "quantity",
-                "added_at",
-            ]
-        )
+        items = cart.items.select_related("product", "image").all()
+        return Response({
+            "items": CartItemSerializer(items, many=True, context={"request": request}).data,
+            "total": sum(i.subtotal for i in items),
+        })
 
-        cart.save(update_fields=["updated_at"])
+    def delete(self, request, pk):
+        """Remove an item from the cart safely."""
+        cart = get_or_create_cart(request.user)
 
-        items = cart.items.select_related(
-            "product",
-            "image",
-        ).all()
+        try:
+            item = cart.items.get(pk=pk)
+        except CartItem.DoesNotExist:
+            return Response({"error": "Cart item not found."}, status=404)
 
-        return Response(
-            {
-                "items": CartItemSerializer(
-                    items,
-                    many=True,
-                    context={"request": request},
-                ).data,
-                "total": sum(
-                    i.subtotal for i in items
-                ),
-            }
-        )
+        # --- FORCE DELETE VIA QUERYSET ---
+        try:
+            with transaction.atomic():
+                # This deletes ONLY the CartItem. The Product remains available for others.
+                CartItem.objects.filter(pk=item.pk).delete()
+                cart.save(update_fields=["updated_at"])
+        except Exception as e:
+            return Response({"error": f"Could not remove item: {str(e)}"}, status=400)
 
+        items = cart.items.select_related("product", "image").all()
+        return Response({
+            "items": CartItemSerializer(items, many=True, context={"request": request}).data,
+            "total": sum(i.subtotal for i in items),
+        })
 # ============================================================
 # ORDERS (customer)
 # ============================================================

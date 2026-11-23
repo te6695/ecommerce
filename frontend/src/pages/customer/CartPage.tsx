@@ -6,16 +6,13 @@ import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../hooks/useCart";
 import { Image as ImageIcon } from "lucide-react";
 
-// ============================================================
-// TYPES
-// ============================================================
 type CartItem = { 
   id: string; 
   product_id: string; 
   product_slug: string; 
   product_name: string; 
   unit_price: string; 
-  image_url: string | null; // <--- FIXED: matches backend
+  image_url: string | null; 
   image_id: string | null;
   color: string;
   size: string;
@@ -29,9 +26,6 @@ function fmt(amount: number | string): string {
   return (isNaN(n) ? 0 : n).toFixed(2);
 }
 
-// ============================================================
-// MAIN COMPONENT
-// ============================================================
 export default function CartPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -44,9 +38,6 @@ export default function CartPage() {
   const [err, setErr] = useState("");
   const isLoggedIn = !!user;
 
-  // ============================================================
-  // LOAD (Logged-in users only)
-  // ============================================================
   const load = async () => {
     if (!isLoggedIn) return;
     setLoading(true);
@@ -61,9 +52,6 @@ export default function CartPage() {
     }
   };
 
-  // ============================================================
-  // SYNC GUEST CART ON LOGIN
-  // ============================================================
   useEffect(() => {
     const syncAndLoad = async () => {
       if (!isLoggedIn) { setLoading(false); return; }
@@ -78,6 +66,7 @@ export default function CartPage() {
             })) 
           });
           guestCart.clear();
+          window.dispatchEvent(new Event("cart-updated"));
         } catch (err) {
           console.error("Failed to merge guest cart", err);
         }
@@ -87,14 +76,67 @@ export default function CartPage() {
     syncAndLoad();
   }, [isLoggedIn]);
 
-  const showError = (msg: string) => { setErr(msg); setTimeout(() => setErr(""), 2500); };
+  const showError = (msg: string) => { setErr(msg); setTimeout(() => setErr(""), 3000); };
 
-  // ============================================================
-  // RENDER: GUEST CART (LOCAL STORAGE)
-  // ============================================================
+  // --- UPDATE QUANTITY (PATCH) ---
+  const handleQuantityChange = async (id: string, newQty: number, maxStock: number) => {
+    if (!Number.isFinite(newQty) || newQty < 1) return;
+    
+    if (newQty > maxStock) {
+      showError(`${t("common.max_stock")}: ${maxStock}`);
+      return;
+    }
+
+    const previousItems = [...items];
+    
+    // Optimistically update the UI so the user sees it instantly
+    setItems(prev => prev.map(p => p.id === id ? { 
+      ...p, 
+      quantity: newQty,
+      subtotal: (Number(p.unit_price) * newQty).toFixed(2)
+    } : p));
+
+    try {
+      // Send to backend
+      const { data } = await api.patch(`/store/cart/item/${id}/`, { quantity: newQty });
+      
+      // Sync the state with the backend's authoritative response
+      if (data?.items) {
+        setItems(data.items);
+        setTotal(Number(data.total));
+      }
+      
+      window.dispatchEvent(new Event("cart-updated"));
+    } catch (e: any) {
+      // Revert if backend fails (e.g., out of stock)
+      setItems(previousItems);
+      showError(e?.response?.data?.error || t("common.failed_to_update"));
+    }
+  };
+
+  // --- DELETE ITEM (DELETE) ---
+  const handleDelete = async (id: string) => {
+    const previousItems = [...items];
+    setItems((prev) => prev.filter((i) => i.id !== id));
+    
+    try {
+      const { data } = await api.delete(`/store/cart/item/${id}/`);
+      if (data?.items) {
+        setItems(data.items);
+        setTotal(Number(data.total));
+      } else {
+        await load();
+      }
+      window.dispatchEvent(new Event("cart-updated"));
+    } catch (e: any) {
+      setItems(previousItems);
+      showError(e?.response?.data?.error || "Failed to remove item");
+    }
+  };
+
   if (!isLoggedIn) {
     const g = guestCart.items;
-    const gTotal = guestCart.total / 100; // cents to ETB
+    const gTotal = guestCart.total / 100;
 
     return (
       <div className="p-4 max-w-3xl mx-auto">
@@ -108,17 +150,8 @@ export default function CartPage() {
                 const maxStock = it.stock ?? Infinity;
                 return (
                   <div key={`${it.productId}-${it.imageId}`} className="flex items-center gap-3 p-2.5 border rounded-lg bg-white dark:bg-gray-900 dark:border-gray-800">
-                    
-                    {/* GUEST CART IMAGE (Uses it.image from local storage) */}
                     {it.image ? (
-                      <img 
-                        src={it.image} 
-                        alt={it.name} 
-                        className="w-14 h-14 object-cover rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700" 
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).style.display = "none";
-                        }}
-                      />
+                      <img src={it.image} alt={it.name} className="w-14 h-14 object-cover rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700" />
                     ) : (
                       <div className="w-14 h-14 rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700 flex items-center justify-center">
                         <ImageIcon className="w-6 h-6 text-gray-400" />
@@ -152,21 +185,18 @@ export default function CartPage() {
                       {fmt((it.price * it.quantity) / 100)} <span className="text-[10px] text-gray-500">{t("common.etb")}</span>
                     </div>
                     
-                    <button onClick={() => guestCart.remove(it.productId)} className="text-red-500 hover:bg-red-50 p-1 rounded text-xs ml-1">×</button>
+                    <button onClick={() => guestCart.remove(it.productId)} className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 p-1.5 rounded text-xs ml-1 transition">×</button>
                   </div>
                 );
               })}
             </div>
-            <Summary total={gTotal} onCheckout={() => navigate("/?auth=login")} />
+            <Summary total={gTotal} onCheckout={() => navigate("/checkout")} />
           </>
         )}
       </div>
     );
   }
 
-  // ============================================================
-  // RENDER: LOGGED IN CART (BACKEND)
-  // ============================================================
   return (
     <div className="p-4 max-w-3xl mx-auto">
       <h3 className="text-xl font-bold mb-4">{t("cart.title")}</h3>
@@ -179,17 +209,8 @@ export default function CartPage() {
               const maxStock = it.stock ?? Infinity;
               return (
                 <div key={it.id} className="flex items-center gap-3 p-2.5 border rounded-lg bg-white dark:bg-gray-900 dark:border-gray-800">
-                  
-                  {/* LOGGED IN CART IMAGE (Uses it.image_url from backend) */}
                   {it.image_url ? (
-                    <img 
-                      src={it.image_url} 
-                      alt={it.product_name} 
-                      className="w-14 h-14 object-cover rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700" 
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
-                    />
+                    <img src={it.image_url} alt={it.product_name} className="w-14 h-14 object-cover rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700" />
                   ) : (
                     <div className="w-14 h-14 rounded bg-gray-100 dark:bg-gray-800 border dark:border-gray-700 flex items-center justify-center">
                       <ImageIcon className="w-6 h-6 text-gray-400" />
@@ -211,17 +232,10 @@ export default function CartPage() {
                     min={1} 
                     max={maxStock} 
                     value={it.quantity} 
-                    onChange={async (e) => {
-                      const q = Number(e.target.value);
-                      if (!Number.isFinite(q) || q < 1) return;
-                      if (q > maxStock) { showError(`${t("common.max_stock")}: ${maxStock}`); return; }
-                      try { 
-                        await api.patch(`/store/cart/item/${it.id}/`, { quantity: q }); 
-                        load(); 
-                      } catch (e: any) { 
-                        showError(t("common.failed_to_update")); 
-                      }
-                    }} 
+                    onChange={(e) => {
+                      // Change from onBlur to onChange for instant save
+                      handleQuantityChange(it.id, Number(e.target.value), maxStock);
+                    }}
                     className="w-12 h-8 border rounded px-1 text-center text-xs dark:bg-gray-800 dark:border-gray-700" 
                   />
                   
@@ -229,7 +243,13 @@ export default function CartPage() {
                     {fmt(it.subtotal)} <span className="text-[10px] text-gray-500">{t("common.etb")}</span>
                   </div>
                   
-                  <button onClick={async () => { await api.delete(`/store/cart/item/${it.id}/`); load(); }} className="text-red-500 hover:bg-red-50 p-1 rounded text-xs ml-1">×</button>
+                  <button 
+                    onClick={() => handleDelete(it.id)} 
+                    className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 p-1.5 rounded text-xs ml-1 transition"
+                    title="Remove item"
+                  >
+                    ×
+                  </button>
                 </div>
               );
             })}
@@ -241,9 +261,6 @@ export default function CartPage() {
   );
 }
 
-// ============================================================
-// HELPERS
-// ============================================================
 function Summary({ total, onCheckout }: { total: number; onCheckout: () => void }) {
   const { t } = useTranslation();
   return (
