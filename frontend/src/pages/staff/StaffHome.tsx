@@ -54,11 +54,8 @@ const ALL_TILES: Tile[] = [
     accent: "bg-orange-50 text-orange-600 dark:bg-orange-950/40 dark:text-orange-400" },
   { to: "/staff/chats", label: "Chat Queue", hint: "Customer chats", icon: MessageSquare, perm: "manage_refunds", statKey: "chats",
     accent: "bg-pink-50 text-pink-600 dark:bg-pink-950/40 dark:text-pink-400" },
-  { to: "/staff/shipping/review", label: "Review Shipping", hint: "Paid > 24h, not shipped", icon: Clock, perm: "manage_orders", statKey: "shippingIssues", urgent: true,
+  { to: "/staff/shipping/review", label: "Shipping", hint: "Paid > 24h, not shipped", icon: Clock, perm: "manage_orders", statKey: "shippingIssues", urgent: true,
     accent: "bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400" },
-  { to: "/staff/shipping/ensure", label: "Ensure Shipping", icon: CheckCircle, perm: "manage_orders",
-    accent: "bg-green-50 text-green-600 dark:bg-green-950/40 dark:text-green-400" },
-
   { to: "/staff/reports", label: "Reports", icon: TrendingUp, perm: "view_reports",
     accent: "bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-950/40 dark:text-fuchsia-400" },
 ];

@@ -43,7 +43,6 @@ urlpatterns = [
     path("orders/create/", views.OrderCreateView.as_view()),
     path("orders/my/", views.MyOrdersView.as_view()),
     path("orders/<uuid:pk>/", views.OrderDetailView.as_view()),            # GET + DELETE
-    path("orders/<uuid:pk>/cancel/", views.OrderCancelView.as_view()),
     path("orders/<uuid:pk>/refund/", views.OrderRefundRequestView.as_view()),
     path("orders/<uuid:pk>/confirm-delivery/", views.OrderConfirmDeliveryView.as_view()),
 
@@ -77,4 +76,6 @@ urlpatterns = [
     path("recommendations/", views.RecommendationProxyView.as_view()),
     path("orders/by-user/", views.OrdersByUserView.as_view()),
     path("ai/user-data/", views.AIUserDataView.as_view()),
+    path("dashboard/stats/", views.DashboardStatsView.as_view(), name="dashboard-stats"),
+
 ]

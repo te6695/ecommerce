@@ -8,6 +8,7 @@ import ProductCard from "../../components/ProductCard";
 
 type Product = {
   id: string;
+  images:string;
   name: string;
   slug: string;
   price: string;

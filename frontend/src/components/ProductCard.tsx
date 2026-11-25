@@ -29,10 +29,22 @@ export default function ProductCard({
     reorder_level: 0,
     can_buy: false,
   };
-  const stock = availability.stock;
-  const isComingSoon = availability.state === "out";
-  const isLowStock = availability.state === "low";
-  const canBuy = availability.can_buy;
+
+  // ============================================================
+  // AVAILABILITY
+  // ONLY stock === 0 means unavailable.
+  // reorder_level does NOT prevent purchasing.
+  // ============================================================
+
+  const stock = Number(availability.stock ?? 0);
+  const reorderLevel = Number(availability.reorder_level ?? 0);
+
+  const isComingSoon = stock === 0;
+
+  const isLowStock =
+    stock > 0 && stock <= reorderLevel;
+
+  const canBuy = stock > 0;
 
   const getPrimaryImageId = () => {
     if (product.images && product.images.length > 0) {
@@ -44,7 +56,9 @@ export default function ProductCard({
   const onAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
     if (!canBuy || added || loading || buying) return;
+
     setLoading(true);
     setErr("");
 
@@ -54,6 +68,7 @@ export default function ProductCard({
           product: product.id,
           quantity: 1,
         });
+
         window.dispatchEvent(new Event("cart-updated"));
       } else {
         const addedQty = add(
@@ -68,16 +83,21 @@ export default function ProductCard({
           },
           1
         );
+
         if (addedQty === 0) {
           setErr(t("product.max_stock_cart"));
           setTimeout(() => setErr(""), 2000);
           return;
         }
       }
+
       setAdded(true);
       setTimeout(() => setAdded(false), 1200);
     } catch (err: any) {
-      setErr(err?.response?.data?.error || t("product.could_not_add"));
+      setErr(
+        err?.response?.data?.error ||
+          t("product.could_not_add")
+      );
       setTimeout(() => setErr(""), 2000);
     } finally {
       setLoading(false);
@@ -87,7 +107,9 @@ export default function ProductCard({
   const onBuyNow = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
     if (!canBuy || buying) return;
+
     setBuying(true);
     setErr("");
 
@@ -97,6 +119,7 @@ export default function ProductCard({
           product: product.id,
           quantity: 1,
         });
+
         window.dispatchEvent(new Event("cart-updated"));
         navigate("/checkout");
       } else {
@@ -112,16 +135,21 @@ export default function ProductCard({
           },
           1
         );
+
         if (addedQty === 0) {
           setErr(t("product.max_stock_cart"));
           setTimeout(() => setErr(""), 2000);
           return;
         }
+
         sessionStorage.setItem("buy_now_guest", "true");
         navigate("/checkout");
       }
     } catch (err: any) {
-      setErr(err?.response?.data?.error || t("product.could_not_buy"));
+      setErr(
+        err?.response?.data?.error ||
+          t("product.could_not_buy")
+      );
       setTimeout(() => setErr(""), 2000);
     } finally {
       setBuying(false);
@@ -133,7 +161,7 @@ export default function ProductCard({
   return (
     <div
       onClick={onClick}
-      className="group cursor-pointer rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden hover:shadow-lg transition flex flex-col h-full"
+      className="group cursor-pointer rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden hover:shadow-lg transition flex flex-col h-fit"
     >
       <div className="aspect-square bg-gray-100 dark:bg-gray-800 overflow-hidden relative shrink-0">
         {product.primary_image ? (
@@ -153,6 +181,7 @@ export default function ProductCard({
             {t("product.coming_soon")}
           </span>
         )}
+
         {isLowStock && (
           <span className="absolute top-2 left-2 bg-orange-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
             {t("product.only_left", { count: stock })}
@@ -165,11 +194,16 @@ export default function ProductCard({
           <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5 truncate">
             {product.category || "Uncategorized"}
           </p>
-          <h3 className="font-medium text-xs line-clamp-1 mb-1">{product.name}</h3>
+
+          <h3 className="font-medium text-xs line-clamp-1 mb-1">
+            {product.name}
+          </h3>
 
           <div className="flex items-center gap-1 mb-1.5">
             <Stars value={rating.average} />
-            <span className="text-[10px] text-gray-500">({rating.count})</span>
+            <span className="text-[10px] text-gray-500">
+              ({rating.count})
+            </span>
           </div>
         </div>
 
@@ -178,15 +212,18 @@ export default function ProductCard({
             {product.discount_price ? (
               <>
                 <span className="font-bold text-blue-600 text-xs">
-                  {Number(product.current_price).toFixed(2)} {t("common.etb")}
+                  {Number(product.current_price).toFixed(2)}{" "}
+                  {t("common.etb")}
                 </span>
+
                 <span className="text-[10px] line-through text-gray-400 ml-1">
                   {Number(product.price).toFixed(2)}
                 </span>
               </>
             ) : (
               <span className="font-bold text-blue-600 text-xs">
-                {Number(product.current_price).toFixed(2)} {t("common.etb")}
+                {Number(product.current_price).toFixed(2)}{" "}
+                {t("common.etb")}
               </span>
             )}
           </div>
@@ -207,7 +244,8 @@ export default function ProductCard({
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <>
-                  <Zap className="w-3 h-3" /> {t("product.buy")}
+                  <Zap className="w-3 h-3" />{" "}
+                  {t("product.buy")}
                 </>
               )}
             </button>
@@ -238,7 +276,12 @@ export default function ProductCard({
             </button>
           </div>
         </div>
-        {err && <p className="text-[10px] text-red-500 mt-1">{err}</p>}
+
+        {err && (
+          <p className="text-[10px] text-red-500 mt-1">
+            {err}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -246,6 +289,7 @@ export default function ProductCard({
 
 function Stars({ value }: { value: number }) {
   const roundedValue = Math.round(value);
+
   return (
     <div className="flex gap-0.5">
       {[1, 2, 3, 4, 5].map((n) => (

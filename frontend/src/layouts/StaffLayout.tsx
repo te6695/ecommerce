@@ -125,7 +125,7 @@ const ALL_ITEMS: Item[] = [
   },
   {
     to: "/staff/shipping/review",
-    label: "Review Shipping Delay",
+    label: "Shipping ",
     icon: Clock,
     perm: "manage_orders",
     group: "Orders",

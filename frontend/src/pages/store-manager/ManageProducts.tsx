@@ -347,8 +347,7 @@ export default function ManageProducts() {
       setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "0", reorder_level: "5", is_primary: false });
     } catch (e: any) {
       const d = e?.response?.data;
-      const msg = (typeof d === "string" && d) || JSON.stringify(d) || "Could not add image.";
-      setErr(msg);
+      
     } finally {
       setImgBusy(false);
     }
@@ -404,7 +403,7 @@ export default function ManageProducts() {
     } catch (e: any) {
       const d = e?.response?.data;
       const msg = (typeof d === "string" && d) || d?.file?.[0] || d?.detail || d?.error || JSON.stringify(d) || "Could not upload media.";
-      setErr(`Upload failed: ${msg}`);
+      setErr(`Upload failed check connection`);
     } finally { setMediaBusy(false); }
   };
 
@@ -536,8 +535,8 @@ export default function ManageProducts() {
 
               <section className="mt-6 border-t border-gray-200 dark:border-gray-800 pt-4">
                 <h3 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                  <Edit3 size={14} />
-                  Color Images &amp; Stock
+                  
+                  Images &amp; Stock
                 </h3>
 
                 {editing && editing.images.length > 0 && (
@@ -618,7 +617,7 @@ export default function ManageProducts() {
                 )}
 
                 <div className="grid grid-cols-2 gap-2 bg-gray-50 dark:bg-gray-800/30 p-3 rounded border dark:border-gray-800">
-                  <div className="col-span-2 text-xs font-medium mb-1">Add a new color image</div>
+                  <div className="col-span-2 text-xs font-medium mb-1">Add  image</div>
                   
                   <input
                     type="file"
@@ -654,7 +653,7 @@ export default function ManageProducts() {
                      <input
                       type="number"
                       className="w-full border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800"
-                      placeholder="Reorder level"
+                      placeholder="low stock treshold"
                       value={imgDraft.reorder_level}
                       onChange={(e) => setImgDraft({ ...imgDraft, reorder_level: e.target.value })}
                     />
@@ -666,7 +665,7 @@ export default function ManageProducts() {
                     onClick={addImageRow}
                     className="bg-emerald-600 text-white rounded text-[11px] py-1.5 hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    {imgBusy ? "Uploading…" : "+ Upload Image"}
+                    {imgBusy ? "Uploading…" : "+ save/ Upload product"}
                   </button>
                 </div>
               </section>

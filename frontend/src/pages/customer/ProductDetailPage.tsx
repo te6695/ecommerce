@@ -313,9 +313,6 @@ const onBuyNow = async () => {
     }
   };
 
-  // ============================================================
-  // RENDER
-  // ============================================================
   return (
     <div className="max-w-4xl mx-auto px-3 py-4">
       <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-blue-600 mb-3 flex items-center gap-1">← {t("product.back")}</button>
@@ -495,7 +492,7 @@ const onBuyNow = async () => {
               ) : (
                 <>
                   <Zap className="w-4 h-4" />
-                  <span className="hidden sm:inline">Buy Now</span>
+                  <span className="hidden sm:inline">{t("product.buy")}</span>
                 </>
               )}
             </button>

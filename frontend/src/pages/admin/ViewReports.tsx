@@ -2,182 +2,128 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 import {
-  Users, Package, ShoppingCart, CircleDollarSign, TrendingUp,
-  Download, FileText, ArrowUpRight, ArrowDownRight, Clock, AlertTriangle, Bell
+  Users, Package, ShoppingCart, CircleDollarSign, Download,
+  FileText, Clock, AlertTriangle, TrendingUp, RefreshCcw, ShieldAlert
 } from "lucide-react";
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
 } from "recharts";
 
-// --- Types ---
 type Transaction = {
   id: string;
   user_email: string;
-  full_name: string;
   date: string;
-  product_name: string;
-  category: string;
-  quantity: number;
   amount: number;
   status: string;
 };
 
 type ReportData = {
-  users: number;
-  products: number;
-  categories: number;
-  orders: { total: number; pending: number; paid: number; delivered: number; };
-  revenue: number;
-  lowStock: number;
-  appeals: number;
+  users?: number;
+  new_customers_30d?: number;
+  products?: number;
+  categories?: number;
+  lowStock?: number;
+  outOfStock?: number;
+  appeals?: number;
+  orders?: { total: number; pending: number; paid: number; processing: number; shipped: number; delivered: number; canceled: number; };
+  returns?: { total: number; pending: number; reason_damaged: number; reason_wrong: number; };
+  revenue?: number;
+  avgOrderValue?: number;
   recentTransactions: Transaction[];
+  categoryMix?: { name: string; revenue: number; sold: number }[];
 };
 
 const COLORS = ["#088F61", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6"];
 
 export default function ViewReports() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
-  const isStoreManager = user?.role === "store_manager";
-  const isOrderManager = user?.role === "order_manager";
+  
+  const perms = user?.effective_permissions || [];
+  const isAdmin = perms.includes("*") || user?.is_superuser;
 
+  const showProducts = isAdmin || perms.includes("manage_products") || perms.includes("manage_inventory");
+  const showOrders = isAdmin || perms.includes("manage_orders");
+  const showUsers = isAdmin || perms.includes("manage_users") || perms.includes("block_customer");
+
+  const [activeTab, setActiveTab] = useState<"overview" | "inventory" | "orders" | "admin">("overview");
   const [data, setData] = useState<ReportData>({
-    users: 0, products: 0, categories: 0,
-    orders: { total: 0, pending: 0, paid: 0, delivered: 0 },
-    revenue: 0, lowStock: 0, appeals: 0, recentTransactions: [],
+    recentTransactions: [],
+    categoryMix: []
   });
   const [loading, setLoading] = useState(true);
-  const [dateRange, setDateRange] = useState("30");
 
-  // --- Fetch Data ---
   useEffect(() => {
-    let isMounted = true;
     const fetchData = async () => {
       setLoading(true);
-      const newData = { ...data };
-
       try {
-        if (isAdmin || isStoreManager) {
-          const [prodRes, catRes, invRes] = await Promise.all([
-            api.get("/store/products/", { params: { page_size: 1 } }),
-            api.get("/store/categories/"),
-            api.get("/store/inventory/", { params: { low_only: true } }),
-          ]);
-          if (isMounted) {
-            newData.products = prodRes.data.count;
-            newData.categories = catRes.data.length;
-            newData.lowStock = invRes.data.length;
-          }
+        if (showProducts || showOrders) {
+          const { data } = await api.get("/store/dashboard/stats/");
+          setData({
+            users: data.users,
+            new_customers_30d: data.new_customers_30d,
+            products: data.products,
+            categories: data.categories,
+            lowStock: data.low_stock,
+            outOfStock: data.out_of_stock,
+            appeals: data.appeals,
+            orders: data.orders,
+            returns: data.returns,
+            revenue: data.revenue,
+            avgOrderValue: data.avg_order_value,
+            recentTransactions: data.recent_transactions || [],
+            categoryMix: data.category_mix || [],
+          });
         }
-
-        if (isAdmin || isOrderManager) {
-          const [ordersRes] = await Promise.all([
-            api.get("/store/manage/orders/", { params: { status: "all" } }),
-          ]);
-          
-          if (isMounted) {
-            const orders = ordersRes.data;
-            newData.orders = {
-              total: orders.length,
-              pending: orders.filter((o: any) => o.status === "pending").length,
-              paid: orders.filter((o: any) => o.status === "paid").length,
-              delivered: orders.filter((o: any) => o.status === "delivered").length,
-            };
-            newData.revenue = orders
-              .filter((o: any) => o.status !== "canceled" && o.status !== "pending")
-              .reduce((sum: number, o: any) => sum + parseFloat(o.total_amount), 0);
-            
-            // Flatten transactions for export
-            const txs: Transaction[] = [];
-            orders.forEach((order: any) => {
-              order.items.forEach((item: any) => {
-                txs.push({
-                  id: order.id.slice(0, 8).toUpperCase(),
-                  user_email: order.user_email,
-                  full_name: order.full_name,
-                  date: new Date(order.created_at).toLocaleDateString(),
-                  product_name: item.product_name,
-                  category: "N/A", // Update if your serializer provides category name
-                  quantity: item.quantity,
-                  amount: parseFloat(item.unit_price) * item.quantity,
-                  status: order.status,
-                });
-              });
-            });
-            newData.recentTransactions = txs.slice(0, 10); // Top 10 for preview
-          }
-        }
-
-        if (isAdmin) {
-          const [userRes, appealRes] = await Promise.all([
-            api.get("/auth/users/"),
-            api.get("/auth/appeals/pending-count/"),
-          ]);
-          if (isMounted) {
-            newData.users = userRes.data.length;
-            newData.appeals = appealRes.data.pending;
-          }
-        }
-
-        if (isMounted) setData(newData);
       } catch (error) {
-        console.error("Failed to load report data", error);
+        console.error("Failed to load reports", error);
       } finally {
-        if (isMounted) setLoading(false);
+        setLoading(false);
       }
     };
-
     fetchData();
-    return () => { isMounted = false; };
-  }, [isAdmin, isStoreManager, isOrderManager, dateRange]);
+  }, [showProducts, showOrders]);
 
-  // --- Export CSV ---
   const handleExportCSV = () => {
-    if (data.recentTransactions.length === 0) return;
+    const rows: string[][] = [];
+    rows.push(["STORE REPORT"]);
+    rows.push([`Generated By:`, user?.email || "Staff", `Role:`, user?.role || "N/A"]);
+    rows.push([`Date:`, new Date().toLocaleDateString()]);
+    rows.push([]);
 
-    const headers = ["Order ID", "Date", "Customer Name", "Customer Email", "Product Name", "Quantity", "Amount (ETB)", "Status"];
-    
-    const rows = data.recentTransactions.map(tx => [
-      tx.id,
-      tx.date,
-      `"${tx.full_name}"`, // Wrapped in quotes in case name has commas
-      tx.user_email,
-      `"${tx.product_name}"`,
-      tx.quantity,
-      tx.amount,
-      tx.status
-    ]);
+    if (showOrders && data.orders) {
+      rows.push(["ORDER PIPELINE"]);
+      rows.push(["Total Orders", data.orders.total.toString()]);
+      rows.push(["Pending", data.orders.pending.toString()]);
+      rows.push(["Processing", data.orders.processing.toString()]);
+      rows.push(["Shipped", data.orders.shipped.toString()]);
+      rows.push(["Delivered", data.orders.delivered.toString()]);
+      rows.push(["Canceled", data.orders.canceled.toString()]);
+      rows.push([]);
+      rows.push(["FINANCIALS"]);
+      rows.push(["Total Revenue (ETB)", data.revenue?.toString() || "0"]);
+      rows.push(["Avg Order Value", data.avgOrderValue?.toString() || "0"]);
+      rows.push([]);
+    }
+
+    if (showProducts) {
+      rows.push(["INVENTORY"]);
+      rows.push(["Active Products", data.products?.toString() || "0"]);
+      rows.push(["Low Stock Alerts", data.lowStock?.toString() || "0"]);
+      rows.push(["Out of Stock", data.outOfStock?.toString() || "0"]);
+      rows.push([]);
+    }
 
     const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
-      
-    const encodedUri = encodeURI(csvContent);
+      + rows.map(e => e.map(cell => `"${cell}"`).join(",")).join("\n");
+
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `transaction_report_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute("href", encodeURI(csvContent));
+    link.setAttribute("download", `report_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
-
-  // --- Export PDF ---
-  const handlePrintPDF = () => {
-    window.print(); 
-  };
-
-  const revenueData = [
-    { name: "Week 1", revenue: data.revenue * 0.2 },
-    { name: "Week 2", revenue: data.revenue * 0.3 },
-    { name: "Week 3", revenue: data.revenue * 0.25 },
-    { name: "Week 4", revenue: data.revenue * 0.25 },
-  ];
-
-  const orderStatusData = [
-    { name: "Pending", value: data.orders.pending },
-    { name: "Paid", value: data.orders.paid },
-    { name: "Delivered", value: data.orders.delivered },
-  ].filter(d => d.value > 0);
 
   if (loading) {
     return (
@@ -188,125 +134,218 @@ export default function ViewReports() {
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6 bg-gray-50 dark:bg-gray-950 print:bg-white text-gray-900 dark:text-gray-100">
-      {/* Header & Actions */}
+    <div className="print-only p-4 sm:p-6 max-w-7xl mx-auto space-y-6 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
+      
+      {/* PRINT HEADER */}
+      <div className="hidden print:block mb-6 border-b pb-4 border-gray-300">
+        <h1 className="text-3xl font-bold text-black">Business Report</h1>
+        <p className="text-sm text-gray-600 mt-1">
+          Generated on {new Date().toLocaleDateString()} by {user?.email} ({user?.role})
+        </p>
+      </div>
+
+      {/* SCREEN HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
-        
+        <div>
+          <h3 className="text-2xl font-bold">Reports & Analytics</h3>
+          <p className="text-sm text-gray-500">Role-based business intelligence.</p>
+        </div>
         <div className="flex items-center gap-2">
-          <select 
-            value={dateRange} 
-            onChange={(e) => setDateRange(e.target.value)}
-            className="border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-800 outline-none focus:ring-2 focus:ring-[#088F61]"
-          >
-            <option value="7">Last 7 Days</option>
-            <option value="30">Last 30 Days</option>
-            <option value="90">Last 90 Days</option>
-          </select>
-          <button onClick={handleExportCSV} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50 transition-colors">
-            <Download className="w-4 h-4" /> <span className="hidden sm:inline">Export CSV</span>
+          <button onClick={handleExportCSV} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50">
+            <Download className="w-4 h-4" /> Export CSV
           </button>
-          <button onClick={handlePrintPDF} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-[#088F61] rounded-lg hover:bg-[#088F61]/90 transition-colors">
-            <FileText className="w-4 h-4" /> <span className="hidden sm:inline">Print PDF</span>
+          <button onClick={() => window.print()} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-[#088F61] rounded-lg hover:bg-[#088F61]/90">
+            <FileText className="w-4 h-4" /> Print PDF
           </button>
         </div>
       </div>
 
-      {/* --- PRINT ONLY HEADER --- */}
-      <div className="hidden print:block mb-8">
-        <h1 className="text-3xl font-bold">Store Report</h1>
-        <p className="text-gray-500">Generated on {new Date().toLocaleDateString()}</p>
+      {/* TABS (Hidden on print) */}
+      <div className="flex border-b border-gray-200 dark:border-gray-800 print:hidden overflow-x-auto">
+        <TabButton active={activeTab === "overview"} onClick={() => setActiveTab("overview")} label="Overview" />
+        {showProducts && <TabButton active={activeTab === "inventory"} onClick={() => setActiveTab("inventory")} label="Inventory & Store" />}
+        {showOrders && <TabButton active={activeTab === "orders"} onClick={() => setActiveTab("orders")} label="Orders & Fulfillment" />}
+        {showUsers && <TabButton active={activeTab === "admin"} onClick={() => setActiveTab("admin")} label="System & Users" />}
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-4">
-        {(isAdmin || isOrderManager) && (
-          <KpiCard title="Total Revenue" value={`${data.revenue.toLocaleString()} ETB`} icon={CircleDollarSign} color="text-[#088F61]" bg="bg-[#088F61]/10" />
-        )}
-        {(isAdmin || isOrderManager) && (
-          <KpiCard title="Total Orders" value={data.orders.total.toLocaleString()} icon={ShoppingCart} color="text-blue-600" bg="bg-blue-100" />
-        )}
-        {(isAdmin || isStoreManager) && (
-          <KpiCard title="Active Products" value={data.products.toLocaleString()} icon={Package} color="text-amber-600" bg="bg-amber-100" />
-        )}
-        {isAdmin && (
-          <KpiCard title="Total Users" value={data.users.toLocaleString()} icon={Users} color="text-purple-600" bg="bg-purple-100" />
-        )}
-      </div>
+      {/* ========================================================= */}
+      {/* 1. OVERVIEW TAB (High level KPIs)                         */}
+      {/* ========================================================= */}
+      {activeTab === "overview" && (
+        <div className="space-y-6 animate-in fade-in">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-4">
+            {showOrders && <KpiCard title="Total Revenue" value={`${data.revenue?.toLocaleString() || "0"} ETB`} icon={CircleDollarSign} color="text-[#088F61]" bg="bg-[#088F61]/10" />}
+            {showOrders && <KpiCard title="Avg Order Value" value={`${data.avgOrderValue?.toLocaleString() || "0"} ETB`} icon={TrendingUp} color="text-blue-600" bg="bg-blue-100" />}
+            {showProducts && <KpiCard title="Active Products" value={data.products?.toLocaleString() || "0"} icon={Package} color="text-purple-600" bg="bg-purple-100" />}
+            {showUsers && <KpiCard title="Total Users" value={data.users?.toLocaleString() || "0"} icon={Users} color="text-emerald-600" bg="bg-emerald-100" />}
+          </div>
 
-      {/* Detailed Exportable Table (Replaces the charts for PDF layout) */}
-      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm overflow-hidden print:block">
-        <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center">
-          <h3 className="text-sm font-semibold">Recent Transactions (Exportable Data)</h3>
+          {/* Recent Transactions Table */}
+          {showOrders && (
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm overflow-hidden mt-6 print:border-gray-400 print:shadow-none">
+              <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center print:bg-gray-100">
+                <h3 className="text-sm font-semibold print:text-black">Recent Transactions</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase text-gray-500 print:bg-white print:text-black print:border-b">
+                    <tr>
+                      <th className="px-6 py-3 font-medium">Order ID</th>
+                      <th className="px-6 py-3 font-medium">Date</th>
+                      <th className="px-6 py-3 font-medium">Customer Email</th>
+                      <th className="px-6 py-3 font-medium text-right">Amount</th>
+                      <th className="px-6 py-3 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800 print:divide-gray-300">
+                    {data.recentTransactions.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                        <td className="px-6 py-3 font-mono text-xs text-gray-500 print:text-black">#{tx.id.slice(0, 8).toUpperCase()}</td>
+                        <td className="px-6 py-3 text-gray-600 dark:text-gray-300 print:text-black">{new Date(tx.date).toLocaleDateString()}</td>
+                        <td className="px-6 py-3 font-medium print:text-black">{tx.user_email}</td>
+                        <td className="px-6 py-3 text-right font-semibold text-[#088F61] print:text-black">{tx.amount.toLocaleString()} ETB</td>
+                        <td className="px-6 py-3 text-right">
+                          <span className="px-2 py-1 bg-gray-100 dark:bg-gray-800 rounded text-xs capitalize print:bg-white print:border print:border-gray-300 print:text-black">{tx.status}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase text-gray-500">
-              <tr>
-                <th className="px-6 py-3 font-medium">Order ID</th>
-                <th className="px-6 py-3 font-medium">Date</th>
-                <th className="px-6 py-3 font-medium">Customer</th>
-                <th className="px-6 py-3 font-medium">Product</th>
-                <th className="px-6 py-3 font-medium text-right">Qty</th>
-                <th className="px-6 py-3 font-medium text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-              {data.recentTransactions.map((tx) => (
-                <tr key={`${tx.id}-${tx.product_name}`} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <td className="px-6 py-3 font-mono text-xs text-gray-500">#{tx.id}</td>
-                  <td className="px-6 py-3 text-gray-600 dark:text-gray-300">{tx.date}</td>
-                  <td className="px-6 py-3">
-                    <div className="font-medium">{tx.full_name}</div>
-                    <div className="text-xs text-gray-500">{tx.user_email}</div>
-                  </td>
-                  <td className="px-6 py-3 font-medium">{tx.product_name}</td>
-                  <td className="px-6 py-3 text-right">{tx.quantity}</td>
-                  <td className="px-6 py-3 text-right font-semibold text-[#088F61]">{tx.amount.toLocaleString()} ETB</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      )}
 
-      {/* Charts (Hidden on print for clean PDF) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 print:hidden">
-        {(isAdmin || isOrderManager) && (
-          <div className="lg:col-span-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 sm:p-6 shadow-sm">
-            <h3 className="text-sm font-semibold mb-4">Revenue Trend</h3>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={revenueData}>
-                  <defs>
-                    <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#088F61" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="#088F61" stopOpacity={0}/>
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#374151" opacity={0.2} />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 12 }} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12 }} />
-                  <Tooltip />
-                  <Area type="monotone" dataKey="revenue" stroke="#088F61" strokeWidth={3} fill="url(#colorRev)" />
-                </AreaChart>
-              </ResponsiveContainer>
+      {/* ========================================================= */}
+      {/* 2. INVENTORY TAB (Store Manager)                          */}
+      {/* ========================================================= */}
+      {activeTab === "inventory" && showProducts && (
+        <div className="space-y-6 animate-in fade-in">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:grid-cols-3">
+            <KpiCard title="Active Products" value={data.products?.toLocaleString() || "0"} icon={Package} color="text-blue-600" bg="bg-blue-100" />
+            <KpiCard title="Low Stock Alerts" value={data.lowStock?.toLocaleString() || "0"} icon={AlertTriangle} color="text-amber-600" bg="bg-amber-100" />
+            <KpiCard title="Out of Stock" value={data.outOfStock?.toLocaleString() || "0"} icon={ShieldAlert} color="text-red-600" bg="bg-red-100" />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:hidden">
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 sm:p-6 shadow-sm">
+              <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#088F61]" /> Category Mix (Revenue)
+              </h3>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.categoryMix} layout="vertical" margin={{ left: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#374151" opacity={0.2} />
+                    <XAxis type="number" tick={{ fontSize: 12 }} />
+                    <YAxis dataKey="name" type="category" tick={{ fontSize: 11 }} width={100} />
+                    <Tooltip />
+                    <Bar dataKey="revenue" fill="#088F61" radius={[0, 4, 4, 0]} barSize={20} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 sm:p-6 shadow-sm flex flex-col justify-center items-center text-center">
+              <Package className="w-12 h-12 text-gray-300 mb-3" />
+              <h3 className="text-sm font-semibold">Restock Action Required</h3>
+              <p className="text-xs text-gray-500 mt-2">
+                You have <strong>{data.lowStock}</strong> items running low and <strong>{data.outOfStock}</strong> items completely out of stock.
+              </p>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* 3. ORDERS & FULFILLMENT TAB (Order Manager)               */}
+      {/* ========================================================= */}
+      {activeTab === "orders" && showOrders && (
+        <div className="space-y-6 animate-in fade-in">
+          {/* Order Pipeline */}
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
+            <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
+              <RefreshCcw className="w-4 h-4 text-blue-600" /> Order Pipeline
+            </h3>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <PipelineStat label="Pending" value={data.orders?.pending} color="text-amber-600" />
+              <PipelineStat label="Processing" value={data.orders?.processing} color="text-blue-600" />
+              <PipelineStat label="Shipped" value={data.orders?.shipped} color="text-purple-600" />
+              <PipelineStat label="Delivered" value={data.orders?.delivered} color="text-[#088F61]" />
+              <PipelineStat label="Canceled" value={data.orders?.canceled} color="text-red-600" />
+            </div>
+          </div>
+
+          {/* Returns & Refunds */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <KpiCard title="Total Returns" value={data.returns?.total?.toLocaleString() || "0"} icon={RefreshCcw} color="text-gray-600" bg="bg-gray-100" />
+            <KpiCard title="Pending Refunds" value={data.returns?.pending?.toLocaleString() || "0"} icon={Clock} color="text-amber-600" bg="bg-amber-100" />
+            <KpiCard title="Damaged Items" value={data.returns?.reason_damaged?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* 4. ADMIN TAB (System Users)                               */}
+      {/* ========================================================= */}
+      {activeTab === "admin" && showUsers && (
+        <div className="space-y-6 animate-in fade-in">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <KpiCard title="Total Users" value={data.users?.toLocaleString() || "0"} icon={Users} color="text-purple-600" bg="bg-purple-100" />
+            <KpiCard title="New Customers (30d)" value={data.new_customers_30d?.toLocaleString() || "0"} icon={TrendingUp} color="text-emerald-600" bg="bg-emerald-100" />
+            <KpiCard title="Pending Appeals" value={data.appeals?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
+          </div>
+
+          <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
+            <h3 className="text-sm font-semibold text-red-800 dark:text-red-300 mb-2 flex items-center gap-2 print:text-black">
+              <ShieldAlert className="w-4 h-4" /> System Security
+            </h3>
+            <p className="text-xs text-red-600 dark:text-red-400 print:text-black">
+              You currently have <strong>{data.appeals}</strong> blocked users waiting for appeal review. Go to User Management to review them and monitor system access.
+            </p>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
+
+// --- Helper Components ---
+
+function TabButton({ active, onClick, label }: { active: boolean, onClick: () => void, label: string }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+        active 
+          ? "border-[#088F61] text-[#088F61]" 
+          : "border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function PipelineStat({ label, value, color }: { label: string, value?: number, color: string }) {
+  return (
+    <div className="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4 text-center border border-gray-100 dark:border-gray-800">
+      <p className="text-xs text-gray-500 mb-1">{label}</p>
+      <p className={`text-2xl font-bold ${color}`}>{value || 0}</p>
     </div>
   );
 }
 
 function KpiCard({ title, value, icon: Icon, color, bg }: any) {
   return (
-    <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm print:border-gray-300">
+    <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm print:border-gray-400 print:shadow-none">
       <div className="flex justify-between items-start">
         <div>
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">{title}</p>
-          <p className="text-2xl font-bold mt-2">{value}</p>
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider print:text-gray-700">{title}</p>
+          <p className="text-2xl font-bold mt-2 print:text-black">{value}</p>
         </div>
-        <div className={`p-2.5 rounded-lg ${bg} ${color}`}>
+        <div className={`p-2.5 rounded-lg ${bg} ${color} print:hidden`}>
           <Icon className="w-5 h-5" />
         </div>
       </div>

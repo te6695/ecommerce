@@ -358,7 +358,7 @@ class Order(models.Model):
     # Customer-confirmed delivery
     delivered_at = models.DateTimeField(null=True, blank=True)
     confirmed_by_customer = models.BooleanField(default=False)
-
+     
     # Warranty expiry
     warranty_expires_at = models.DateTimeField(null=True, blank=True)
 
@@ -371,7 +371,7 @@ class Order(models.Model):
         default="ok",
     )
     delivery_condition_note = models.TextField(blank=True)
-
+    is_hidden_by_customer = models.BooleanField(default=False)
     @property
     def warranty_active(self):
         if not self.warranty_expires_at:

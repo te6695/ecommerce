@@ -68,9 +68,9 @@ const ReviewShipping = () => {
     <div className="p-4 text-gray-900 dark:text-gray-100">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-gray-900 dark:text-white">
+          <h3 className="text-xl font-semibold text-gray-900 dark:text-white">
             Review Shipping
-          </h1>
+          </h3>
 
           <p className="text-sm text-gray-500 dark:text-gray-400">
             Paid and refund-requested orders

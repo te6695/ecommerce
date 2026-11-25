@@ -25,6 +25,7 @@ export type User = {
   is_google_user?: boolean;
   two_factor_enabled: boolean;      
   has_usable_password?: boolean;
+  is_superuser:any;
 };
 
 type AuthContextType = {

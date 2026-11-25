@@ -4,8 +4,9 @@ from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from accounts.models import User, AccountAppeal, Notification
 from rest_framework.views import APIView
-from django.db.models import Q, Avg, Count
+from django.db.models import Q, Avg, Count, F, Sum
 from django.db.models import ProtectedError
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -619,6 +620,9 @@ class CartItemAddView(APIView):
 
         selected_image = None
 
+        # ---------------------------------------------------------
+        # SELECT PRODUCT IMAGE / COLOR
+        # ---------------------------------------------------------
         if image_id:
             try:
                 selected_image = ProductImage.objects.get(
@@ -630,26 +634,47 @@ class CartItemAddView(APIView):
                     {"error": "Selected image not found."},
                     status=404,
                 )
+
         elif product.images.exists():
-            # --- FIX: Auto-select primary or in-stock image ---
-            selected_image = product.images.filter(is_primary=True).first()
+            selected_image = (
+                product.images.filter(is_primary=True).first()
+            )
+
             if not selected_image:
-                selected_image = product.images.filter(stock__gt=0).first()
+                selected_image = (
+                    product.images.filter(stock__gt=0).first()
+                )
+
             if not selected_image:
                 selected_image = product.images.first()
 
+        # ---------------------------------------------------------
+        # GET ACTUAL STOCK
+        #
+        # If a color/image was selected, that image's stock is used.
+        # Otherwise the product inventory stock is used.
+        #
+        # IMPORTANT:
+        # reorder_level is NOT used here.
+        # ---------------------------------------------------------
         if selected_image:
-            stock = selected_image.stock
+            stock = selected_image.stock or 0
         else:
-            inv = getattr(product, "inventory", None)
-            stock = inv.stock if inv else 0
+            inventory = getattr(product, "inventory", None)
+            stock = inventory.stock if inventory else 0
 
+        # ---------------------------------------------------------
+        # ONLY STOCK == 0 MEANS OUT OF STOCK
+        # ---------------------------------------------------------
         if stock == 0:
             return Response(
                 {"error": "Out of stock."},
                 status=400,
             )
 
+        # ---------------------------------------------------------
+        # GET / CREATE CART ITEM
+        # ---------------------------------------------------------
         ci, created = CartItem.objects.get_or_create(
             cart=cart,
             product=product,
@@ -661,16 +686,21 @@ class CartItemAddView(APIView):
 
         new_qty = ci.quantity + qty
 
+        # ---------------------------------------------------------
+        # DO NOT ALLOW MORE THAN AVAILABLE STOCK
+        # ---------------------------------------------------------
         if new_qty > stock:
             return Response(
-                {"error": f"Only {stock} available."},
+                {
+                    "error": f"Only {stock} available."
+                },
                 status=400,
             )
 
         ci.quantity = new_qty
 
-        # Reset the abandoned-cart timer whenever the customer
-        # actively adds more of this item.
+        # Reset abandoned-cart timer when customer actively
+        # adds this item again.
         ci.added_at = timezone.now()
 
         ci.save(
@@ -680,7 +710,7 @@ class CartItemAddView(APIView):
             ]
         )
 
-        # Touch the cart so updated_at also reflects activity.
+        # Update cart activity timestamp.
         cart.save(update_fields=["updated_at"])
 
         items = cart.items.select_related(
@@ -700,7 +730,6 @@ class CartItemAddView(APIView):
                 ),
             }
         )
-
 class CartItemUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -785,9 +814,6 @@ class CartItemUpdateView(APIView):
             "items": CartItemSerializer(items, many=True, context={"request": request}).data,
             "total": sum(i.subtotal for i in items),
         })
-# ============================================================
-# ORDERS (customer)
-# ============================================================
 class OrderCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -821,10 +847,16 @@ class OrderCreateView(APIView):
                 status=400,
             )
 
-        # Stock validation
+        # =========================================================
+        # STOCK VALIDATION
+        #
+        # ONLY stock == 0 means the item cannot be purchased.
+        # reorder_level does NOT prevent purchasing.
+        # =========================================================
         for item in items:
+
             if item.image:
-                stock = item.image.stock
+                stock = item.image.stock or 0
             else:
                 inventory = getattr(
                     item.product,
@@ -833,7 +865,10 @@ class OrderCreateView(APIView):
                 )
                 stock = inventory.stock if inventory else 0
 
-            if stock <= 0:
+            # -----------------------------------------------------
+            # STOCK == 0 = OUT OF STOCK
+            # -----------------------------------------------------
+            if stock == 0:
                 return Response(
                     {
                         "error": (
@@ -843,6 +878,9 @@ class OrderCreateView(APIView):
                     status=400,
                 )
 
+            # -----------------------------------------------------
+            # REQUESTED QUANTITY CANNOT EXCEED STOCK
+            # -----------------------------------------------------
             if item.quantity > stock:
                 return Response(
                     {
@@ -854,18 +892,24 @@ class OrderCreateView(APIView):
                     status=400,
                 )
 
+        # =========================================================
+        # CUSTOMER / SHIPPING INFORMATION
+        # =========================================================
         full_name = (
             request.data.get("full_name", "").strip()
         )
+
         phone = (
             request.data.get("phone", "").strip()
         )
+
         address = (
             request.data.get(
                 "shipping_address",
                 "",
             ).strip()
         )
+
         note = (
             request.data.get("note", "").strip()
         )
@@ -881,10 +925,17 @@ class OrderCreateView(APIView):
                 status=400,
             )
 
+        # =========================================================
+        # CALCULATE TOTAL
+        # =========================================================
         total = sum(
-            item.subtotal for item in items
+            item.subtotal
+            for item in items
         )
 
+        # =========================================================
+        # CREATE ORDER
+        # =========================================================
         order = Order.objects.create(
             user=request.user,
             full_name=full_name,
@@ -895,7 +946,9 @@ class OrderCreateView(APIView):
             status="pending",
         )
 
-        # Create OrderItems
+        # =========================================================
+        # CREATE ORDER ITEMS
+        # =========================================================
         for item in items:
             image = item.image
 
@@ -903,31 +956,39 @@ class OrderCreateView(APIView):
                 order=order,
                 product=item.product,
                 image=image,
+
                 product_image_url=(
                     image.image.url
                     if image and image.image
                     else ""
                 ),
+
                 color=(
                     image.color
                     if image
                     else ""
                 ),
+
                 color_hex=(
                     image.color_hex
                     if image
                     else ""
                 ),
+
                 size=(
                     image.size
                     if image
                     else ""
                 ),
+
                 product_name=item.product.name,
                 unit_price=item.unit_price,
                 quantity=item.quantity,
             )
 
+        # =========================================================
+        # INITIALIZE PAYMENT
+        # =========================================================
         result = initialize_payment(
             order=order,
             user=request.user,
@@ -935,7 +996,11 @@ class OrderCreateView(APIView):
             return_url=settings.CHAPA_RETURN_URL,
         )
 
+        # =========================================================
+        # PAYMENT INITIALIZATION FAILED
+        # =========================================================
         if result.get("status") != "success":
+
             from accounts.notification_service import (
                 notify_payment_failed,
             )
@@ -961,6 +1026,9 @@ class OrderCreateView(APIView):
                 status=400,
             )
 
+        # =========================================================
+        # SAVE CHAPA INFORMATION
+        # =========================================================
         order.chapa_tx_ref = result["tx_ref"]
         order.chapa_checkout_url = result["checkout_url"]
 
@@ -977,18 +1045,33 @@ class OrderCreateView(APIView):
                     order,
                     context={"request": request},
                 ).data,
+
                 "checkout_url": result["checkout_url"],
             },
             status=201,
         )
-
 class MyOrdersView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = request.user.orders.prefetch_related("items").all()
+        # Orders hidden by the customer are excluded only from
+        # the customer's order page.
+        #
+        # The Order record remains in the database so managers
+        # can still use it for history, reports, refunds, and analysis.
+        qs = (
+            request.user.orders
+            .filter(is_hidden_by_customer=False)
+            .prefetch_related("items")
+            .all()
+        )
+
         return Response(
-            OrderSerializer(qs, many=True, context={"request": request}).data
+            OrderSerializer(
+                qs,
+                many=True,
+                context={"request": request},
+            ).data
         )
 
 
@@ -997,62 +1080,78 @@ class OrderDetailView(APIView):
 
     def get(self, request, pk):
         try:
-            order = request.user.orders.prefetch_related("items").get(pk=pk)
+            order = (
+                request.user.orders
+                .prefetch_related("items")
+                .get(pk=pk)
+            )
         except Order.DoesNotExist:
-            return Response({"error": "Not found."}, status=404)
+            return Response(
+                {"error": "Not found."},
+                status=404,
+            )
+
         return Response(
-            OrderSerializer(order, context={"request": request}).data
+            OrderSerializer(
+                order,
+                context={"request": request},
+            ).data
         )
 
     def delete(self, request, pk):
         try:
             order = request.user.orders.get(pk=pk)
         except Order.DoesNotExist:
-            return Response({"error": "Order not found."}, status=404)
-
-        if order.status != "canceled":
             return Response(
-                {"error": "Only canceled orders can be deleted."}, status=400
+                {"error": "Order not found."},
+                status=404,
             )
 
-        order.delete()
+        # ------------------------------------------------------
+        # ONLY COMPLETED / TERMINAL ORDERS CAN BE HIDDEN
+        # ------------------------------------------------------
+        # This is intentionally an allow-list.
+        #
+        # Active orders such as:
+        #   pending
+        #   paid
+        #   processing
+        #   shipped
+        #   refund_requested
+        #
+        # must remain visible to the customer.
+        #
+        # "Delete" here does NOT delete the database record.
+        # It only hides the order from this customer's page.
+        # Managers will still have access to the order.
+        # ------------------------------------------------------
+        hideable_statuses = [
+            "delivered",
+            "refunded",
+            "canceled",
+        ]
+
+        if order.status not in hideable_statuses:
+            return Response(
+                {
+                    "error": (
+                        "This order cannot be deleted while it is active. "
+                        "Active orders must remain visible until the "
+                        "order process is completed."
+                    )
+                },
+                status=400,
+            )
+
+        # ------------------------------------------------------
+        # SOFT DELETE / CUSTOMER HIDE ONLY
+        # ------------------------------------------------------
+        order.is_hidden_by_customer = True
+        order.save(
+            update_fields=["is_hidden_by_customer"]
+        )
+
         return Response(status=204)
-
-
-class OrderCancelView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, pk):
-        try:
-            order = request.user.orders.prefetch_related(
-                "items__image", "items__product"
-            ).get(pk=pk)
-        except Order.DoesNotExist:
-            return Response({"error": "Not found."}, status=404)
-
-        if order.status not in ["pending", "paid", "processing"]:
-            return Response({"error": "Order cannot be canceled now."}, status=400)
-
-        was_paid = order.status in ("paid", "processing")
-
-        with transaction.atomic():
-            order.status = "canceled"
-            order.save(update_fields=["status"])
-
-            # restore per-color stock if already paid
-            if was_paid:
-                for item in order.items.all():
-                    if item.image:
-                        item.image.stock += item.quantity
-                        item.image.save(update_fields=["stock"])
-                    else:
-                        inv = getattr(item.product, "inventory", None)
-                        if inv:
-                            inv.stock += item.quantity
-                            inv.save(update_fields=["stock"])
-
-        return Response(OrderSerializer(order, context={"request": request}).data)
-
 
 # ============================================================
 # REFUND REQUEST (customer)
@@ -2352,7 +2451,7 @@ class AIUserDataView(APIView):
 
 
 # ============================================================
-# PRODUCT MEDIA (overlay / video) — unchanged
+# PRODUCT MEDIA (overlay / video) 
 # ============================================================
 class ProductMediaUploadView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -2746,3 +2845,98 @@ class CustomerChatUnreadCountView(APIView):
             is_read=False
         ).exclude(sender=request.user).count()
         return Response({"unread_count": count})
+class DashboardStatsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        data = {}
+        
+        # Permission Checks
+        can_products = user.is_superuser or user.has_perm_code("manage_products")
+        can_inventory = user.is_superuser or user.has_perm_code("manage_inventory")
+        can_orders = user.is_superuser or user.has_perm_code("manage_orders")
+        can_users = user.is_superuser or user.has_perm_code("manage_users")
+        
+        if not (can_products or can_orders or can_inventory or can_users):
+            return Response({"error": "No permission to view reports."}, status=403)
+
+        # ==========================================
+        # 1. STORE MANAGER: Inventory & Local Performance
+        # ==========================================
+        if can_products or can_inventory:
+            data["products"] = Product.objects.count()
+            data["categories"] = Category.objects.count()
+            data["low_stock"] = Inventory.objects.filter(stock__lte=F('reorder_level')).count()
+            data["out_of_stock"] = Inventory.objects.filter(stock=0).count()
+            
+            # Category Mix (Revenue by Category)
+            category_mix = Category.objects.annotate(
+                revenue=Sum('products__orderitem__unit_price'),
+                items_sold=Sum('products__orderitem__quantity')
+            ).filter(items_sold__gt=0).order_by('-revenue')[:5]
+            
+            data["category_mix"] = [
+                {"name": c.name, "revenue": float(c.revenue or 0), "sold": c.items_sold} 
+                for c in category_mix
+            ]
+
+        # ==========================================
+        # 2. ORDER MANAGER: Fulfillment & Pipeline
+        # ==========================================
+        if can_orders:
+            orders = Order.objects.all()
+            
+            # Pipeline
+            data["orders"] = {
+                "total": orders.count(),
+                "pending": orders.filter(status="pending").count(),
+                "paid": orders.filter(status="paid").count(),
+                "processing": orders.filter(status="processing").count(),
+                "shipped": orders.filter(status="shipped").count(),
+                "delivered": orders.filter(status="delivered").count(),
+                "canceled": orders.filter(status="canceled").count(),
+            }
+
+            # Returns & Refunds
+            data["returns"] = {
+                "total": Refund.objects.count(),
+                "pending": Refund.objects.filter(status="requested").count(),
+                "reason_damaged": Refund.objects.filter(reason_type="damaged").count(),
+                "reason_wrong": Refund.objects.filter(reason_type="wrong_item").count(),
+            }
+
+            # Financials & Basket Metrics
+            revenue_qs = orders.filter(status__in=["paid", "processing", "shipped", "delivered"])
+            revenue_agg = revenue_qs.aggregate(total=Sum('total_amount'), avg=Avg('total_amount'))
+            
+            data["revenue"] = float(revenue_agg['total'] or 0)
+            data["avg_order_value"] = float(revenue_agg['avg'] or 0)
+
+            # Recent Transactions (Latest 10)
+            recent = orders.select_related('user').order_by('-created_at')[:10]
+            data["recent_transactions"] = [
+                {
+                    "id": str(o.id),
+                    "user_email": o.user.email if o.user else "Guest",
+                    "date": o.created_at,
+                    "amount": float(o.total_amount),
+                    "status": o.status
+                } for o in recent
+            ]
+
+        # ==========================================
+        # 3. ADMIN: System & Customer Overview
+        # ==========================================
+        if can_users:
+            data["users"] = User.objects.count()
+            data["appeals"] = AccountAppeal.objects.filter(status="pending").count()
+            
+            # New customers in last 30 days
+            thirty_days_ago = timezone.now() - timedelta(days=30)
+            data["new_customers_30d"] = User.objects.filter(
+                role__name="customer", 
+                date_joined__gte=thirty_days_ago
+            ).count()
+
+        return Response(data)
