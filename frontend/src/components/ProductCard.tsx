@@ -18,6 +18,7 @@ export default function ProductCard({
   const { user } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
+
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [buying, setBuying] = useState(false);
@@ -32,6 +33,7 @@ export default function ProductCard({
 
   // ============================================================
   // AVAILABILITY
+  //
   // ONLY stock === 0 means unavailable.
   // reorder_level does NOT prevent purchasing.
   // ============================================================
@@ -50,6 +52,7 @@ export default function ProductCard({
     if (product.images && product.images.length > 0) {
       return product.images[0].id;
     }
+
     return undefined;
   };
 
@@ -98,6 +101,7 @@ export default function ProductCard({
         err?.response?.data?.error ||
           t("product.could_not_add")
       );
+
       setTimeout(() => setErr(""), 2000);
     } finally {
       setLoading(false);
@@ -108,7 +112,7 @@ export default function ProductCard({
     e.preventDefault();
     e.stopPropagation();
 
-    if (!canBuy || buying) return;
+    if (!canBuy || buying || loading) return;
 
     setBuying(true);
     setErr("");
@@ -150,6 +154,7 @@ export default function ProductCard({
         err?.response?.data?.error ||
           t("product.could_not_buy")
       );
+
       setTimeout(() => setErr(""), 2000);
     } finally {
       setBuying(false);
@@ -163,6 +168,7 @@ export default function ProductCard({
       onClick={onClick}
       className="group cursor-pointer rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden hover:shadow-lg transition flex flex-col h-fit"
     >
+      {/* Product image */}
       <div className="aspect-square bg-gray-100 dark:bg-gray-800 overflow-hidden relative shrink-0">
         {product.primary_image ? (
           <img
@@ -172,56 +178,61 @@ export default function ProductCard({
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-gray-400">
-            <ImageOff className="w-10 h-10" />
+            <ImageOff className="w-9 h-9" />
           </div>
         )}
 
+        {/* Stock 0 */}
         {isComingSoon && (
-          <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
+          <span className="absolute top-2 left-2 bg-amber-500 text-white text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded">
             {t("product.coming_soon")}
           </span>
         )}
 
+        {/* Low stock */}
         {isLowStock && (
-          <span className="absolute top-2 left-2 bg-orange-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded">
+          <span className="absolute top-2 left-2 bg-orange-500 text-white text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded">
             {t("product.only_left", { count: stock })}
           </span>
         )}
       </div>
 
-      <div className="p-3 flex flex-col flex-1 justify-between">
+      {/* Product information */}
+      <div className="p-2.5 flex flex-col flex-1 justify-between">
         <div>
-          <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5 truncate">
+          <p className="text-[9px] text-gray-500 dark:text-gray-400 mb-0.5 truncate">
             {product.category || "Uncategorized"}
           </p>
 
-          <h3 className="font-medium text-xs line-clamp-1 mb-1">
+          <h3 className="font-medium text-[11px] line-clamp-1 mb-0.5">
             {product.name}
           </h3>
 
-          <div className="flex items-center gap-1 mb-1.5">
+          <div className="flex items-center gap-1 mb-1">
             <Stars value={rating.average} />
-            <span className="text-[10px] text-gray-500">
+
+            <span className="text-[9px] text-gray-500">
               ({rating.count})
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-1 mt-auto pt-1">
+        {/* Price + actions */}
+        <div className="flex items-center justify-between gap-1 mt-auto pt-0.5">
           <div className="min-w-0">
             {product.discount_price ? (
               <>
-                <span className="font-bold text-blue-600 text-xs">
+                <span className="font-bold text-blue-600 text-[11px]">
                   {Number(product.current_price).toFixed(2)}{" "}
                   {t("common.etb")}
                 </span>
 
-                <span className="text-[10px] line-through text-gray-400 ml-1">
+                <span className="text-[9px] line-through text-gray-400 ml-1">
                   {Number(product.price).toFixed(2)}
                 </span>
               </>
             ) : (
-              <span className="font-bold text-blue-600 text-xs">
+              <span className="font-bold text-blue-600 text-[11px]">
                 {Number(product.current_price).toFixed(2)}{" "}
                 {t("common.etb")}
               </span>
@@ -229,32 +240,41 @@ export default function ProductCard({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {/* Buy */}
             <button
               onClick={onBuyNow}
               disabled={!canBuy || buying || loading}
               className={
-                "text-[10px] px-2 py-1 rounded-md font-semibold transition flex items-center gap-0.5 " +
+                "text-[9px] px-1.5 py-1 rounded-md font-semibold transition flex items-center gap-0.5 " +
                 (!canBuy
                   ? "bg-gray-100 dark:bg-gray-800 text-gray-400 cursor-not-allowed"
                   : "bg-emerald-600 text-white hover:bg-emerald-700")
               }
-              title={t("product.buy")}
+              title={
+                isComingSoon
+                  ? t("product.coming_soon")
+                  : t("product.buy")
+              }
             >
               {buying ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <>
-                  <Zap className="w-3 h-3" />{" "}
-                  {t("product.buy")}
+                  <Zap className="w-3 h-3" />
+
+                  {isComingSoon
+                    ? t("product.coming_soon")
+                    : t("product.buy")}
                 </>
               )}
             </button>
 
+            {/* Add */}
             <button
               onClick={onAdd}
               disabled={!canBuy || added || loading || buying}
               className={
-                "text-[10px] px-2 py-1 rounded-md font-medium transition flex items-center gap-0.5 " +
+                "text-[9px] px-1.5 py-1 rounded-md font-medium transition flex items-center gap-0.5 " +
                 (!canBuy
                   ? "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 cursor-not-allowed"
                   : added
@@ -263,7 +283,7 @@ export default function ProductCard({
               }
             >
               {!canBuy ? (
-                t("product.soon")
+                t("product.coming_soon")
               ) : added ? (
                 <>
                   <Check className="w-3 h-3" />
@@ -277,8 +297,9 @@ export default function ProductCard({
           </div>
         </div>
 
+        {/* Error */}
         {err && (
-          <p className="text-[10px] text-red-500 mt-1">
+          <p className="text-[9px] text-red-500 mt-1">
             {err}
           </p>
         )}
@@ -295,7 +316,7 @@ function Stars({ value }: { value: number }) {
       {[1, 2, 3, 4, 5].map((n) => (
         <Star
           key={n}
-          className={`w-3 h-3 ${
+          className={`w-2.5 h-2.5 ${
             n <= roundedValue
               ? "text-amber-400 fill-amber-400"
               : "text-gray-300 dark:text-gray-700"
