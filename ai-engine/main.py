@@ -131,11 +131,15 @@ def recommendations(user_id: str = Query(None)):
 # 2. LIGHTWEIGHT ONNX EMBEDDER (Replaces SentenceTransformer)
 # ============================================================
 class ONNXEmbedder:
+   
     def __init__(self, model_id="sentence-transformers/all-MiniLM-L6-v2"):
         print("[AI] Loading Lightweight ONNX Model...")
-        cache_dir = os.path.join(os.getcwd(), "model_cache")
         
-        # Download only the tokenizer and the ONNX weights (no PyTorch)
+        # Force the cache to be inside the ai-engine folder
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        cache_dir = os.path.join(current_dir, "local_model_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        
         tokenizer_path = hf_hub_download(repo_id=model_id, filename="tokenizer.json", cache_dir=cache_dir)
         model_path = hf_hub_download(repo_id=model_id, filename="onnx/model.onnx", cache_dir=cache_dir)
         
@@ -143,7 +147,6 @@ class ONNXEmbedder:
         self.tokenizer.enable_truncation(max_length=256)
         self.tokenizer.enable_padding()
         
-        # Run on CPU
         self.session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
         print("[AI] ONNX model loaded successfully.")
 

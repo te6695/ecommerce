@@ -10,6 +10,7 @@ import logging
 import random
 import socket
 import time
+import os
 import requests 
 from .email_utils import OTPDeliveryError, send_otp_email
 from datetime import timedelta
