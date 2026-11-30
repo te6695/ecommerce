@@ -13,6 +13,7 @@ import time
 import requests 
 from .email_utils import OTPDeliveryError, send_otp_email
 from datetime import timedelta
+import json
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
@@ -29,7 +30,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from store.models import Order
+from store.models import Order,Product
 
 from .models import (
     Role, UserPermission, PermissionCatalog,
@@ -1524,7 +1525,7 @@ class ConfirmEmailChangeView(APIView):
 
 
 def _mask_email(email: str) -> str:
-    """a****@domain.com — for safe UI display."""
+   
     try:
         local, domain = email.split("@", 1)
         if len(local) <= 2:
@@ -1534,3 +1535,92 @@ def _mask_email(email: str) -> str:
         return f"{masked}@{domain}"
     except Exception:
         return email
+
+class AIChatbotView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        user_message = request.data.get("message", "").strip()
+        if not user_message:
+            return Response({"error": "Message is required."}, status=400)
+
+        user = request.user if request.user.is_authenticated else None
+        
+        # 1. Prepare context for the AI Engine
+        recent_orders = []
+        if user:
+            orders = Order.objects.filter(user=user).order_by("-created_at")[:3]
+            recent_orders = [{"id": str(o.id), "status": o.status} for o in orders]
+
+        payload = {
+            "message": user_message,
+            "user_id": str(user.id) if user else None,
+            "recent_orders": recent_orders
+        }
+
+        # 2. DYNAMIC URL: Supports both Local and Render Deployment
+        # Defaults to localhost if the environment variable is not set
+        ai_engine_url = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
+
+        try:
+            # Increased timeout to 15s to handle Render cold starts
+            response = requests.post(f"{ai_engine_url}/api/v1/chat", json=payload, timeout=15)
+            response.raise_for_status()
+            response_data = response.json()
+            ai_reply = response_data.get("reply", "")
+        except requests.RequestException as e:
+            print(f"[Django AI Error] {e}")
+            return Response({"reply": "I'm having trouble connecting to my brain right now. Try again later."})
+
+        # 3. Check if the AI wants us to search the database
+        if ai_reply.startswith("[SEARCH:"):
+            # Format is [SEARCH:intent:product_query]
+            raw_command = ai_reply.replace("[SEARCH:", "").replace("]", "")
+            
+            # Safely split into 2 parts in case the product name has a colon
+            parts = raw_command.split(":", 1) 
+            intent = parts[0]
+            query = parts[1] if len(parts) > 1 else ""
+
+            if not query:
+                return Response({"reply": "Which specific product are you asking about?"})
+
+            # Search the database securely
+            products = Product.objects.filter(name__icontains=query, is_active=True)[:3]
+            
+            if not products:
+                return Response({"reply": f"Sorry, I couldn't find any products matching '{query}'."})
+
+            # --- HANDLE DIFFERENT INTENTS ---
+            
+            if intent == "check_stock_price":
+                final_reply = f"Here is the availability for '{query}':\n"
+                for p in products:
+                    total_stock = p.images.aggregate(total=Sum('stock'))['total'] or 0
+                    if hasattr(p, 'inventory') and p.inventory:
+                        total_stock += p.inventory.stock
+                    
+                    status = "In Stock" if total_stock > 0 else "Out of Stock"
+                    final_reply += f"- **{p.name}**: {p.current_price} ETB ({status})\n"
+                return Response({"reply": final_reply})
+
+            elif intent == "check_quantity":
+                final_reply = f"Here is the quantity for '{query}':\n"
+                for p in products:
+                    total_stock = p.images.aggregate(total=Sum('stock'))['total'] or 0
+                    if hasattr(p, 'inventory') and p.inventory:
+                        total_stock += p.inventory.stock
+                    final_reply += f"- **{p.name}**: We currently have {total_stock} units available.\n"
+                return Response({"reply": final_reply})
+
+            elif intent == "check_warranty":
+                final_reply = f"Here is the warranty information for '{query}':\n"
+                for p in products:
+                    if p.category and p.category.slug == "electronics":
+                        final_reply += f"- **{p.name}**: 1 week (7 days) warranty.\n"
+                    else:
+                        final_reply += f"- **{p.name}**: 24 hours warranty.\n"
+                return Response({"reply": final_reply})
+
+        # 4. Otherwise, just return the AI's text response
+        return Response({"reply": ai_reply})

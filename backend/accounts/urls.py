@@ -80,5 +80,6 @@ urlpatterns = [
     path("staff/profile/", views.StaffProfileUpdateView.as_view(), name="staff-profile"),
     path("staff/change-password/", views.StaffChangePasswordView.as_view(), name="staff-change-password"),
     path("staff/email/request/", views.RequestEmailChangeView.as_view()),
-    path("staff/email/confirm/", views.ConfirmEmailChangeView.as_view()),
+    path("staff/email/confirm/", views.ConfirmEmailChangeView.as_view()),    
+    path("chat/", views.AIChatbotView.as_view(), name="ai_chatbot"),
 ]

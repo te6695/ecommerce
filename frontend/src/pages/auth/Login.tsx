@@ -184,20 +184,20 @@ export default function Login({ isModal, onClose }: Props) {
             <X className="w-5 h-5" />
           </button>
         )}
-       
 
-<div
-  role="note"
-  aria-label={t("nav.info")}
-  tabIndex={0}
-  className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300"
->
-  <ShieldCheck
-    aria-hidden="true"
-    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
-  />
-  <span>{t("nav.info")}</span>
-</div>
+
+        <div
+          role="note"
+          aria-label={t("nav.info")}
+          tabIndex={0}
+          className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300"
+        >
+          <ShieldCheck
+            aria-hidden="true"
+            className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
+          />
+          <span>{t("nav.info")}</span>
+        </div>
 
 
 

@@ -148,11 +148,18 @@ export default function OrderReceipt() {
         )}
 
         <div className="mt-12 pt-6 border-t text-center text-xs text-gray-500">
-          <p>{t("receipt.thank_you")}</p>
-          <p>{t("receipt.contact")}</p>
-          <p className="mt-2">{t("receipt.computer_generated")}</p>
-          <img src="sign.png" alt="signature" />
-        </div>
+  {/* Replace 'logo.png' with your exact filename inside the public folder */}
+  <img 
+    src="/sign.png" 
+    alt="Receipt logo" 
+    className="mx-auto mb-3 h-10 w-auto object-contain" 
+  />
+  
+  <p>{t("receipt.thank_you")}</p>
+  <p>{t("receipt.contact")}</p>
+  <p className="mt-2">{t("receipt.computer_generated")}</p>
+</div>
+
         
       </div>
     </div>

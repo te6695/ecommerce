@@ -1392,8 +1392,7 @@ class ChapaVerifyView(APIView):
                 # --------------------------------------------------
                 # STOCK + PURCHASE NOTIFICATIONS
                 # --------------------------------------------------
-                from django.db.models import Sum
-                from datetime import timedelta
+                
 
                 purchase_cutoff = (
                     timezone.now()
@@ -1800,22 +1799,6 @@ class AdminShippingReviewView(APIView):
             .select_related("user")
             .prefetch_related("items")
             .order_by("paid_at")
-        )
-        return Response(
-            OrderSerializer(qs, many=True, context={"request": request}).data
-        )
-
-
-class AdminShippingEnsureView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "ensure_shipping"
-
-    def get(self, request):
-        qs = (
-            Order.objects.filter(status="paid", confirmed_by_customer=False)
-            .select_related("user")
-            .prefetch_related("items")
-            .order_by("-paid_at")
         )
         return Response(
             OrderSerializer(qs, many=True, context={"request": request}).data

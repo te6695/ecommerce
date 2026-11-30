@@ -99,7 +99,10 @@
     "refund_paid": "Refund paid",
     "type": "Type",
     "reason_label": "Reason",
-    "admin_note": "Admin Note"
+    "admin_note": "Admin Note",
+    "customer_refund":"How would you like this resolved?",
+    "many_refund":"💰 Refund my money",
+    "swap_product":"🔄 Send a replacement product"
   },
   "product": {
     "back": "← Back",

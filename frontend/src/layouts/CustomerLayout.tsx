@@ -1,5 +1,6 @@
 import { Outlet } from "react-router-dom";
 import TopBar from "../components/TopBar";
+import AIChatWidget from "../components/AIChatWidget";
 
 export default function CustomerLayout() {
   return (
@@ -11,6 +12,9 @@ export default function CustomerLayout() {
       <main className="flex-1 w-full bg-gray-50 dark:bg-gray-950">
         <Outlet />
       </main>
+
+      {/* AI Chatbot — visible to customers and guests only */}
+      <AIChatWidget />
     </div>
   );
 }

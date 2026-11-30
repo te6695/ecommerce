@@ -55,7 +55,7 @@ urlpatterns = [
 
     # ── order manager: shipping monitoring (read-only) ───────
     path("manage/shipping/review/", views.AdminShippingReviewView.as_view()),
-    path("manage/shipping/ensure/", views.AdminShippingEnsureView.as_view()),
+    
 
     # ── order manager: refunds ───────────────────────────────
     path("manage/refunds/", views.AdminRefundListView.as_view()),

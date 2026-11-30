@@ -803,8 +803,7 @@ export default function MyOrdersPage() {
 
               <label className="block">
                 <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
-                  How would you like this
-                  resolved?
+                 {t("orders.customer_refund")}
                 </span>
 
                 <select
@@ -820,12 +819,10 @@ export default function MyOrdersPage() {
                   className="mt-1 w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-2.5 py-1.5 text-sm focus:ring-1 focus:ring-blue-500 focus:outline-none"
                 >
                   <option value="refund_amount">
-                    💰 Refund my money
-                  </option>
-
+                    {t("orders.many_refund")}
+                  </option>                    
                   <option value="replacement">
-                    🔄 Send a replacement
-                    product
+                    {t("orders.swap_product")}
                   </option>
                 </select>
               </label>

@@ -99,7 +99,10 @@
     "refund_paid": "ተመላሽ ተከፍሏል",
     "type": "ዓይነት",
     "reason_label": "ምክንያት",
-    "admin_note": "አስተዳዳሪ"
+    "admin_note": "አስተዳዳሪ",
+    "customer_refund":"ችግሩ እንዴት ይፈታልዎ?",
+    "many_refund":"💰 ብር ይመለስልኝ",
+    "swap_product":"🔄 ለውጥ "
   },
   "product": {
     "back": "← ተመለስ",
