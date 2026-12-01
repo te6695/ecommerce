@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+from freetrans import SyncTranslator
 
 load_dotenv()
 
@@ -45,7 +46,34 @@ def fetch_data(endpoint):
         return []
 
 # ============================================================
-# 1. RECOMMENDER SYSTEM (Unchanged)
+# TRANSLATION HELPERS (AMHARIC SUPPORT)
+# ============================================================
+def is_amharic(text):
+    """Checks if the text contains Amharic Unicode characters (U+1200 to U+137F)."""
+    return bool(re.search(r'[\u1200-\u137F]', text))
+
+def translate_to_english(text):
+    if not is_amharic(text): 
+        return text
+    try:
+        with SyncTranslator() as translator:
+            result = translator.translate(text, dest="en")
+            return result.text
+    except Exception as e:
+        print(f"[Translation Error - To EN] {e}")
+        return text
+
+def translate_to_amharic(text):
+    try:
+        with SyncTranslator() as translator:
+            result = translator.translate(text, dest="am")
+            return result.text
+    except Exception as e:
+        print(f"[Translation Error - To AM] {e}")
+        return text
+
+# ============================================================
+# 1. RECOMMENDER SYSTEM
 # ============================================================
 def get_preference_recommendations(user_id: str):
     raw_products = fetch_data("products/?page_size=1000")
@@ -128,14 +156,12 @@ def recommendations(user_id: str = Query(None)):
 
 
 # ============================================================
-# 2. LIGHTWEIGHT ONNX EMBEDDER (Replaces SentenceTransformer)
+# 2. LIGHTWEIGHT ONNX EMBEDDER
 # ============================================================
 class ONNXEmbedder:
-   
     def __init__(self, model_id="sentence-transformers/all-MiniLM-L6-v2"):
         print("[AI] Loading Lightweight ONNX Model...")
         
-        # Force the cache to be inside the ai-engine folder
         current_dir = os.path.dirname(os.path.abspath(__file__))
         cache_dir = os.path.join(current_dir, "local_model_cache")
         os.makedirs(cache_dir, exist_ok=True)
@@ -165,27 +191,23 @@ class ONNXEmbedder:
             "token_type_ids": token_type_ids
         }
         
-        # Get embeddings
         outputs = self.session.run(None, inputs)
         last_hidden_state = outputs[0]
         
-        # Mean Pooling (average the vectors)
         input_mask_expanded = np.expand_dims(attention_mask, -1).astype(float)
         sum_embeddings = np.sum(last_hidden_state * input_mask_expanded, axis=1)
         sum_mask = np.clip(input_mask_expanded.sum(axis=1), a_min=1e-9, a_max=None)
         embeddings = sum_embeddings / sum_mask
         
-        # Normalize
         norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
         return embeddings / norms
 
 # ============================================================
-# 3. REAL CONTEXT-AWARE NLP CHATBOT (Same Logic)
+# 3. REAL CONTEXT-AWARE NLP CHATBOT
 # ============================================================
 class ContextAwareAssistant:
     def __init__(self):
         print("[AI] Initializing Assistant...")
-        # Use the lightweight ONNX model instead of PyTorch
         self.model = ONNXEmbedder() 
         
         self.intent_examples = {
@@ -239,43 +261,62 @@ class ContextAwareAssistant:
         return " ".join(product_words).strip()
 
     def process_message(self, message, user_id=None, recent_orders=None):
-        intent = self.detect_intent(message)
+        # 1. Detect if user is speaking Amharic
+        is_am = is_amharic(message)
+        
+        # 2. Translate to English for NLP processing
+        english_message = translate_to_english(message) if is_am else message
+
+        # 3. Detect Intent
+        intent = self.detect_intent(english_message)
+        reply = ""
 
         if intent == "out_of_scope":
-            return "I am a shopping assistant. I cannot access administrative data, user accounts, or revenue reports."
+            reply = "I am a shopping assistant. I cannot access administrative data, user accounts, or revenue reports."
 
-        if intent == "greeting":
-            return "Hello! I am your AI shopping assistant. I can check real-time stock, prices, and warranties, or help track your orders. How can I help?"
+        elif intent == "greeting":
+            reply = "Hello! I am your AI shopping assistant. I can check real-time stock, prices, and warranties, or help track your orders. How can I help?"
         
         elif intent == "help_shopping":
-            return "To shop, browse our catalog or search for a product. Click 'Add to Cart' and proceed to checkout when ready!"
+            reply = "To shop, browse our catalog or search for a product. Click 'Add to Cart' and proceed to checkout when ready!"
         
         elif intent == "return_policy":
-            return "You can request a return within 7 days of delivery (or 24 hours for non-electronics). Please go to your Orders page to initiate a refund."
+            reply = "You can request a return within the allowed timeframe. Please go to your Orders page to initiate a refund."
 
         elif intent in ["check_stock_price", "check_quantity", "check_warranty"]:
-            product_query = self.extract_product_entity(message)
+            product_query = self.extract_product_entity(english_message)
             if len(product_query) < 2:
-                return "Which specific product are you asking about?"
-            return f"[SEARCH:{intent}:{product_query}]"
+                reply = "Which specific product are you asking about?"
+            else:
+                # Return command to Django, appending |AM if Amharic was used
+                am_flag = "|AM" if is_am else ""
+                return f"[SEARCH:{intent}:{product_query}{am_flag}]"
 
         elif intent == "track_order":
             if not user_id:
-                return "For your privacy, please log in so I can securely check your order status."
-            if not recent_orders:
-                return "I checked your account, but you don't have any recent orders."
-            
-            reply = "Here are your recent orders:\n"
-            for o in recent_orders:
-                reply += f"- Order #{o['id'][:8].upper()}: {o['status'].upper()}\n"
-            return reply
+                reply = "For your privacy, please log in so I can securely check your order status."
+            elif not recent_orders:
+                reply = "I checked your account, but you don't have any recent orders."
+            else:
+                reply = "Here are your recent orders:\n"
+                for o in recent_orders:
+                    reply += f"- Order #{o['id'][:8].upper()}: {o['status'].upper()}\n"
 
         else:
-            return "I'm not quite sure what you mean. I can help you check product availability, prices, warranties, or track your orders."
+            reply = "I'm not quite sure what you mean. I can help you check product availability, prices, warranties, or track your orders."
+
+        # 4. Translate the final reply back to Amharic if the user started in Amharic
+        if is_am:
+            return translate_to_amharic(reply)
+        
+        return reply
 
 # Initialize the assistant once on startup
 assistant = ContextAwareAssistant()
 
+# ============================================================
+# API ENDPOINTS
+# ============================================================
 class ChatRequest(BaseModel):
     message: str
     user_id: str | None = None 
@@ -292,6 +333,26 @@ def chat(request: ChatRequest):
         recent_orders=request.recent_orders
     )
     return ChatResponse(reply=reply_text)
+
+# --- NEW TRANSLATION ENDPOINT FOR DJANGO ---
+class TranslateRequest(BaseModel):
+    text: str
+    target: str  # "am" or "en"
+
+class TranslateResponse(BaseModel):
+    translated_text: str
+
+@app.post("/api/v1/translate", response_model=TranslateResponse)
+def translate_endpoint(request: TranslateRequest):
+    try:
+        if request.target == "am":
+            translated = translate_to_amharic(request.text)
+        else:
+            translated = translate_to_english(request.text)
+        return TranslateResponse(translated_text=translated)
+    except Exception as e:
+        print(f"[Translation API Error] {e}")
+        return TranslateResponse(translated_text=request.text)
 
 # ============================================================
 # RENDER HEALTH CHECK

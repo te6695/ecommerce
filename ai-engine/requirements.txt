@@ -8,3 +8,4 @@ onnxruntime
 tokenizers
 huggingface-hub
 numpy
+deep-translator
