@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Lock, Eye, EyeOff } from "lucide-react";
+import { Lock, Eye, EyeOff, MapPin } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 
@@ -23,10 +23,11 @@ export default function CompleteProfile() {
   const [form, setForm] = useState({
     full_name: user?.full_name || "",
     phone: user?.phone || "",
-    location: user?.location || "",
+    location: user?.location || "", // This holds the City/Country from IP
     password: "",
     confirm_password: "",
   });
+  
   const [showPassword, setShowPassword] = useState(false);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -76,10 +77,15 @@ export default function CompleteProfile() {
     }
   };
 
-  const fields: [keyof typeof form, string][] = [
+  // Custom labels for fields
+  const fields: [keyof typeof form, string, string?][] = [
     ["full_name", t("complete_profile.full_name")],
     ["phone", t("complete_profile.phone")],
-    ["location", t("complete_profile.location")],
+    [
+      "location", 
+      t("City / Region (e.g. Addis Ababa)"), 
+      "We will pinpoint your exact delivery address on the map during checkout."
+    ],
   ];
 
   return (
@@ -101,8 +107,8 @@ export default function CompleteProfile() {
           </p>
         )}
 
-        {fields.map(([key, label]) => (
-          <label key={key} className="block mb-3">
+        {fields.map(([key, label, helperText]) => (
+          <label key={key} className="block mb-4">
             <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
               {label}
             </span>
@@ -112,6 +118,12 @@ export default function CompleteProfile() {
               required
               className="mt-1 w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
             />
+            {helperText && (
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1.5 flex items-start gap-1">
+                <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-500" />
+                {helperText}
+              </p>
+            )}
           </label>
         ))}
 
@@ -170,7 +182,7 @@ export default function CompleteProfile() {
 
         <button
           disabled={loading}
-          className="mt-5 w-full bg-blue-600 text-white py-2.5 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
+          className="mt-6 w-full bg-blue-600 text-white py-2.5 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
         >
           {loading ? t("complete_profile.saving") : t("complete_profile.save_continue")}
         </button>

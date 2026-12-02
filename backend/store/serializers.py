@@ -502,40 +502,46 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "unit_price", "quantity", "subtotal",
         ]
 
-
 class OrderSerializer(serializers.ModelSerializer):
+    delivery_zone_name = serializers.SerializerMethodField()
     items = OrderItemSerializer(many=True, read_only=True)
+    
+    # ADD THIS LINE:
     status_display = serializers.CharField(source="get_status_display", read_only=True)
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-    delivered_at = serializers.DateTimeField(read_only=True)
-    confirmed_by_customer = serializers.BooleanField(read_only=True)
-    delivery_condition = serializers.CharField(read_only=True)
-    delivery_condition_display = serializers.CharField(
-        source="get_delivery_condition_display", read_only=True
-    )
-    delivery_condition_note = serializers.CharField(read_only=True)
-    warranty_expires_at = serializers.DateTimeField(read_only=True)
-    warranty_active = serializers.BooleanField(read_only=True)
-    refund = serializers.SerializerMethodField()
-
+    
     class Meta:
         model = Order
         fields = [
-            "id", "status", "status_display",
-            "full_name", "phone", "shipping_address", "note",
-            "user_email", "total_amount", "chapa_checkout_url",
-            "created_at", "paid_at", "delivered_at",
-            "confirmed_by_customer", "delivery_condition",
-            "delivery_condition_display", "delivery_condition_note",
-            "warranty_expires_at", "warranty_active",
-            "items", "refund",
+            "id", 
+            "status", 
+            "status_display", # <--- ADD THIS TO THE LIST
+            "user", 
+            "full_name", 
+            "phone", 
+            "shipping_address", 
+            "note", 
+            "total_amount", 
+            "chapa_tx_ref", 
+            "chapa_checkout_url", 
+            "payment_reference", 
+            "created_at", 
+            "paid_at", 
+            "updated_at", 
+            "delivered_at", 
+            "confirmed_by_customer", 
+            "warranty_expires_at", 
+            "delivery_condition", 
+            "delivery_condition_note", 
+            "is_hidden_by_customer", 
+            "items",
+            "delivery_latitude", 
+            "delivery_longitude",
+            "delivery_zone_name",
+            "delivery_fee"
         ]
-
-    def get_refund(self, obj):
-        r = obj.refunds.order_by("-created_at").first()
-        return RefundSerializer(r, context=self.context).data if r else None
-
-
+    
+    def get_delivery_zone_name(self, obj):
+        return obj.delivery_zone.name if obj.delivery_zone else None
 # ============================================================
 # REFUND
 # ============================================================

@@ -12,8 +12,16 @@ export default defineConfig({
       "127.0.0.1": ["admin.myapp.test", "manage.myapp.test", "shop.myapp.test"],
     }),
   ],
-  host: "shop.myapp.test",
+  server: {
+    host: "shop.myapp.test",
+  },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: [
+      { find: "@", replacement: path.resolve(import.meta.dirname, "./src") },
+      {
+        find: /^leaflet-draw$/,
+        replacement: path.resolve(import.meta.dirname, "./src/leaflet-draw-shim.js"),
+      },
+    ],
   },
 });

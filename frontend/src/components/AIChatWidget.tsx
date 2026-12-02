@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { MessageCircle, X, Send, Bot, User, Image as ImageIcon } from "lucide-react";
+import { MessageCircle, X, Send, Bot, User, Image as ImageIcon, MessageCircleQuestionMarkIcon } from "lucide-react";
 import api from "../api/axios"; 
 import { useAuth } from "../context/AuthContext";
 
@@ -202,8 +202,8 @@ export default function AIChatWidget() {
           </form>
         </div>
       )}
-      <button onClick={() => setIsOpen(!isOpen)} className="w-14 h-14 bg-blue-600 text-white rounded-full shadow-lg flex items-center justify-center hover:scale-105 transition-transform">
-        {isOpen ? <X size={24} /> : <MessageCircle size={24} />}
+      <button onClick={() => setIsOpen(!isOpen)} className="w-10 h-10 bg-yellow-600 text-white rounded-full shadow-lg flex items-center justify-center hover:scale-105 transition-transform">
+        {isOpen ? <X size={24} /> : <MessageCircleQuestionMarkIcon size={24} />}
       </button>
     </div>
   );

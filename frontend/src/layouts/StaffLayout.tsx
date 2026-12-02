@@ -29,6 +29,7 @@ import {
   Menu,
   X,
   Bell,
+  MapPin,
 } from "lucide-react";
 
 type Item = {
@@ -128,6 +129,14 @@ const ALL_ITEMS: Item[] = [
     label: "Shipping ",
     icon: Clock,
     perm: "manage_orders",
+    group: "Orders",
+  },
+
+  {
+    to: "/staff/delivery-zones",        
+    label: "Delivery Zones",            
+    icon: MapPin,                       
+    perm: "manage_delivery_zones",       
     group: "Orders",
   },
   {

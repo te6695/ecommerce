@@ -1,5 +1,7 @@
 from datetime import timedelta
 from django.utils import timezone
+from decimal import Decimal
+from locations.services import check_deliverability   
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -865,9 +867,6 @@ class OrderCreateView(APIView):
                 )
                 stock = inventory.stock if inventory else 0
 
-            # -----------------------------------------------------
-            # STOCK == 0 = OUT OF STOCK
-            # -----------------------------------------------------
             if stock == 0:
                 return Response(
                     {
@@ -878,9 +877,6 @@ class OrderCreateView(APIView):
                     status=400,
                 )
 
-            # -----------------------------------------------------
-            # REQUESTED QUANTITY CANNOT EXCEED STOCK
-            # -----------------------------------------------------
             if item.quantity > stock:
                 return Response(
                     {
@@ -926,15 +922,63 @@ class OrderCreateView(APIView):
             )
 
         # =========================================================
-        # CALCULATE TOTAL
+        # LOCATION / DELIVERABILITY CHECK  ← NEW
+        #
+        # Client may send either (latitude, longitude) from a map
+        # picker, or just shipping_address (will be geocoded).
+        # This blocks the order if the location is outside active
+        # delivery zones, inside an exclusion zone, or within a
+        # blocked address radius.
         # =========================================================
-        total = sum(
+        from locations.services import check_deliverability
+
+        latitude = request.data.get("latitude")
+        longitude = request.data.get("longitude")
+
+        # Coerce strings to float (frontends often send "8.99")
+        try:
+            latitude = float(latitude) if latitude not in (None, "") else None
+            longitude = float(longitude) if longitude not in (None, "") else None
+        except (TypeError, ValueError):
+            return Response(
+                {"error": "Invalid latitude/longitude format."},
+                status=400,
+            )
+
+        delivery = check_deliverability(
+            latitude=latitude,
+            longitude=longitude,
+            address=address,
+            user=request.user,
+        )
+
+        if not delivery.deliverable:
+            return Response(
+                {
+                    "error": (
+                        "This location is not currently deliverable."
+                    ),
+                    "reason": delivery.reason,
+                    "deliverable": False,
+                },
+                status=400,
+            )
+
+        # =========================================================
+        # CALCULATE TOTAL
+        #
+        # Include delivery fee resolved from the matched zone.
+        # =========================================================
+        subtotal = sum(
             item.subtotal
             for item in items
         )
 
+        delivery_fee = delivery.fee or Decimal("0.00")
+        total = subtotal + delivery_fee
+
         # =========================================================
-        # CREATE ORDER
+        # CREATE ORDER  ← delivery_zone / delivery_fee added
         # =========================================================
         order = Order.objects.create(
             user=request.user,
@@ -944,6 +988,10 @@ class OrderCreateView(APIView):
             note=note,
             total_amount=total,
             status="pending",
+            delivery_zone=delivery.zone,      # NEW
+            delivery_fee=delivery_fee,        # NEW
+            delivery_latitude=latitude,       # NEW (optional, for audit)
+            delivery_longitude=longitude,     # NEW (optional, for audit)
         )
 
         # =========================================================
@@ -1047,6 +1095,13 @@ class OrderCreateView(APIView):
                 ).data,
 
                 "checkout_url": result["checkout_url"],
+
+                # Let the frontend display fee breakdown:
+                "delivery": {
+                    "zone": delivery.zone.name if delivery.zone else None,
+                    "fee": str(delivery_fee),
+                    "estimated_days": delivery.days,
+                },
             },
             status=201,
         )

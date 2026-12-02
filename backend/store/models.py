@@ -343,6 +343,18 @@ class Order(models.Model):
     phone = models.CharField(max_length=30)
     shipping_address = models.TextField()
     note = models.TextField(blank=True)
+        # --- delivery location (from locations app) ---
+    delivery_zone = models.ForeignKey(
+        "locations.DeliveryZone",
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="orders",
+    )
+    delivery_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0
+    )
+    delivery_latitude = models.FloatField(null=True, blank=True)
+    delivery_longitude = models.FloatField(null=True, blank=True)
 
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 

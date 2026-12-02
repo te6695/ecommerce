@@ -49,6 +49,7 @@ import ManageOrders from "../pages/order-manager/ManageOrders";
 import ManageRefunds from "../pages/order-manager/ManageRefunds";
 import ReviewShipping from "../pages/order-manager/ReviewShipping";
 import ManageChats from "../pages/order-manager/ManageChats";
+import DeliveryZonesPage from "../pages/order-manager/delivery-zones/DeliveryZonesPage"; // <--- NEW IMPORT
 
 // ---- Staff dashboard (permission-driven) ----
 import StaffHome from "../pages/staff/StaffHome";
@@ -90,8 +91,7 @@ export default function AppRoutes() {
       </Route>
 
       {/* ============================================================
-          AUTH PAGES (Direct URL access)
-          These will render the new split-screen design.
+          AUTH PAGES
           ============================================================ */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
@@ -104,15 +104,11 @@ export default function AppRoutes() {
 
       {/* ============================================================
           STAFF / ADMIN
-          Every sub-route is wrapped in PermGuard so URL-guessing
-          users without the permission get bounced back to
-          /staff/dashboard.
           ============================================================ */}
       <Route element={<StaffOnly />}>
         <Route path="/staff" element={<StaffLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
 
-          {/* Permission-driven dashboard for every staff role */}
           <Route path="dashboard" element={<StaffHome />} />
           <Route path="/staff/profile" element={<StaffProfile />} />
 
@@ -153,6 +149,11 @@ export default function AppRoutes() {
           <Route element={<PermGuard code="manage_refunds" />}>
             <Route path="refunds" element={<ManageRefunds />} />
             <Route path="chats" element={<ManageChats />} />
+          </Route>
+          
+          {/* ----- Delivery Zones (NEW) ----- */}
+          <Route element={<PermGuard code="manage_delivery_zones" />}>
+            <Route path="delivery-zones" element={<DeliveryZonesPage />} />
           </Route>
 
           {/* ----- Shared ----- */}

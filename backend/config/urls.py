@@ -10,6 +10,7 @@ urlpatterns = [
     path("api/store/", include("store.urls")),
     # path("api/payments/", include("payments.urls")),
     # path("api/recommendations/", include("recommendations.urls")),
+    path("api/locations/", include("locations.urls")),
 ]
 
 if settings.DEBUG:

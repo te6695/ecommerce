@@ -217,7 +217,7 @@ export default function MyOrdersPage() {
 
     if (
       deleteInput.trim() !==
-      "I am sure to delete ,product is ok"
+      "I am sure to delete"
     ) {
       setDeleteErr(
         "The sentence does not match exactly."
