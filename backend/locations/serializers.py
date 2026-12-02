@@ -8,13 +8,11 @@ class DeliveryZoneSerializer(serializers.ModelSerializer):
         read_only_fields = ["created_by", "min_lat", "max_lat", "min_lng", "max_lng"]
 
     def validate_geometry(self, value):
-        # If Leaflet sends a stringified JSON, parse it
-        import json
-        if isinstance(value, str):
-            try:
-                value = json.loads(value)
-            except json.JSONDecodeError:
-                raise serializers.ValidationError("Geometry must be valid JSON.")
+        if not isinstance(value, dict) or "type" not in value:
+            raise serializers.ValidationError("Invalid GeoJSON format.")
+        if value["type"] not in ["Polygon", "MultiPolygon"]:
+             raise serializers.ValidationError("Must be a Polygon GeoJSON.")
+        return value
 
         # If Leaflet sends a Feature wrapper instead of raw Polygon
         if isinstance(value, dict) and value.get("type") == "Feature":

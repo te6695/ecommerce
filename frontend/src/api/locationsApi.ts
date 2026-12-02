@@ -19,5 +19,9 @@ export const locationsApi = {
   getPublicZones: async () => {
     const res = await api.get(`/locations/public-zones/`);
     return res.data;
-  }
+  },
+  updateZone: async (id: string, data: any) => {
+    const res = await api.patch(`/locations/zones/${id}/`, data);
+    return res.data;
+  },
 };

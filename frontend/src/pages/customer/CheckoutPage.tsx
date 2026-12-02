@@ -28,14 +28,14 @@ export default function CheckoutPage() {
   const [deliveryCheck, setDeliveryCheck] = useState<{ deliverable: boolean, reason?: string, fee?: number, zone?: string } | null>(null);
   const [checkingLocation, setCheckingLocation] = useState(false);
   
-  // NEW: Store the selected pickup station details
-  const [selectedStation, setSelectedStation] = useState<{ name: string, lat: number, lng: number } | null>(null);
+  // Multiple Station states
+  const [availableStations, setAvailableStations] = useState<any[]>([]);
+  const [selectedStation, setSelectedStation] = useState<any>(null);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState("");
 
-  // 1. Fetch cart and public zones on mount
   useEffect(() => {
     api.get("/locations/public-zones/")
       .then(res => setActiveZones(res.data))
@@ -58,32 +58,23 @@ export default function CheckoutPage() {
     }
   }, [user, guestCart.items]);
 
-  // 2. Check deliverability and find the matching station
   useEffect(() => {
     if (!pinPosition) return;
 
     const verifyLocation = async () => {
       setCheckingLocation(true);
+      setAvailableStations([]);
       setSelectedStation(null);
       
       try {
-        // A. Ask backend if this lat/lng is inside a delivery zone
-        const checkRes = await locationsApi.checkDeliverability(
-          "", 
-          pinPosition.lat,
-          pinPosition.lng
-        );
+        const checkRes = await locationsApi.checkDeliverability("", pinPosition.lat, pinPosition.lng);
         setDeliveryCheck(checkRes);
 
-        // B. If deliverable, find the station from the zone data
         if (checkRes.deliverable && checkRes.zone) {
            const matchedZone = activeZones.find(z => z.name === checkRes.zone);
-           if (matchedZone && matchedZone.station_name) {
-             setSelectedStation({
-               name: matchedZone.station_name,
-               lat: matchedZone.station_latitude,
-               lng: matchedZone.station_longitude
-             });
+           if (matchedZone && matchedZone.stations && matchedZone.stations.length > 0) {
+             setAvailableStations(matchedZone.stations);
+             setSelectedStation(matchedZone.stations[0]); // Auto-select first station
            }
         }
       } catch (error) {
@@ -106,7 +97,7 @@ export default function CheckoutPage() {
     }
 
     if (!pinPosition || !deliveryCheck?.deliverable || !selectedStation) {
-      setErr("Please select a valid area on the map to find a pickup station.");
+      setErr("Please select a valid area and a pickup station.");
       return;
     }
 
@@ -115,9 +106,8 @@ export default function CheckoutPage() {
     try {
       const payload = {
         ...form,
-        // Save the station name as the shipping address for the manager to see
+        // Save the chosen station name
         shipping_address: `Pickup Station: ${selectedStation.name}`,
-        // Send exact coordinates to the backend for audit
         latitude: pinPosition.lat,
         longitude: pinPosition.lng,
       };
@@ -131,24 +121,8 @@ export default function CheckoutPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center p-6 h-64">
-        <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
-      </div>
-    );
-  }
-  
-  if (!cart.items?.length) {
-    return (
-      <div className="p-6 text-center">
-        <p className="text-gray-500 text-sm mb-3">{t("checkout.empty")}</p>
-        <button onClick={() => navigate("/")} className="text-blue-600 hover:underline text-sm">
-          {t("checkout.browse_products")}
-        </button>
-      </div>
-    );
-  }
+  if (loading) return <div className="flex items-center justify-center p-6 h-64"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /></div>;
+  if (!cart.items?.length) return <div className="p-6 text-center"><p className="text-gray-500 text-sm mb-3">{t("checkout.empty")}</p><button onClick={() => navigate("/")} className="text-blue-600 hover:underline text-sm">{t("checkout.browse_products")}</button></div>;
 
   const isLocationValid = deliveryCheck?.deliverable === true && selectedStation !== null;
 
@@ -174,54 +148,72 @@ export default function CheckoutPage() {
           <div className="border border-gray-200 dark:border-gray-800 rounded-xl p-4 bg-white dark:bg-gray-900 shadow-sm">
             <label className="block mb-2 font-medium text-sm text-gray-700 dark:text-gray-300 flex items-center gap-2">
               <MapPin className="w-4 h-4 text-blue-600" />
-              Select Your Area to Find a Pickup Station
+              Select Your Area
             </label>
-            <p className="text-xs text-gray-500 mb-3">Click inside a blue zone to see where you will pick up your order.</p>
+            <p className="text-xs text-gray-500 mb-3">Click inside a blue zone to find available pickup stations.</p>
             
-            <CheckoutMapPicker 
-              position={pinPosition} 
-              setPosition={setPinPosition} 
-              zones={activeZones} 
-            />
+            <CheckoutMapPicker position={pinPosition} setPosition={setPinPosition} zones={activeZones} />
 
             {pinPosition && (
-              <div className={`mt-3 p-4 rounded-xl border flex items-start gap-3 text-sm transition-all ${
-                checkingLocation ? "bg-gray-100 text-gray-600 border-gray-200" :
-                isLocationValid ? "bg-green-50 text-green-800 border-green-200" : 
-                "bg-red-50 text-red-800 border-red-200"
-              }`}>
+              <div className="mt-3">
                 {checkingLocation ? (
-                  <>
-                    <Loader2 className="w-5 h-5 shrink-0 animate-spin text-gray-500" />
-                    <div>
-                      <p className="font-semibold text-gray-700">Finding nearest pickup station...</p>
-                    </div>
-                  </>
+                  <div className="p-3 rounded-lg bg-gray-100 text-gray-600 border border-gray-200 flex items-center gap-2 text-sm">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Finding stations...
+                  </div>
                 ) : isLocationValid ? (
-                  <>
-                    <CheckCircle2 className="w-6 h-6 shrink-0 text-green-600" />
-                    <div className="w-full">
-                      <p className="font-bold text-base text-green-900">Delivery Available!</p>
-                      <p className="text-sm mt-1 mb-2">Your order will be delivered to this pickup station:</p>
-                      <div className="bg-white/60 dark:bg-black/20 p-3 rounded-lg border border-green-200/50 flex items-start gap-2">
-                        <Navigation className="w-5 h-5 text-green-700 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-semibold text-green-900">{selectedStation.name}</p>
-                          <p className="text-xs mt-0.5 text-green-700">You will pick up your order from here.</p>
-                        </div>
+                  <div className="p-4 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    <div className="flex items-start gap-2 mb-4">
+                      <CheckCircle2 className="w-5 h-5 shrink-0 text-green-600 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-base">Delivery Available!</p>
+                        <p className="text-sm mt-1">Please select your preferred pickup station below:</p>
                       </div>
-                      <p className="text-xs font-bold mt-3 text-green-800">Station Fee: {deliveryCheck?.fee} ETB</p>
                     </div>
-                  </>
+                    
+                    <div className="space-y-2">
+                      // Inside CheckoutPage.tsx, update the station rendering block:
+
+{availableStations.length > 0 ? (
+  <div className="space-y-2">
+    {availableStations.map((st, idx) => (
+      <label key={idx} className={`flex items-start gap-3 p-3 rounded-lg cursor-pointer border transition-colors ${
+        selectedStation?.name === st.name 
+          ? "bg-green-100 border-green-500 ring-1 ring-green-500" 
+          : "bg-white border-gray-200 hover:bg-gray-50"
+      }`}>
+        <input 
+          type="radio" 
+          name="station" 
+          value={st.name}
+          checked={selectedStation?.name === st.name}
+          onChange={() => setSelectedStation(st)}
+          className="mt-1 w-4 h-4 text-green-600 focus:ring-green-500"
+        />
+        <div className="flex-1">
+          <p className="font-semibold text-sm text-gray-900 flex items-center gap-1.5">
+            <Navigation size={14} className="text-green-600" /> {st.name}
+          </p>
+          <p className="text-xs text-gray-500 mt-0.5">You will pick up your order from this location.</p>
+        </div>
+      </label>
+    ))}
+  </div>
+) : (
+  <p className="text-sm text-orange-600 bg-orange-50 p-2 rounded">
+    This area is active, but the manager hasn't set up a pickup station yet. Please contact support.
+  </p>
+)}
+                    </div>
+                    <p className="text-xs font-bold mt-4 text-right">Station Fee: {deliveryCheck?.fee} ETB</p>
+                  </div>
                 ) : (
-                  <>
+                  <div className="p-3 rounded-lg bg-red-50 text-red-800 border border-red-200 flex items-start gap-2 text-sm">
                     <XCircle className="w-5 h-5 shrink-0 text-red-600" />
                     <div>
-                      <p className="font-semibold text-base">No Pickup Station Here</p>
-                      <p className="text-xs mt-1 font-medium text-red-700">We don't have a station covering this area.</p>
-                      <p className="text-xs mt-0.5">{deliveryCheck?.reason || "Please select a different area on the map."}</p>
+                      <p className="font-semibold">No Pickup Station Here</p>
+                      <p className="text-xs mt-0.5">{deliveryCheck?.reason || "We don't have a station covering this area."}</p>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             )}
@@ -245,7 +237,7 @@ export default function CheckoutPage() {
             ) : isLocationValid ? (
               t("checkout.pay_with_chapa")
             ) : (
-              "Select a valid area to find a station"
+              "Select an area and station to pay"
             )}
           </button>
         </form>

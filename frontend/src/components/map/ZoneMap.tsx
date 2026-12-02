@@ -15,20 +15,17 @@ L.Icon.Default.mergeOptions({
 interface ZoneMapProps {
   existingZones: any[];
   onZoneDrawn: (geojson: any) => void;
-  stationPos: { lat: number; lng: number } | null;
-  setStationPos: (pos: { lat: number; lng: number }) => void;
+  stations: { name: string, lat: number, lng: number }[];
+  setStations: (stations: { name: string, lat: number, lng: number }[]) => void;
+  currentStationPos: { lat: number, lng: number } | null;
+  setCurrentStationPos: (pos: { lat: number, lng: number }) => void;
+  mode: "draw" | "station";
 }
 
-// We use this component to control clicks natively
-function MapEvents({ onMapClick }: { onMapClick: (lat: number, lng: number) => void }) {
-  const map = useMapEvents({
+function MapEvents({ mode, onMapClick }: { mode: "draw" | "station", onMapClick: (lat: number, lng: number) => void }) {
+  useMapEvents({
     click(e) {
-      // Check if we are currently in drawing mode
-      const drawnItems = (map as any)._drawnItems;
-      const isDrawing = document.querySelector('.leaflet-drawing');
-      
-      // If the user is NOT actively drawing a polygon, drop the pin
-      if (!isDrawing) {
+      if (mode === "station") {
         onMapClick(e.latlng.lat, e.latlng.lng);
       }
     },
@@ -36,7 +33,16 @@ function MapEvents({ onMapClick }: { onMapClick: (lat: number, lng: number) => v
   return null;
 }
 
-export default function ZoneMap({ existingZones, onZoneDrawn, stationPos, setStationPos }: ZoneMapProps) {
+export default function ZoneMap({ 
+  existingZones, 
+  onZoneDrawn, 
+  stations, 
+  setStations,
+  currentStationPos, 
+  setCurrentStationPos,
+  mode
+}: ZoneMapProps) {
+  
   const _onCreated = (e: any) => {
     if (e.layerType === 'polygon') {
       onZoneDrawn(e.layer.toGeoJSON().geometry);
@@ -48,41 +54,69 @@ export default function ZoneMap({ existingZones, onZoneDrawn, stationPos, setSta
       <MapContainer center={[9.03, 38.74]} zoom={12} className="h-full w-full">
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         
-        {/* Existing Zones */}
+        {/* Saved Zones */}
         {existingZones.map((zone) => {
+          if (!zone.geometry || !zone.geometry.coordinates) return null;
           const positions = zone.geometry.coordinates[0].map((c: any) => [c[1], c[0]]);
+          
           return (
-            <Polygon 
-              key={zone.id} 
-              positions={positions} 
-              pathOptions={{ color: zone.is_exclusion ? 'red' : 'blue', fillOpacity: 0.2 }} 
-            />
+            <FeatureGroup key={zone.id}>
+              <Polygon 
+                positions={positions} 
+                pathOptions={{ color: zone.is_exclusion ? 'red' : 'blue', fillOpacity: 0.2 }} 
+              />
+              {(zone.stations || []).map((station: any, idx: number) => (
+                <Marker key={`${zone.id}-st-${idx}`} position={[station.lat, station.lng]} />
+              ))}
+            </FeatureGroup>
           );
         })}
 
-        {/* Existing Stations (for zones already saved) */}
-        {existingZones.map(zone => zone.station_latitude && zone.station_longitude && (
-           <Marker key={`station-${zone.id}`} position={[zone.station_latitude, zone.station_longitude]} />
+        {/* New Stations */}
+        {stations.map((st, idx) => (
+          <Marker 
+            key={`new-st-${idx}`} 
+            position={[st.lat, st.lng]}
+            draggable={true}
+            eventHandlers={{
+              dragend: (e) => {
+                const newPos = e.target.getLatLng();
+                const updated = [...stations];
+                updated[idx] = { ...updated[idx], lat: newPos.lat, lng: newPos.lng };
+                setStations(updated);
+              }
+            }}
+          />
         ))}
 
-        {/* Current Station Pin being placed */}
-        {stationPos && <Marker position={[stationPos.lat, stationPos.lng]} />}
+        {/* Current Pin */}
+        {currentStationPos && (
+          <Marker 
+            position={[currentStationPos.lat, currentStationPos.lng]} 
+            draggable={true}
+            eventHandlers={{
+              dragend: (e) => {
+                const newPos = e.target.getLatLng();
+                setCurrentStationPos({ lat: newPos.lat, lng: newPos.lng });
+              }
+            }}
+          />
+        )}
 
-        {/* Listen for clicks to place station */}
-        <MapEvents onMapClick={(lat, lng) => setStationPos({ lat, lng })} />
+        <MapEvents mode={mode} onMapClick={(lat, lng) => setCurrentStationPos({ lat, lng })} />
 
-        {/* Drawing Tool */}
         <FeatureGroup>
           <EditControl
             position="topright"
             onCreated={_onCreated}
             draw={{
-              rectangle: false,
-              circle: false,
-              circlemarker: false,
-              polyline: false,
-              marker: false,
-              polygon: true,
+              polygon: mode === "draw", 
+              rectangle: false, circle: false, circlemarker: false, polyline: false, marker: false,
+            }}
+            edit={{
+              // 🚨 CRITICAL FIX: Must be an object to prevent Leaflet crash
+              edit: false,
+              remove: false
             }}
           />
         </FeatureGroup>

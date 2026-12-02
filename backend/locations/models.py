@@ -20,9 +20,11 @@ class DeliveryZone(models.Model):
     geometry = models.JSONField(
         help_text="GeoJSON Polygon or MultiPolygon"
     )
-    station_name = models.CharField(max_length=150, blank=True, help_text="e.g. Bole Medhanialem Supermarket")
-    station_latitude = models.FloatField(null=True, blank=True)
-    station_longitude = models.FloatField(null=True, blank=True)
+    stations = models.JSONField(
+        default=list, 
+        blank=True, 
+        help_text="List of stations: [{'name': '...', 'lat': 9.0, 'lng': 38.0}]"
+    )
     # Quick bounding-box cache for fast pre-filtering in DB
     min_lat = models.FloatField(null=True, blank=True)
     max_lat = models.FloatField(null=True, blank=True)
