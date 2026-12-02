@@ -324,7 +324,7 @@ export default function StaffProfile() {
       {/* ================= CHANGE PASSWORD ================= */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
         <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <Lock className="w-3.5 h-3.5" /> {t("profile.change_password")}
+          {t("profile.change_password")}
         </h3>
 
         {pwErr && (

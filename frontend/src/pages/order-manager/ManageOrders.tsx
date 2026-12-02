@@ -159,7 +159,7 @@ export default function ManageOrders() {
           </div>
 
           <div className="flex items-center gap-2 mb-2">
-            <h2 className="text-base font-bold">{activeLabel}</h2>
+            <h5 className="text-base font-bold">{activeLabel}</h5>
             <span className="text-xs bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-400 px-2 py-0.5 rounded-full">{visibleOrders.length}</span>
           </div>
 
@@ -235,7 +235,7 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
         
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-800 sticky top-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur z-10">
           <div>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-white">Order #{order.id.slice(0, 8)}</h2>
+            <h5 className="text-lg font-bold text-gray-900 dark:text-white">Order #{order.id.slice(0, 8)}</h5>
             <p className="text-xs text-gray-500">{new Date(order.created_at).toLocaleString()}</p>
           </div>
           <div className="flex items-center gap-3">

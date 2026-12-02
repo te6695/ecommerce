@@ -70,10 +70,10 @@ export default function DeliveryZonesPage() {
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+        <h5 className="text-lg md:text-xl font-bold flex items-center gap-2">
           <MapPin className="w-6 h-6 text-blue-600" />
           Delivery Zones & Pickup Stations
-        </h1>
+        </h5>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
           Draw a shape for an area, then drop a pin to set the physical pickup station for that area.
         </p>

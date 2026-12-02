@@ -26,6 +26,7 @@ type ReportData = {
   lowStock?: number;
   outOfStock?: number;
   appeals?: number;
+  blocked_customers?: number;
   orders?: { total: number; pending: number; paid: number; processing: number; shipped: number; delivered: number; canceled: number; };
   returns?: { total: number; pending: number; reason_damaged: number; reason_wrong: number; };
   revenue?: number;
@@ -73,6 +74,7 @@ export default function ViewReports() {
             avgOrderValue: data.avg_order_value,
             recentTransactions: data.recent_transactions || [],
             categoryMix: data.category_mix || [],
+            blocked_customers: data.blocked_customers,
           });
         }
       } catch (error) {
@@ -296,13 +298,13 @@ export default function ViewReports() {
             <KpiCard title="Pending Appeals" value={data.appeals?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
           </div>
 
-          <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
+                    <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
             <h3 className="text-sm font-semibold text-red-800 dark:text-red-300 mb-2 flex items-center gap-2 print:text-black">
               <ShieldAlert className="w-4 h-4" /> System Security
             </h3>
             <p className="text-xs text-red-600 dark:text-red-400 print:text-black">
-              You currently have <strong>{data.appeals}</strong> blocked users waiting for appeal review. Go to User Management to review them and monitor system access.
-            </p>
+             
+              You currently have <strong>{data.blocked_customers || 0}</strong> blocked users!</p>
           </div>
         </div>
       )}

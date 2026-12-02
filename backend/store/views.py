@@ -2963,18 +2963,22 @@ class DashboardStatsView(APIView):
                 } for o in recent
             ]
 
-        # ==========================================
-        # 3. ADMIN: System & Customer Overview
-        # ==========================================
         if can_users:
             data["users"] = User.objects.count()
             data["appeals"] = AccountAppeal.objects.filter(status="pending").count()
             
-            # New customers in last 30 days
             thirty_days_ago = timezone.now() - timedelta(days=30)
             data["new_customers_30d"] = User.objects.filter(
                 role__name="customer", 
                 date_joined__gte=thirty_days_ago
             ).count()
+            
+            # Calculate blocked count once
+            blocked_count = User.objects.filter(is_blocked=True).count()
+            
+            # Send it under multiple names just in case the frontend expects one of them
+            data["blocked_customers"] = blocked_count
+            data["blocked_users"] = blocked_count
+            data["blocked_count"] = blocked_count
 
         return Response(data)
