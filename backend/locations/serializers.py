@@ -8,13 +8,7 @@ class DeliveryZoneSerializer(serializers.ModelSerializer):
         read_only_fields = ["created_by", "min_lat", "max_lat", "min_lng", "max_lng"]
 
     def validate_geometry(self, value):
-        if not isinstance(value, dict) or "type" not in value:
-            raise serializers.ValidationError("Invalid GeoJSON format.")
-        if value["type"] not in ["Polygon", "MultiPolygon"]:
-             raise serializers.ValidationError("Must be a Polygon GeoJSON.")
-        return value
-
-        # If Leaflet sends a Feature wrapper instead of raw Polygon
+        # Handle Leaflet sending a Feature wrapper
         if isinstance(value, dict) and value.get("type") == "Feature":
             value = value.get("geometry", {})
 
@@ -27,9 +21,8 @@ class DeliveryZoneSerializer(serializers.ModelSerializer):
         if "coordinates" not in value or not value["coordinates"]:
             raise serializers.ValidationError("Missing coordinates array.")
 
-        # IMPORTANT: Return the clean value so Django saves the parsed dict, not the string
         return value
-
+        
 class BlockedAddressSerializer(serializers.ModelSerializer):
     class Meta:
         model = BlockedAddress

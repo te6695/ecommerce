@@ -6,7 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../hooks/useCart";
 import CheckoutMapPicker from "../../components/map/CheckoutMapPicker";
 import { locationsApi } from "../../api/locationsApi";
-import { MapPin, CheckCircle2, XCircle, Loader2, Navigation } from "lucide-react";
+import { MapPin, CheckCircle2, XCircle, Loader2, Navigation, ShieldAlert, MapPinned } from "lucide-react";
 import L from "leaflet";
 
 export default function CheckoutPage() {
@@ -22,13 +22,14 @@ export default function CheckoutPage() {
     note: "",
   });
   
-  // Location states
   const [pinPosition, setPinPosition] = useState<L.LatLng | null>(null);
   const [activeZones, setActiveZones] = useState<any[]>([]);
-  const [deliveryCheck, setDeliveryCheck] = useState<{ deliverable: boolean, reason?: string, fee?: number, zone?: string } | null>(null);
+  const [blockedZones, setBlockedZones] = useState<any[]>([]);
+  const [deliveryCheck, setDeliveryCheck] = useState<{ deliverable: boolean, reason?: string, fee?: number, zone?: string, isBlocked?: boolean } | null>(null);
   const [checkingLocation, setCheckingLocation] = useState(false);
   
-  // Multiple Station states
+  // Stations state
+  const [allStations, setAllStations] = useState<any[]>([]);
   const [availableStations, setAvailableStations] = useState<any[]>([]);
   const [selectedStation, setSelectedStation] = useState<any>(null);
 
@@ -36,9 +37,47 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState("");
 
+  // Fetch Zones and extract stations immediately
   useEffect(() => {
     api.get("/locations/public-zones/")
-      .then(res => setActiveZones(res.data))
+      .then(res => {
+        let active: any[] = [];
+        let blocked: any[] = [];
+
+        if (Array.isArray(res.data)) {
+            active = res.data.filter((z: any) => z.status !== 'blocked');
+            blocked = res.data.filter((z: any) => z.status === 'blocked');
+        } else {
+            active = res.data.active || [];
+            blocked = res.data.blocked || [];
+        }
+        
+        setActiveZones(active);
+        setBlockedZones(blocked);
+
+        // Extract all stations from all active zones
+        const extractedStations: any[] = [];
+        active.forEach((zone: any) => {
+            if (zone.stations && Array.isArray(zone.stations)) {
+                zone.stations.forEach((st: any) => {
+                    const lat = st.lat || st.latitude;
+                    const lng = st.lng || st.longitude;
+                    if (lat && lng) {
+                        extractedStations.push({
+                            ...st,
+                            latitude: Number(lat),
+                            longitude: Number(lng),
+                            zoneName: zone.name,
+                            zoneFee: zone.fee
+                        });
+                    }
+                });
+            }
+        });
+        setAllStations(extractedStations);
+        setAvailableStations(extractedStations);
+
+      })
       .catch(() => console.error("Could not load map zones"));
 
     if (user) {
@@ -58,27 +97,34 @@ export default function CheckoutPage() {
     }
   }, [user, guestCart.items]);
 
+  // Handle pin drop to verify location and filter stations
   useEffect(() => {
     if (!pinPosition) return;
 
     const verifyLocation = async () => {
       setCheckingLocation(true);
-      setAvailableStations([]);
       setSelectedStation(null);
+      setDeliveryCheck(null);
       
       try {
         const checkRes = await locationsApi.checkDeliverability("", pinPosition.lat, pinPosition.lng);
-        setDeliveryCheck(checkRes);
-
-        if (checkRes.deliverable && checkRes.zone) {
-           const matchedZone = activeZones.find(z => z.name === checkRes.zone);
-           if (matchedZone && matchedZone.stations && matchedZone.stations.length > 0) {
-             setAvailableStations(matchedZone.stations);
-             setSelectedStation(matchedZone.stations[0]); // Auto-select first station
-           }
+        
+        if (!checkRes.deliverable && checkRes.reason?.toLowerCase().includes("blocked")) {
+            setDeliveryCheck({ deliverable: false, isBlocked: true, reason: checkRes.reason });
+            setAvailableStations([]);
+        } else {
+            setDeliveryCheck(checkRes);
+            if (checkRes.deliverable && checkRes.zone) {
+               // Filter stations to only show those in the matched zone
+               const zoneStations = allStations.filter(st => st.zoneName === checkRes.zone);
+               setAvailableStations(zoneStations);
+            } else if (!checkRes.deliverable) {
+               setAvailableStations([]);
+            }
         }
       } catch (error) {
         setDeliveryCheck({ deliverable: false, reason: "Failed to verify location." });
+        setAvailableStations([]);
       } finally {
         setCheckingLocation(false);
       }
@@ -86,7 +132,7 @@ export default function CheckoutPage() {
     
     const timer = setTimeout(verifyLocation, 800);
     return () => clearTimeout(timer);
-  }, [pinPosition, activeZones]);
+  }, [pinPosition, allStations]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,20 +142,25 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (!pinPosition || !deliveryCheck?.deliverable || !selectedStation) {
-      setErr("Please select a valid area and a pickup station.");
+    // Only require a selected station
+    if (!selectedStation) {
+      setErr("Please select a pickup station to continue.");
       return;
     }
 
     setErr("");
     setSubmitting(true);
+    
     try {
+      // Use the dropped pin if available, otherwise fallback to the station's coordinates
+      const finalLat = pinPosition ? pinPosition.lat : selectedStation.latitude;
+      const finalLng = pinPosition ? pinPosition.lng : selectedStation.longitude;
+
       const payload = {
         ...form,
-        // Save the chosen station name
         shipping_address: `Pickup Station: ${selectedStation.name}`,
-        latitude: pinPosition.lat,
-        longitude: pinPosition.lng,
+        latitude: finalLat,
+        longitude: finalLng,
       };
       
       const { data } = await api.post("/store/orders/create/", payload);
@@ -124,7 +175,12 @@ export default function CheckoutPage() {
   if (loading) return <div className="flex items-center justify-center p-6 h-64"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /></div>;
   if (!cart.items?.length) return <div className="p-6 text-center"><p className="text-gray-500 text-sm mb-3">{t("checkout.empty")}</p><button onClick={() => navigate("/")} className="text-blue-600 hover:underline text-sm">{t("checkout.browse_products")}</button></div>;
 
-  const isLocationValid = deliveryCheck?.deliverable === true && selectedStation !== null;
+  // Valid if a station is selected (Pin is optional)
+  const isLocationValid = selectedStation !== null;
+  
+  // Calculate fee based on selection
+  const selectedZone = selectedStation ? activeZones.find(z => z.name === selectedStation.zoneName) : null;
+  const displayFee = deliveryCheck?.fee || selectedZone?.fee || 0;
 
   return (
     <div className="p-4 max-w-5xl mx-auto">
@@ -148,67 +204,81 @@ export default function CheckoutPage() {
           <div className="border border-gray-200 dark:border-gray-800 rounded-xl p-4 bg-white dark:bg-gray-900 shadow-sm">
             <label className="block mb-2 font-medium text-sm text-gray-700 dark:text-gray-300 flex items-center gap-2">
               <MapPin className="w-4 h-4 text-blue-600" />
-              Select Your Area
+              Select Pickup Station
             </label>
-            <p className="text-xs text-gray-500 mb-3">Click inside a blue zone to find available pickup stations.</p>
+            <p className="text-xs text-gray-500 mb-3">
+              Click a station below to view it on the map, or drop a pin inside a <span className="text-blue-600 font-bold">Blue Zone</span> to filter.
+            </p>
             
-            <CheckoutMapPicker position={pinPosition} setPosition={setPinPosition} zones={activeZones} />
+            <CheckoutMapPicker 
+                position={pinPosition} 
+                setPosition={setPinPosition} 
+                zones={activeZones} 
+                blockedZones={blockedZones} 
+                stations={availableStations}       
+                selectedStation={selectedStation}   
+                onSelectStation={setSelectedStation} 
+            />
 
+            {/* LIST OF STATIONS - Always visible if available */}
+            {availableStations.length > 0 && (
+                <div className="mt-4">
+                    <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">Available Stations</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {availableStations.map((st, idx) => (
+                          <button 
+                            key={idx} 
+                            type="button"
+                            onClick={() => setSelectedStation(st)}
+                            className={`w-full flex items-start gap-3 p-3 rounded-lg text-left border transition-all ${
+                              selectedStation?.name === st.name 
+                                ? "bg-green-50 border-green-500 ring-1 ring-green-500 dark:bg-green-900/20" 
+                                : "bg-white border-gray-200 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 dark:hover:bg-gray-700"
+                            }`}
+                          >
+                            <div className="flex-1">
+                              <p className={`font-semibold text-sm flex items-center gap-1.5 ${selectedStation?.name === st.name ? 'text-green-700 dark:text-green-400' : 'text-gray-900 dark:text-gray-100'}`}>
+                                {selectedStation?.name === st.name ? (
+                                    <MapPinned size={16} className="text-green-600 dark:text-green-400" />
+                                ) : (
+                                    <Navigation size={16} className="text-gray-400" />
+                                )} 
+                                {st.name}
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Zone: {st.zoneName}</p>
+                            </div>
+                          </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* MAP VERIFICATION UI */}
             {pinPosition && (
-              <div className="mt-3">
+              <div className="mt-4 pt-4 border-t border-gray-100 dark:border-gray-800">
                 {checkingLocation ? (
-                  <div className="p-3 rounded-lg bg-gray-100 text-gray-600 border border-gray-200 flex items-center gap-2 text-sm">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Finding stations...
+                  <div className="p-3 rounded-lg bg-gray-100 text-gray-600 border border-gray-200 flex items-center gap-2 text-sm dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Verifying your pin location...
                   </div>
-                ) : isLocationValid ? (
-                  <div className="p-4 rounded-xl bg-green-50 border border-green-200 text-green-800">
-                    <div className="flex items-start gap-2 mb-4">
-                      <CheckCircle2 className="w-5 h-5 shrink-0 text-green-600 mt-0.5" />
-                      <div>
-                        <p className="font-bold text-base">Delivery Available!</p>
-                        <p className="text-sm mt-1">Please select your preferred pickup station below:</p>
-                      </div>
+                ) : deliveryCheck?.isBlocked ? (
+                  <div className="p-3 rounded-lg bg-red-100 text-red-900 border border-red-300 flex items-start gap-2 text-sm dark:bg-red-900/30 dark:text-red-200 dark:border-red-800">
+                    <ShieldAlert className="w-5 h-5 shrink-0 text-red-600 dark:text-red-400" />
+                    <div>
+                      <p className="font-bold">Area Restricted</p>
+                      <p className="text-xs mt-0.5">{deliveryCheck.reason || "Delivery is not allowed in this specific zone."}</p>
                     </div>
-                    
-                    <div className="space-y-2">
-                      // Inside CheckoutPage.tsx, update the station rendering block:
-
-{availableStations.length > 0 ? (
-  <div className="space-y-2">
-    {availableStations.map((st, idx) => (
-      <label key={idx} className={`flex items-start gap-3 p-3 rounded-lg cursor-pointer border transition-colors ${
-        selectedStation?.name === st.name 
-          ? "bg-green-100 border-green-500 ring-1 ring-green-500" 
-          : "bg-white border-gray-200 hover:bg-gray-50"
-      }`}>
-        <input 
-          type="radio" 
-          name="station" 
-          value={st.name}
-          checked={selectedStation?.name === st.name}
-          onChange={() => setSelectedStation(st)}
-          className="mt-1 w-4 h-4 text-green-600 focus:ring-green-500"
-        />
-        <div className="flex-1">
-          <p className="font-semibold text-sm text-gray-900 flex items-center gap-1.5">
-            <Navigation size={14} className="text-green-600" /> {st.name}
-          </p>
-          <p className="text-xs text-gray-500 mt-0.5">You will pick up your order from this location.</p>
-        </div>
-      </label>
-    ))}
-  </div>
-) : (
-  <p className="text-sm text-orange-600 bg-orange-50 p-2 rounded">
-    This area is active, but the manager hasn't set up a pickup station yet. Please contact support.
-  </p>
-)}
+                  </div>
+                ) : deliveryCheck?.deliverable ? (
+                  <div className="p-3 rounded-lg bg-green-50 border border-green-200 flex items-start gap-2 text-sm text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300">
+                    <CheckCircle2 className="w-5 h-5 shrink-0 text-green-600 dark:text-green-400" />
+                    <div>
+                      <p className="font-bold">Location Verified!</p>
+                      <p className="text-xs mt-0.5">You are in the <strong>{deliveryCheck?.zone}</strong> zone.</p>
                     </div>
-                    <p className="text-xs font-bold mt-4 text-right">Station Fee: {deliveryCheck?.fee} ETB</p>
                   </div>
                 ) : (
-                  <div className="p-3 rounded-lg bg-red-50 text-red-800 border border-red-200 flex items-start gap-2 text-sm">
-                    <XCircle className="w-5 h-5 shrink-0 text-red-600" />
+                  <div className="p-3 rounded-lg bg-red-50 text-red-800 border border-red-200 flex items-start gap-2 text-sm dark:bg-red-900/20 dark:text-red-300 dark:border-red-800">
+                    <XCircle className="w-5 h-5 shrink-0 text-red-600 dark:text-red-400" />
                     <div>
                       <p className="font-semibold">No Pickup Station Here</p>
                       <p className="text-xs mt-0.5">{deliveryCheck?.reason || "We don't have a station covering this area."}</p>
@@ -225,11 +295,12 @@ export default function CheckoutPage() {
           </label>
 
           <button 
+            type="submit"
             disabled={submitting || !isLocationValid} 
             className={`w-full h-11 rounded-lg font-semibold text-sm mt-2 transition flex items-center justify-center gap-2 ${
               isLocationValid 
-                ? "bg-green-600 text-white hover:bg-green-700" 
-                : "bg-gray-300 text-gray-500 cursor-not-allowed"
+                ? "bg-green-600 text-white hover:bg-green-700 shadow-md" 
+                : "bg-gray-300 text-gray-500 cursor-not-allowed dark:bg-gray-800 dark:text-gray-500"
             }`}
           >
             {submitting ? (
@@ -237,7 +308,7 @@ export default function CheckoutPage() {
             ) : isLocationValid ? (
               t("checkout.pay_with_chapa")
             ) : (
-              "Select an area and station to pay"
+              "Select a station to pay"
             )}
           </button>
         </form>
@@ -257,9 +328,9 @@ export default function CheckoutPage() {
             <span>{Number(cart.total).toFixed(2)} ETB</span>
           </div>
           {isLocationValid && (
-             <div className="mt-2 pt-2 border-t flex justify-between text-sm text-green-600 font-semibold">
-               <span>Delivery Fee</span>
-               <span>+{deliveryCheck?.fee} ETB</span>
+             <div className="mt-2 pt-2 border-t flex justify-between text-sm text-green-600 font-semibold dark:text-green-400">
+               <span>Station Fee</span>
+               <span>+{displayFee} ETB</span>
              </div>
           )}
         </aside>

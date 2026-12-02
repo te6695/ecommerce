@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { locationsApi } from "../../../api/locationsApi";
 import ZoneMap from "../../../components/map/ZoneMap";
-import { MapPin, Trash2, Navigation, PlusCircle, PenTool, Power, PowerOff } from "lucide-react";
+import { MapPin, Trash2, Navigation, PlusCircle, PenTool, Power, PowerOff, Pencil, Move, Crosshair } from "lucide-react";
 
 export default function DeliveryZonesPage() {
   const [zones, setZones] = useState<any[]>([]);
@@ -11,11 +11,18 @@ export default function DeliveryZonesPage() {
   const [fee, setFee] = useState(50);
   const [isExclusion, setIsExclusion] = useState(false);
   
+  // Station Creation State
   const [stations, setStations] = useState<{ name: string, lat: number, lng: number }[]>([]);
   const [currentStationName, setCurrentStationName] = useState("");
   const [currentStationPos, setCurrentStationPos] = useState<{ lat: number, lng: number } | null>(null);
 
+  // Map Control State
   const [mode, setMode] = useState<"draw" | "station">("draw");
+  const [focusPos, setFocusPos] = useState<{ lat: number, lng: number } | null>(null); 
+
+  // Editing State
+  const [editingStation, setEditingStation] = useState<{ zoneId: string, index: number, lat: number, lng: number } | null>(null);
+
   const [loading, setLoading] = useState(false);
 
   const fetchZones = async () => {
@@ -30,6 +37,15 @@ export default function DeliveryZonesPage() {
   useEffect(() => {
     fetchZones();
   }, []);
+
+  const zoomToZone = (zone: any) => {
+    if (zone.geometry?.type === "Polygon") {
+        const coords = zone.geometry.coordinates[0];
+        const lat = coords.reduce((sum: number, c: any) => sum + c[1], 0) / coords.length;
+        const lng = coords.reduce((sum: number, c: any) => sum + c[0], 0) / coords.length;
+        setFocusPos({ lat, lng });
+    }
+  };
 
   const handleAddStation = () => {
     if (!currentStationName || !currentStationPos) {
@@ -86,9 +102,61 @@ export default function DeliveryZonesPage() {
   const handleToggleActive = async (zone: any) => {
     try {
       await locationsApi.updateZone(zone.id, { is_active: !zone.is_active });
-      fetchZones(); // Refresh list
+      fetchZones();
     } catch (error) {
       alert("Failed to update zone status.");
+    }
+  };
+
+  const handleRenameZone = async (zone: any) => {
+    const newName = prompt("Enter new zone name:", zone.name);
+    if (newName && newName !== zone.name) {
+      try {
+        await locationsApi.updateZone(zone.id, { name: newName });
+        fetchZones();
+      } catch (error) {
+        alert("Failed to rename zone.");
+      }
+    }
+  };
+
+  const handleRenameStation = async (zone: any, index: number, currentName: string) => {
+    const newName = prompt("Enter new station name:", currentName);
+    if (newName && newName !== currentName) {
+      const updatedStations = [...zone.stations];
+      updatedStations[index].name = newName;
+      try {
+        await locationsApi.updateZone(zone.id, { stations: updatedStations });
+        fetchZones();
+      } catch (error) {
+        alert("Failed to rename station.");
+      }
+    }
+  };
+
+  const startMovingStation = (zone: any, index: number, st: any) => {
+    setEditingStation({ zoneId: zone.id, index, lat: st.lat, lng: st.lng });
+    setCurrentStationPos({ lat: st.lat, lng: st.lng }); // Initialize with current pos
+    setFocusPos({ lat: st.lat, lng: st.lng });
+  };
+
+  const saveMovedStation = async () => {
+    if (!editingStation || !currentStationPos) return;
+    
+    const zone = zones.find(z => z.id === editingStation.zoneId);
+    if (!zone) return;
+
+    const updatedStations = [...zone.stations];
+    updatedStations[editingStation.index].lat = currentStationPos.lat;
+    updatedStations[editingStation.index].lng = currentStationPos.lng;
+
+    try {
+        await locationsApi.updateZone(zone.id, { stations: updatedStations });
+        setEditingStation(null);
+        setCurrentStationPos(null);
+        fetchZones();
+    } catch (e) {
+        alert("Failed to move station.");
     }
   };
 
@@ -97,12 +165,10 @@ export default function DeliveryZonesPage() {
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       <div className="mb-6 flex justify-between items-end">
-        <div>
-          <h5 className="text-lg md:text-xl font-bold flex items-center gap-2">
-            <MapPin className="w-6 h-6 text-blue-600" />
-            Delivery Zones & Pickup Stations
-          </h5>
-        </div>
+        <h5 className="text-lg md:text-xl font-bold flex items-center gap-2">
+          <MapPin className="w-6 h-6 text-blue-600" />
+          Delivery Zones & Pickup Stations
+        </h5>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -116,20 +182,24 @@ export default function DeliveryZonesPage() {
             setStations={setStations}
             currentStationPos={currentStationPos}
             setCurrentStationPos={setCurrentStationPos}
-            mode={mode} 
+            mode={editingStation ? "station" : mode} 
+            focusPos={focusPos}
+            editingStationIndex={editingStation ? editingStation.index : null}
           />
           
-          {/* ACTIVE ZONES LIST (Under Map) */}
+          {/* ACTIVE ZONES LIST */}
           <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800">
-            <h3 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center justify-between">
-              <span>Manage Existing Zones</span>
-            </h3>
+            <h3 className="font-semibold text-gray-900 dark:text-white mb-3">Manage Existing Zones</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {zones.map((z) => (
-                <div key={z.id} className={`p-3 rounded-lg border flex flex-col gap-2 ${z.is_active ? 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700' : 'bg-gray-100 dark:bg-gray-800/50 border-gray-200 border-dashed opacity-75'}`}>
+                <div key={z.id} className={`p-3 rounded-lg border flex flex-col gap-2 ${z.is_active ? 'bg-white dark:bg-gray-800' : 'bg-gray-100 opacity-75'}`}>
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="font-bold text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
+                      <p 
+                        onClick={() => zoomToZone(z)} 
+                        className="font-bold text-sm text-gray-900 dark:text-white flex items-center gap-1.5 cursor-pointer hover:text-blue-600 transition-colors"
+                        title="Click to zoom to zone"
+                      >
                         {z.is_exclusion ? <span className="text-red-500">🚫</span> : <MapPin size={14} className="text-blue-500"/>} 
                         {z.name}
                       </p>
@@ -137,22 +207,39 @@ export default function DeliveryZonesPage() {
                     </div>
                     
                     <div className="flex gap-1">
+                      <button onClick={() => handleRenameZone(z)} className="p-1.5 text-gray-500 hover:text-blue-600 rounded-md" title="Rename Zone">
+                        <Pencil size={16} />
+                      </button>
                       <button onClick={() => handleToggleActive(z)} className={`p-1.5 rounded-md ${z.is_active ? 'text-emerald-600 hover:bg-emerald-50' : 'text-gray-400 hover:bg-gray-200'}`} title={z.is_active ? "Deactivate" : "Activate"}>
                         {z.is_active ? <Power size={16} /> : <PowerOff size={16} />}
                       </button>
-                      <button onClick={() => locationsApi.deleteZone(z.id).then(fetchZones)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-md" title="Delete">
+                      <button onClick={() => locationsApi.deleteZone(z.id).then(fetchZones)} className="p-1.5 text-red-500 hover:text-red-700 rounded-md" title="Delete Zone">
                         <Trash2 size={16} />
                       </button>
                     </div>
                   </div>
                   
-                  {/* Stations tags */}
+                  {/* Stations List */}
                   {!z.is_exclusion && z.stations?.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
+                    <div className="flex flex-col gap-1.5 mt-2">
                       {z.stations.map((st:any, i:number) => (
-                        <span key={i} className="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full border border-blue-100">
-                          {st.name}
-                        </span>
+                        <div key={i} className="flex justify-between items-center bg-gray-50 dark:bg-gray-800/50 p-1.5 rounded border border-gray-100 dark:border-gray-700 text-xs">
+                          <span 
+                            onClick={() => setFocusPos({ lat: st.lat, lng: st.lng })}
+                            className="text-blue-700 dark:text-blue-300 font-medium cursor-pointer hover:underline flex items-center gap-1"
+                            title="Click to zoom to station"
+                          >
+                             <Navigation size={10} /> {st.name}
+                          </span>
+                          <div className="flex gap-1">
+                            <button onClick={() => handleRenameStation(z, i, st.name)} className="text-gray-400 hover:text-blue-500">
+                                <Pencil size={12} />
+                            </button>
+                            <button onClick={() => startMovingStation(z, i, st)} className="text-gray-400 hover:text-orange-500">
+                                <Move size={12} />
+                            </button>
+                          </div>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -165,143 +252,168 @@ export default function DeliveryZonesPage() {
         {/* CONFIG COLUMN */}
         <div className="bg-white dark:bg-gray-900 p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 h-fit">
           
-          <div className="flex p-1 bg-gray-100 dark:bg-gray-800 rounded-lg mb-5">
-            <button
-              onClick={() => setMode("draw")}
-              className={`flex-1 py-2 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${
-                mode === "draw" ? "bg-white dark:bg-gray-700 shadow-sm text-blue-600" : "text-gray-500 hover:text-gray-700"
-              }`}
-            >
-              <PenTool size={16} /> 1. Draw Area
-            </button>
-            <button
-              onClick={() => setMode("station")}
-              disabled={isExclusion} 
-              className={`flex-1 py-2 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${
-                isExclusion ? "opacity-50 cursor-not-allowed" : ""
-              } ${
-                mode === "station" ? "bg-white dark:bg-gray-700 shadow-sm text-emerald-600" : "text-gray-500 hover:text-gray-700"
-              }`}
-            >
-              <Navigation size={16} /> 2. Add Stations
-            </button>
-          </div>
-
-          {mode === "draw" ? (
-            <div className="space-y-5 animate-in fade-in">
-              <p className="text-sm text-gray-500 mb-2">Click the <b>⬟ Polygon icon</b> (top right of map) and draw the coverage area.</p>
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Zone Name</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Bole Sub-City"
-                  className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-2.5 bg-gray-50 dark:bg-gray-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Delivery Fee (ETB)</label>
-                <input
-                  type="number"
-                  value={fee}
-                  onChange={(e) => setFee(Number(e.target.value))}
-                  className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-2.5 bg-gray-50 dark:bg-gray-800"
-                />
-              </div>
-
-              <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-950/20 rounded-lg border border-red-100 dark:border-red-900/50">
-                <input
-                  type="checkbox"
-                  checked={isExclusion}
-                  onChange={(e) => {
-                    setIsExclusion(e.target.checked);
-                    if (e.target.checked) setMode("draw"); 
-                  }}
-                  id="exclusion"
-                  className="mt-1 w-4 h-4 text-red-600 rounded"
-                />
-                <div>
-                  <label htmlFor="exclusion" className="text-sm font-semibold text-red-700 dark:text-red-400 cursor-pointer">
-                    Block this area
-                  </label>
-                  <p className="text-xs text-red-600/80 mt-0.5">Prevent delivery in this shape.</p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-5 animate-in fade-in">
-              {!drawnGeometry ? (
-                 <div className="p-4 bg-amber-50 text-amber-700 text-sm rounded-lg border border-amber-200">
-                   ⚠️ You must draw an area first before adding stations.
-                 </div>
-              ) : (
-                <>
-                  <p className="text-sm text-gray-500 mb-2">Click anywhere on the map to drop a pin.</p>
-                  
-                  <div className="space-y-3 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
-                    <div>
-                      <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Station Name</label>
-                      <input 
-                        type="text" 
-                        value={currentStationName} 
-                        onChange={(e) => setCurrentStationName(e.target.value)}
-                        placeholder="e.g. Bole Medhanialem Church"
-                        className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm bg-white dark:bg-gray-800"
-                      />
-                    </div>
-                    
-                    <div className="flex gap-2 text-xs text-gray-600 dark:text-gray-400">
-                      <MapPin size={16} className="text-blue-500 shrink-0" />
-                      {currentStationPos ? `Pin set at: ${currentStationPos.lat.toFixed(4)}, ${currentStationPos.lng.toFixed(4)}` : "Click the map to drop a station pin."}
-                    </div>
-
-                    <button
-                      onClick={handleAddStation}
-                      disabled={!currentStationName || !currentStationPos}
-                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+          {editingStation ? (
+             <div className="p-4 bg-orange-50 border border-orange-200 rounded-lg mb-4 animate-in fade-in">
+                <h4 className="font-bold text-orange-800 flex items-center gap-2 mb-2">
+                    <Crosshair size={16}/> Move Station Mode
+                </h4>
+                <p className="text-xs text-orange-700 mb-3">Click anywhere on the map or drag the pin to set the new location for this station.</p>
+                <div className="flex gap-2">
+                    <button 
+                        onClick={saveMovedStation}
+                        disabled={!currentStationPos}
+                        className="flex-1 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded text-sm font-medium disabled:opacity-50"
                     >
-                      <PlusCircle size={16} /> Add Station
+                        Save New Location
                     </button>
-                  </div>
+                    <button 
+                        onClick={() => { setEditingStation(null); setCurrentStationPos(null); }}
+                        className="px-3 bg-white border border-orange-300 text-orange-700 hover:bg-orange-100 py-2 rounded text-sm"
+                    >
+                        Cancel
+                    </button>
+                </div>
+             </div>
+          ) : (
+             <>
+                <div className="flex p-1 bg-gray-100 dark:bg-gray-800 rounded-lg mb-5">
+                    <button
+                      onClick={() => setMode("draw")}
+                      className={`flex-1 py-2 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${
+                        mode === "draw" ? "bg-white dark:bg-gray-700 shadow-sm text-blue-600" : "text-gray-500 hover:text-gray-700"
+                      }`}
+                    >
+                      <PenTool size={16} /> 1. Draw Area
+                    </button>
+                    <button
+                      onClick={() => setMode("station")}
+                      disabled={isExclusion} 
+                      className={`flex-1 py-2 text-sm font-medium rounded-md flex items-center justify-center gap-2 transition-all ${
+                        isExclusion ? "opacity-50 cursor-not-allowed" : ""
+                      } ${
+                        mode === "station" ? "bg-white dark:bg-gray-700 shadow-sm text-emerald-600" : "text-gray-500 hover:text-gray-700"
+                      }`}
+                    >
+                      <Navigation size={16} /> 2. Add Stations
+                    </button>
+                </div>
 
-                  {stations.length > 0 && (
-                    <div className="mt-3 space-y-2">
-                      <h4 className="text-xs font-semibold text-gray-500 uppercase">Added Stations ({stations.length})</h4>
-                      {stations.map((st, i) => (
-                        <div key={i} className="flex justify-between items-center text-sm p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-100 dark:border-blue-900/50">
-                          <div className="flex items-center gap-2 truncate">
-                            <Navigation size={14} className="text-blue-500 shrink-0" />
-                            <span className="font-medium text-blue-900 dark:text-blue-200 truncate">{st.name}</span>
-                          </div>
-                          <button onClick={() => handleRemoveStation(i)} className="text-red-500 hover:text-red-700 p-1">
-                            <Trash2 size={14} />
-                          </button>
+                {mode === "draw" ? (
+                    <div className="space-y-5 animate-in fade-in">
+                      <p className="text-sm text-gray-500 mb-2">Click the <b>⬟ Polygon icon</b> (top right of map) and draw the coverage area.</p>
+                      
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Zone Name</label>
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="e.g. Bole Sub-City"
+                          className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-2.5 bg-gray-50 dark:bg-gray-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Delivery Fee (ETB)</label>
+                        <input
+                          type="number"
+                          value={fee}
+                          onChange={(e) => setFee(Number(e.target.value))}
+                          className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-2.5 bg-gray-50 dark:bg-gray-800"
+                        />
+                      </div>
+
+                      <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-950/20 rounded-lg border border-red-100 dark:border-red-900/50">
+                        <input
+                          type="checkbox"
+                          checked={isExclusion}
+                          onChange={(e) => {
+                            setIsExclusion(e.target.checked);
+                            if (e.target.checked) setMode("draw"); 
+                          }}
+                          id="exclusion"
+                          className="mt-1 w-4 h-4 text-red-600 rounded"
+                        />
+                        <div>
+                          <label htmlFor="exclusion" className="text-sm font-semibold text-red-700 dark:text-red-400 cursor-pointer">
+                            Block this area
+                          </label>
+                          <p className="text-xs text-red-600/80 mt-0.5">Prevent delivery in this shape.</p>
                         </div>
-                      ))}
+                      </div>
                     </div>
-                  )}
-                </>
-              )}
-            </div>
+                ) : (
+                    <div className="space-y-5 animate-in fade-in">
+                      {!drawnGeometry ? (
+                         <div className="p-4 bg-amber-50 text-amber-700 text-sm rounded-lg border border-amber-200">
+                           ⚠️ You must draw an area first before adding stations.
+                         </div>
+                      ) : (
+                        <>
+                          <p className="text-sm text-gray-500 mb-2">Click anywhere on the map to drop a pin.</p>
+                          
+                          <div className="space-y-3 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
+                            <div>
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Station Name</label>
+                              <input 
+                                type="text" 
+                                value={currentStationName} 
+                                onChange={(e) => setCurrentStationName(e.target.value)}
+                                placeholder="e.g. Bole Medhanialem Church"
+                                className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm bg-white dark:bg-gray-800"
+                              />
+                            </div>
+                            
+                            <div className="flex gap-2 text-xs text-gray-600 dark:text-gray-400">
+                              <MapPin size={16} className="text-blue-500 shrink-0" />
+                              {currentStationPos ? `Pin set at: ${currentStationPos.lat.toFixed(4)}, ${currentStationPos.lng.toFixed(4)}` : "Click the map to drop a station pin."}
+                            </div>
+
+                            <button
+                              onClick={handleAddStation}
+                              disabled={!currentStationName || !currentStationPos}
+                              className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                            >
+                              <PlusCircle size={16} /> Add Station
+                            </button>
+                          </div>
+
+                          {stations.length > 0 && (
+                            <div className="mt-3 space-y-2">
+                              <h4 className="text-xs font-semibold text-gray-500 uppercase">Added Stations ({stations.length})</h4>
+                              {stations.map((st, i) => (
+                                <div key={i} className="flex justify-between items-center text-sm p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-100 dark:border-blue-900/50">
+                                  <div className="flex items-center gap-2 truncate">
+                                    <Navigation size={14} className="text-blue-500 shrink-0" />
+                                    <span className="font-medium text-blue-900 dark:text-blue-200 truncate">{st.name}</span>
+                                  </div>
+                                  <button onClick={() => handleRemoveStation(i)} className="text-red-500 hover:text-red-700 p-1">
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                )}
+
+                <hr className="my-6 border-gray-200 dark:border-gray-800" />
+
+                <button
+                    onClick={handleSaveZone}
+                    disabled={!canSave || !!editingStation}
+                    className={`w-full py-2.5 mt-2 rounded-lg font-medium transition-all ${
+                      canSave && !editingStation
+                        ? "bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20"
+                        : "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 cursor-not-allowed"
+                    }`}
+                >
+                    {loading ? "Saving..." : "Save Zone"}
+                </button>
+             </>
           )}
-
-          <hr className="my-6 border-gray-200 dark:border-gray-800" />
-
-          <button
-            onClick={handleSaveZone}
-            disabled={!canSave}
-            className={`w-full py-2.5 mt-2 rounded-lg font-medium transition-all ${
-              canSave
-                ? "bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20"
-                : "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 cursor-not-allowed"
-            }`}
-          >
-            {loading ? "Saving..." : "Save Zone"}
-          </button>
-          
         </div>
       </div>
     </div>

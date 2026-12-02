@@ -1,8 +1,9 @@
-import { MapContainer, TileLayer, FeatureGroup, Polygon, Marker, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, FeatureGroup, Polygon, Marker, useMapEvents, useMap } from 'react-leaflet';
 import { EditControl } from 'react-leaflet-draw';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-draw/dist/leaflet.draw.css';
 import L from 'leaflet';
+import { useEffect } from 'react';
 
 // Fix marker icon
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -20,6 +21,8 @@ interface ZoneMapProps {
   currentStationPos: { lat: number, lng: number } | null;
   setCurrentStationPos: (pos: { lat: number, lng: number }) => void;
   mode: "draw" | "station";
+  focusPos?: { lat: number, lng: number } | null; // <-- NEW
+  editingStationIndex?: number | null; // <-- NEW
 }
 
 function MapEvents({ mode, onMapClick }: { mode: "draw" | "station", onMapClick: (lat: number, lng: number) => void }) {
@@ -33,6 +36,17 @@ function MapEvents({ mode, onMapClick }: { mode: "draw" | "station", onMapClick:
   return null;
 }
 
+// Helper to fly to selected coords
+function MapFlyer({ targetPos }: { targetPos: { lat: number, lng: number } | null | undefined }) {
+  const map = useMap();
+  useEffect(() => {
+    if (targetPos) {
+      map.flyTo([targetPos.lat, targetPos.lng], 16, { duration: 1.5 });
+    }
+  }, [targetPos, map]);
+  return null;
+}
+
 export default function ZoneMap({ 
   existingZones, 
   onZoneDrawn, 
@@ -40,7 +54,9 @@ export default function ZoneMap({
   setStations,
   currentStationPos, 
   setCurrentStationPos,
-  mode
+  mode,
+  focusPos,
+  editingStationIndex
 }: ZoneMapProps) {
   
   const _onCreated = (e: any) => {
@@ -49,11 +65,21 @@ export default function ZoneMap({
     }
   };
 
+  // When editing a station, we should show the pin at currentStationPos instead of the old one
+  const displayStations = stations.map((st, idx) => {
+      if (editingStationIndex === idx && currentStationPos) {
+          return { ...st, lat: currentStationPos.lat, lng: currentStationPos.lng };
+      }
+      return st;
+  });
+
   return (
     <div className="h-[600px] w-full rounded-lg overflow-hidden border border-gray-300 dark:border-gray-700 relative z-0">
       <MapContainer center={[9.03, 38.74]} zoom={12} className="h-full w-full">
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         
+        <MapFlyer targetPos={focusPos} />
+
         {/* Saved Zones */}
         {existingZones.map((zone) => {
           if (!zone.geometry || !zone.geometry.coordinates) return null;
@@ -72,8 +98,8 @@ export default function ZoneMap({
           );
         })}
 
-        {/* New Stations */}
-        {stations.map((st, idx) => (
+        {/* New/Editing Stations */}
+        {displayStations.map((st, idx) => (
           <Marker 
             key={`new-st-${idx}`} 
             position={[st.lat, st.lng]}
@@ -81,16 +107,21 @@ export default function ZoneMap({
             eventHandlers={{
               dragend: (e) => {
                 const newPos = e.target.getLatLng();
-                const updated = [...stations];
-                updated[idx] = { ...updated[idx], lat: newPos.lat, lng: newPos.lng };
-                setStations(updated);
+                // If editing, update the current position
+                if (editingStationIndex === idx) {
+                    setCurrentStationPos({ lat: newPos.lat, lng: newPos.lng });
+                } else {
+                    const updated = [...stations];
+                    updated[idx] = { ...updated[idx], lat: newPos.lat, lng: newPos.lng };
+                    setStations(updated);
+                }
               }
             }}
           />
         ))}
 
-        {/* Current Pin */}
-        {currentStationPos && (
+        {/* Current Pin (If not editing an existing one) */}
+        {currentStationPos && editingStationIndex === null && (
           <Marker 
             position={[currentStationPos.lat, currentStationPos.lng]} 
             draggable={true}
@@ -114,7 +145,6 @@ export default function ZoneMap({
               rectangle: false, circle: false, circlemarker: false, polyline: false, marker: false,
             }}
             edit={{
-              // 🚨 CRITICAL FIX: Must be an object to prevent Leaflet crash
               edit: false,
               remove: false
             }}

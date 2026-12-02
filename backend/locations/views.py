@@ -77,25 +77,24 @@ class DeliveryZoneListCreateView(APIView):
         return Response(s.data, status=201)
 
 
+
+
 class DeliveryZoneDetailView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = MANAGE_PERM
 
-    def get(self, request, zone_id):
-        obj = DeliveryZone.objects.get(id=zone_id)
-        return Response(DeliveryZoneSerializer(obj).data)
-
     def patch(self, request, zone_id):
-        obj = DeliveryZone.objects.get(id=zone_id)
+        try:
+            obj = DeliveryZone.objects.get(id=zone_id)
+        except DeliveryZone.DoesNotExist:
+            return Response({"error": "Zone not found"}, status=404)
+
+        # The serializer handles validation.
+        # Because `stations` is a JSONField, DRF will safely update the whole array.
         s = DeliveryZoneSerializer(obj, data=request.data, partial=True)
         s.is_valid(raise_exception=True)
         s.save()
         return Response(s.data)
-
-    def delete(self, request, zone_id):
-        DeliveryZone.objects.filter(id=zone_id).delete()
-        return Response(status=204)
-
 
 # ---------------- BLOCKED ADDRESS CRUD ----------------
 class BlockedAddressListCreateView(APIView):
@@ -138,12 +137,28 @@ class PublicActiveZonesView(APIView):
 
     def get(self, request):
         zones = DeliveryZone.objects.filter(is_active=True, is_exclusion=False)
-        # Only send the name, fee, and geometry
-        data = [
-            {
+        
+        data = []
+        for z in zones:
+            # Fix the station keys to match what React expects
+            formatted_stations = []
+            if z.stations:
+                for st in z.stations:
+                    # Handle both 'lat'/'lng' and 'latitude'/'longitude' just in case
+                    lat = st.get("lat") or st.get("latitude")
+                    lng = st.get("lng") or st.get("longitude")
+                    if lat is not None and lng is not None:
+                        formatted_stations.append({
+                            "name": st.get("name", "Unnamed Station"),
+                            "latitude": float(lat),
+                            "longitude": float(lng)
+                        })
+
+            data.append({
                 "name": z.name, 
                 "fee": z.delivery_fee,
-                "geometry": z.geometry
-            } for z in zones
-        ]
+                "geometry": z.geometry,
+                "stations": formatted_stations  # <-- INCLUDE THIS
+            })
+            
         return Response(data)
