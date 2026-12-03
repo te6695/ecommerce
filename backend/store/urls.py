@@ -77,5 +77,8 @@ urlpatterns = [
     path("orders/by-user/", views.OrdersByUserView.as_view()),
     path("ai/user-data/", views.AIUserDataView.as_view()),
     path("dashboard/stats/", views.DashboardStatsView.as_view(), name="dashboard-stats"),
+        # ── Fulfillment ──────────────────────────────────────────
+    path("manage/orders/<uuid:pk>/pack/", views.StorePackOrderView.as_view()),
+    path("manage/orders/scan/", views.ShipperScanOrderView.as_view()),
 
 ]

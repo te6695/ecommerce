@@ -505,41 +505,44 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     delivery_zone_name = serializers.SerializerMethodField()
     items = OrderItemSerializer(many=True, read_only=True)
-    
-    # ADD THIS LINE:
+
     status_display = serializers.CharField(source="get_status_display", read_only=True)
-    
+
+    # ✅ expose the model property so the frontend can read it
+    warranty_active = serializers.BooleanField(read_only=True)
+
     class Meta:
         model = Order
         fields = [
-            "id", 
-            "status", 
-            "status_display", # <--- ADD THIS TO THE LIST
-            "user", 
-            "full_name", 
-            "phone", 
-            "shipping_address", 
-            "note", 
-            "total_amount", 
-            "chapa_tx_ref", 
-            "chapa_checkout_url", 
-            "payment_reference", 
-            "created_at", 
-            "paid_at", 
-            "updated_at", 
-            "delivered_at", 
-            "confirmed_by_customer", 
-            "warranty_expires_at", 
-            "delivery_condition", 
-            "delivery_condition_note", 
-            "is_hidden_by_customer", 
+            "id",
+            "status",
+            "status_display",
+            "user",
+            "full_name",
+            "phone",
+            "shipping_address",
+            "note",
+            "total_amount",
+            "chapa_tx_ref",
+            "chapa_checkout_url",
+            "payment_reference",
+            "created_at",
+            "paid_at",
+            "updated_at",
+            "delivered_at",
+            "confirmed_by_customer",
+            "warranty_expires_at",
+            "warranty_active",          # ← ADD THIS
+            "delivery_condition",
+            "delivery_condition_note",
+            "is_hidden_by_customer",
             "items",
-            "delivery_latitude", 
+            "delivery_latitude",
             "delivery_longitude",
             "delivery_zone_name",
-            "delivery_fee"
+            "delivery_fee",
         ]
-    
+
     def get_delivery_zone_name(self, obj):
         return obj.delivery_zone.name if obj.delivery_zone else None
 # ============================================================

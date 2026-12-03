@@ -435,10 +435,14 @@ class OrderItem(models.Model):
 # ============================================================
 class Refund(models.Model):
     STATUS_CHOICES = [
-        ("requested", "Requested"),
-        ("approved", "Approved"),
-        ("rejected", "Rejected"),
-        ("paid", "Resolved / Paid"), # Changed label for clarity
+        ("pending", "Pending payment"),
+        ("paid", "Paid / Needs Packing"),      
+        ("processing", "Packed / Ready to Ship"), 
+        ("shipped", "Shipped"),
+        ("delivered", "Delivered"),
+        ("canceled", "Canceled"),
+        ("refund_requested", "Refund requested"),
+        ("refunded", "Refunded"),
     ]
     REASON_TYPE_CHOICES = [
         ("unfunctional", "Product is unfunctional / does not work"),

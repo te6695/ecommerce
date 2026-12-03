@@ -1894,6 +1894,7 @@ class OrderConfirmDeliveryView(APIView):
                 delivered_at = timezone.now()
         else:
             delivered_at = timezone.now()
+
         if delivered_at > timezone.now():
             delivered_at = timezone.now()
 
@@ -1902,9 +1903,13 @@ class OrderConfirmDeliveryView(APIView):
         order.status = "delivered"
         order.delivery_condition = condition
         order.delivery_condition_note = condition_note
-        order.warranty_expires_at = delivered_at + timedelta(
+
+        # ✅ Warranty starts when the customer CONFIRMS, not when they claim
+        # they received it. The backdated delivered_at is kept for audit only.
+        order.warranty_expires_at = timezone.now() + timedelta(
             hours=order.warranty_hours
         )
+
         order.save(update_fields=[
             "status", "delivered_at", "confirmed_by_customer",
             "delivery_condition", "delivery_condition_note",
@@ -2982,3 +2987,51 @@ class DashboardStatsView(APIView):
             data["blocked_count"] = blocked_count
 
         return Response(data)
+# ============================================================
+# FULFILLMENT: STORE MANAGER PACKING
+# ============================================================
+class StorePackOrderView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_inventory" # Or "manage_orders" if you prefer
+
+    def post(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
+        
+        if order.status != "paid":
+            return Response({"error": "Only paid orders can be packed."}, status=400)
+
+        order.status = "processing"
+        order.save(update_fields=["status"])
+        
+        return Response({"message": "Order marked as packed and ready for shipper.", "status": order.status})
+
+
+# ============================================================
+# FULFILLMENT: SHIPPER SCANNER
+# ============================================================
+class ShipperScanOrderView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_orders" # Assuming shippers have order_manager role
+
+    def post(self, request):
+        order_id = request.data.get("order_id")
+        if not order_id:
+            return Response({"error": "No order ID scanned."}, status=400)
+
+        try:
+            order = Order.objects.get(pk=order_id)
+        except Order.DoesNotExist:
+            return Response({"error": "Invalid Order ID."}, status=404)
+
+        if order.status != "processing":
+            return Response({"error": f"Order is {order.status}, not ready for shipping."}, status=400)
+
+        order.status = "shipped"
+        order.save(update_fields=["status"])
+        
+        return Response({
+            "message": "Order verified and marked as shipped.",
+            "order_id": str(order.id),
+            "customer_name": order.full_name,
+            "address": order.shipping_address
+        })

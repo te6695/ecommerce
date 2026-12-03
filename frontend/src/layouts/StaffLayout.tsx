@@ -30,6 +30,8 @@ import {
   X,
   Bell,
   MapPin,
+  PackageCheck,
+  ScanLine,
 } from "lucide-react";
 
 type Item = {
@@ -151,6 +153,20 @@ const ALL_ITEMS: Item[] = [
     label: "My Profile",
     icon: User,
     group: "Account",
+  },
+  {
+    to: "/staff/shipper-scanner",
+    label: "Shipper Scanner",
+    icon: ScanLine,
+    perm: "manage_orders",
+    group: "Orders",
+  },
+  {
+    to: "/staff/fulfillment",
+    label: "Order Fulfillment",
+    icon: PackageCheck,
+    perm: "manage_inventory", 
+    group: "Store",
   },
 ];
 

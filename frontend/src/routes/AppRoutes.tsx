@@ -43,13 +43,15 @@ import ManageProducts from "../pages/store-manager/ManageProducts";
 import ManageCategories from "../pages/store-manager/ManageCategories";
 import ManageInventory from "../pages/store-manager/ManageInventory";
 import SupplierApi from "../pages/store-manager/SupplierApi";
+import ManageFulfillment from "../pages/store-manager/ManageFulfillment";
 
 // ---- Order manager ----
 import ManageOrders from "../pages/order-manager/ManageOrders";
 import ManageRefunds from "../pages/order-manager/ManageRefunds";
 import ReviewShipping from "../pages/order-manager/ReviewShipping";
 import ManageChats from "../pages/order-manager/ManageChats";
-import DeliveryZonesPage from "../pages/order-manager/delivery-zones/DeliveryZonesPage"; // <--- NEW IMPORT
+import DeliveryZonesPage from "../pages/order-manager/delivery-zones/DeliveryZonesPage"; 
+import ShipperScanner from "../pages/order-manager/ShipperScanner";
 
 // ---- Staff dashboard (permission-driven) ----
 import StaffHome from "../pages/staff/StaffHome";
@@ -139,22 +141,29 @@ export default function AppRoutes() {
           <Route element={<PermGuard code="buy_via_supplier_api" />}>
             <Route path="supplier" element={<SupplierApi />} />
           </Route>
+          <Route element={<PermGuard code="manage_inventory" />}>
+            <Route path="fulfillment" element={<ManageFulfillment />} />
+          </Route>
 
           {/* ----- Order manager pages ----- */}
           <Route element={<PermGuard code="manage_orders" />}>
             <Route path="orders" element={<ManageOrders />} />
             <Route path="shipping/review" element={<ReviewShipping />} />
-            {/* <Route path="shipping/ensure" element={<EnsureShipping />} /> */}
+            
+            {/* ADD THIS NEW ROUTE */}
+            <Route path="shipper-scanner" element={<ShipperScanner />} /> 
           </Route>
           <Route element={<PermGuard code="manage_refunds" />}>
             <Route path="refunds" element={<ManageRefunds />} />
             <Route path="chats" element={<ManageChats />} />
           </Route>
           
+          
           {/* ----- Delivery Zones (NEW) ----- */}
           <Route element={<PermGuard code="manage_delivery_zones" />}>
             <Route path="delivery-zones" element={<DeliveryZonesPage />} />
           </Route>
+          
 
           {/* ----- Shared ----- */}
           <Route element={<PermGuard code="view_reports" />}>
