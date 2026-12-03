@@ -95,7 +95,7 @@ const DELETABLE_STATUSES = [
   "pending",
 ];
 
-const SCANNABLE_STATUSES = [  
+const SCANNABLE_STATUSES = [
   "shipped",
 ];
 
@@ -180,7 +180,7 @@ export default function MyOrdersPage() {
       .catch((e: any) =>
         setErr(
           e.response?.data?.error ||
-            t("common.could_not_load_orders")
+          t("common.could_not_load_orders")
         )
       )
       .finally(() => setLoading(false));
@@ -192,7 +192,7 @@ export default function MyOrdersPage() {
       .then(({ data }) =>
         setUnreadCount(data.unread_count)
       )
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -229,62 +229,60 @@ export default function MyOrdersPage() {
   const verifyScannedOrder = async (
     order: Order,
     scannedValue: string
-  ) => {
-    const scanned = scannedValue
-      .trim()
-      .toLowerCase();
-
-    const expected = order.id
-      .trim()
-      .toLowerCase();
+  ): Promise<boolean> => {
+    const scanned = scannedValue.trim().toLowerCase();
+    const expected = order.id.trim().toLowerCase();
 
     if (!scanned) {
-      return;
+      setScanError("No package code detected.");
+      return false;
     }
 
     if (scanned !== expected) {
       setScanError(
         "This package does not belong to this order."
       );
-      return;
+      return false;
     }
 
     setScanVerifying(true);
     setScanError("");
 
     try {
-      /*
-       * Backend must verify:
-       * 1. The authenticated customer owns this order.
-       * 2. The scanned order ID matches the order.
-       * 3. The order is in a valid delivery state.
-       */
-      await api.post(
+      const response = await api.post(
         "/store/orders/verify-delivery-scan/",
         {
           order_id: order.id,
-          scanned_code: scannedValue,
+          scanned_code: scannedValue.trim(),
         }
       );
 
-      setVerifiedDeliveryOrders((prev) => {
-        const next = new Set(prev);
-        next.add(order.id);
-        return next;
-      });
+      if (response.data.verified) {
+        setVerifiedDeliveryOrders((prev) => {
+          const next = new Set(prev);
+          next.add(order.id);
+          return next;
+        });
 
-      setScanOrder(null);
-      setScanError("");
-    } catch (e: any) {
+        setScanError("");
+        setScanOrder(null);
+
+        return true;
+      }
+
+      setScanError("Package verification failed.");
+      return false;
+    } catch (error: any) {
       setScanError(
-        e.response?.data?.error ||
-          "Package verification failed."
+        error.response?.data?.error ||
+        "Package verification failed."
       );
+
+      return false;
     } finally {
       setScanVerifying(false);
     }
   };
-
   // ----------------------------------------------------------
   // DELIVERY CONFIRMATION
   // ----------------------------------------------------------
@@ -324,7 +322,7 @@ export default function MyOrdersPage() {
     } catch (e: any) {
       alert(
         e.response?.data?.error ||
-          t("common.could_not_confirm_delivery")
+        t("common.could_not_confirm_delivery")
       );
     }
   };
@@ -371,7 +369,7 @@ export default function MyOrdersPage() {
     } catch (e: any) {
       setDeleteErr(
         e.response?.data?.error ||
-          t("common.could_not_delete")
+        t("common.could_not_delete")
       );
     } finally {
       setDeletingId(null);
@@ -483,11 +481,11 @@ export default function MyOrdersPage() {
       setRefundErr(
         (typeof d === "object" &&
           d?.error) ||
-          (typeof d === "string" &&
-            d) ||
-          t(
-            "common.could_not_submit_refund"
-          )
+        (typeof d === "string" &&
+          d) ||
+        t(
+          "common.could_not_submit_refund"
+        )
       );
     } finally {
       setRefundLoading(false);
@@ -550,11 +548,10 @@ export default function MyOrdersPage() {
           onClick={() =>
             setShowHistory((v) => !v)
           }
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-            showHistory
-              ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700"
-              : "bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
-          }`}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${showHistory
+            ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700"
+            : "bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+            }`}
         >
           {showHistory ? (
             <>
@@ -613,11 +610,10 @@ export default function MyOrdersPage() {
             return (
               <div
                 key={o.id}
-                className={`border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900 transition-opacity ${
-                  deletingId === o.id
-                    ? "opacity-40 pointer-events-none"
-                    : ""
-                }`}
+                className={`border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900 transition-opacity ${deletingId === o.id
+                  ? "opacity-40 pointer-events-none"
+                  : ""
+                  }`}
               >
                 {/* ------------------------------------------ */}
                 {/* ORDER HEADER */}
@@ -707,12 +703,12 @@ export default function MyOrdersPage() {
                 <div className="mt-2 space-y-1.5">
                   {o.status ===
                     "paid" && (
-                    <Notice color="blue">
-                      {t(
-                        "orders.payment_received"
-                      )}
-                    </Notice>
-                  )}
+                      <Notice color="blue">
+                        {t(
+                          "orders.payment_received"
+                        )}
+                      </Notice>
+                    )}
 
                   {/* ---------------------------------------- */}
                   {/* SCAN PACKAGE */}
@@ -804,7 +800,7 @@ export default function MyOrdersPage() {
 
                   {o.confirmed_by_customer &&
                     o.delivery_condition ===
-                      "damaged" && (
+                    "damaged" && (
                       <Notice color="amber">
                         {t(
                           "orders.damage_notice"
@@ -890,31 +886,30 @@ export default function MyOrdersPage() {
                             o.refund!.id
                           )
                         }
-                        className={`font-medium flex items-center gap-1 hover:underline ${
-                          o.refund
-                            .chat_status ===
+                        className={`font-medium flex items-center gap-1 hover:underline ${o.refund
+                          .chat_status ===
                           "queued"
-                            ? "text-amber-600"
-                            : "text-blue-600"
-                        }`}
+                          ? "text-amber-600"
+                          : "text-blue-600"
+                          }`}
                       >
                         <MessageSquare className="w-3 h-3" />
 
                         {o.refund
                           .chat_status ===
-                        "queued"
+                          "queued"
                           ? t(
-                              "orders.waiting_manager"
-                            )
+                            "orders.waiting_manager"
+                          )
                           : t(
-                              "orders.open_chat"
-                            )}
+                            "orders.open_chat"
+                          )}
 
                         {unreadCount >
                           0 &&
                           o.refund
                             .chat_status ===
-                            "active" && (
+                          "active" && (
                             <span className="bg-red-500 text-white text-[9px] px-1.5 rounded-full ml-1 animate-pulse">
                               {unreadCount}
                             </span>
@@ -927,26 +922,26 @@ export default function MyOrdersPage() {
                   {DELETABLE_STATUSES.includes(
                     o.status
                   ) && (
-                    <button
-                      onClick={() =>
-                        requestDelete(o)
-                      }
-                      disabled={
-                        deletingId ===
-                        o.id
-                      }
-                      className="text-red-600 hover:underline font-medium flex items-center gap-1 disabled:opacity-50 ml-auto"
-                    >
-                      <Trash2 className="w-3 h-3" />
+                      <button
+                        onClick={() =>
+                          requestDelete(o)
+                        }
+                        disabled={
+                          deletingId ===
+                          o.id
+                        }
+                        className="text-red-600 hover:underline font-medium flex items-center gap-1 disabled:opacity-50 ml-auto"
+                      >
+                        <Trash2 className="w-3 h-3" />
 
-                      {deletingId ===
-                      o.id
-                        ? "…"
-                        : t(
+                        {deletingId ===
+                          o.id
+                          ? "…"
+                          : t(
                             "orders.delete"
                           )}
-                    </button>
-                  )}
+                      </button>
+                    )}
                 </div>
 
                 {/* ------------------------------------------ */}
@@ -1232,7 +1227,7 @@ export default function MyOrdersPage() {
                   onChange={(e) =>
                     setRefundFile(
                       e.target.files?.[0] ||
-                        null
+                      null
                     )
                   }
                   className="mt-1 w-full text-[11px] text-gray-500 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
@@ -1268,11 +1263,11 @@ export default function MyOrdersPage() {
                 >
                   {refundLoading
                     ? t(
-                        "orders.submitting"
-                      )
+                      "orders.submitting"
+                    )
                     : t(
-                        "orders.submit"
-                      )}
+                      "orders.submit"
+                    )}
                 </button>
               </div>
             </form>
@@ -1317,7 +1312,7 @@ function DeliveryScannerModal({
   onVerified: (
     order: Order,
     scannedValue: string
-  ) => void;
+  ) => Promise<boolean>;
 }) {
   const [scannerError, setScannerError] =
     useState("");
@@ -1349,9 +1344,9 @@ function DeliveryScannerModal({
         if (
           !window.isSecureContext &&
           window.location.hostname !==
-            "localhost" &&
+          "localhost" &&
           window.location.hostname !==
-            "127.0.0.1"
+          "127.0.0.1"
         ) {
           throw new Error(
             "Camera access requires HTTPS or localhost."
@@ -1436,25 +1431,24 @@ function DeliveryScannerModal({
           rememberLastUsedCamera: true,
         };
 
-        const onScanSuccess = (
+        const onScanSuccess = async (
           decodedText: string
         ) => {
-          if (
-            lockedRef.current ||
-            cancelled
-          ) {
+          if (lockedRef.current || cancelled) {
             return;
           }
 
-          lockedRef.current =
-            true;
+          lockedRef.current = true;
 
-          onVerified(
+          const verified = await onVerified(
             order,
             decodedText
           );
-        };
 
+          if (!verified) {
+            lockedRef.current = false;
+          }
+        };
         const onScanFailure = () => {
           /*
            * html5-qrcode calls this continuously
@@ -1500,7 +1494,7 @@ function DeliveryScannerModal({
 
         setScannerError(
           e?.message ||
-            "Could not start the camera."
+          "Could not start the camera."
         );
       }
     };
@@ -1522,7 +1516,7 @@ function DeliveryScannerModal({
       if (scanner) {
         scanner
           .stop()
-          .catch(() => {})
+          .catch(() => { })
           .finally(() => {
             try {
               scanner.clear();
@@ -1544,7 +1538,7 @@ function DeliveryScannerModal({
     if (scanner) {
       scanner
         .stop()
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => {
           try {
             scanner.clear();
@@ -1703,10 +1697,10 @@ function Notice({
   children,
 }: {
   color:
-    | "blue"
-    | "amber"
-    | "emerald"
-    | "gray";
+  | "blue"
+  | "amber"
+  | "emerald"
+  | "gray";
   icon?: ReactNode;
   children: ReactNode;
 }) {
@@ -1794,13 +1788,13 @@ function DeliveryConfirmForm({
     ) {
       return new Date(
         now -
-          3600_000
+        3600_000
       ).toISOString();
     }
 
     return new Date(
       now -
-        86400_000
+      86400_000
     ).toISOString();
   };
 
@@ -1819,8 +1813,8 @@ function DeliveryConfirmForm({
           setCondition(
             e.target
               .value as
-              | "ok"
-              | "damaged"
+            | "ok"
+            | "damaged"
           )
         }
         className="border rounded px-1.5 py-0.5 text-[11px] bg-white dark:bg-gray-800 dark:border-gray-700"
@@ -2007,7 +2001,7 @@ function RefundStatus({
         alert(
           e.response
             ?.data?.error ||
-            "Failed to confirm refund."
+          "Failed to confirm refund."
         );
       } finally {
         setConfirming(
@@ -2041,7 +2035,7 @@ function RefundStatus({
         alert(
           e.response
             ?.data?.error ||
-            "Failed to confirm replacement."
+          "Failed to confirm replacement."
         );
       } finally {
         setConfirming(
@@ -2108,7 +2102,7 @@ function RefundStatus({
           <p className="font-medium">
             {cfg.label} (
             {refund.resolution_type ===
-            "replacement"
+              "replacement"
               ? "Replacement"
               : "Money"}
             )
@@ -2128,143 +2122,143 @@ function RefundStatus({
 
       {refund.status ===
         "paid" && (
-        <div className="mt-2 pt-2 border-t border-green-200 dark:border-green-800">
-          {refund.resolution_type ===
-            "refund_amount" && (
-            <>
-              <p className="font-semibold text-green-800 dark:text-green-300 mb-1">
-                Manager sent the refund!
-              </p>
-
-              {refund.payment_reference && (
-                <p>
-                  <b>
-                    Ref:
-                  </b>{" "}
-                  {
-                    refund.payment_reference
-                  }
-                </p>
-              )}
-
-              {refund.payment_proof && (
-                <a
-                  href={
-                    refund.payment_proof
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-blue-600 underline block mb-2 font-medium"
-                >
-                  View Payment Screenshot
-                </a>
-              )}
-
-              {!refund.customer_confirmed ? (
-                <div className="mt-2 flex flex-col gap-2">
-                  <p className="text-gray-600 dark:text-gray-400">
-                    Confirm you received the money or chat if there's an issue:
+          <div className="mt-2 pt-2 border-t border-green-200 dark:border-green-800">
+            {refund.resolution_type ===
+              "refund_amount" && (
+                <>
+                  <p className="font-semibold text-green-800 dark:text-green-300 mb-1">
+                    Manager sent the refund!
                   </p>
 
-                  <div className="flex gap-2">
-                    <button
-                      onClick={
-                        handleConfirmRefund
+                  {refund.payment_reference && (
+                    <p>
+                      <b>
+                        Ref:
+                      </b>{" "}
+                      {
+                        refund.payment_reference
                       }
-                      disabled={
-                        confirming
+                    </p>
+                  )}
+
+                  {refund.payment_proof && (
+                    <a
+                      href={
+                        refund.payment_proof
                       }
-                      className="flex-1 bg-green-600 text-white py-1.5 rounded hover:bg-green-700 font-medium disabled:opacity-50"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue-600 underline block mb-2 font-medium"
                     >
-                      I Have Received the Money
-                    </button>
+                      View Payment Screenshot
+                    </a>
+                  )}
 
-                    {refund.has_chat && (
-                      <button
-                        onClick={() =>
-                          onOpenChat(
-                            refund.id
-                          )
-                        }
-                        className="flex-1 bg-blue-600 text-white py-1.5 rounded hover:bg-blue-700 font-medium flex items-center justify-center gap-1"
-                      >
-                        <MessageSquare size={12} />
-                        Not Received? Chat
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-1 text-green-700 font-medium flex items-center gap-1">
-                  <CheckCircle2 size={12} />
-                  You confirmed receiving the refund.
-                </p>
+                  {!refund.customer_confirmed ? (
+                    <div className="mt-2 flex flex-col gap-2">
+                      <p className="text-gray-600 dark:text-gray-400">
+                        Confirm you received the money or chat if there's an issue:
+                      </p>
+
+                      <div className="flex gap-2">
+                        <button
+                          onClick={
+                            handleConfirmRefund
+                          }
+                          disabled={
+                            confirming
+                          }
+                          className="flex-1 bg-green-600 text-white py-1.5 rounded hover:bg-green-700 font-medium disabled:opacity-50"
+                        >
+                          I Have Received the Money
+                        </button>
+
+                        {refund.has_chat && (
+                          <button
+                            onClick={() =>
+                              onOpenChat(
+                                refund.id
+                              )
+                            }
+                            className="flex-1 bg-blue-600 text-white py-1.5 rounded hover:bg-blue-700 font-medium flex items-center justify-center gap-1"
+                          >
+                            <MessageSquare size={12} />
+                            Not Received? Chat
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-green-700 font-medium flex items-center gap-1">
+                      <CheckCircle2 size={12} />
+                      You confirmed receiving the refund.
+                    </p>
+                  )}
+                </>
               )}
-            </>
-          )}
 
-          {refund.resolution_type ===
-            "replacement" && (
-            <>
-              {refund.replacement_tracking_no && (
-                <p className="mt-1">
-                  <b>
-                    Tracking:
-                  </b>{" "}
-                  {
-                    refund.replacement_tracking_no
-                  }
-                </p>
+            {refund.resolution_type ===
+              "replacement" && (
+                <>
+                  {refund.replacement_tracking_no && (
+                    <p className="mt-1">
+                      <b>
+                        Tracking:
+                      </b>{" "}
+                      {
+                        refund.replacement_tracking_no
+                      }
+                    </p>
+                  )}
+
+                  {!refund.customer_confirmed_replacement ? (
+                    <div className="mt-2">
+                      <p className="text-gray-600 dark:text-gray-400 mb-2">
+                        Confirm the condition of the replacement product:
+                      </p>
+
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={
+                            confirming
+                          }
+                          onClick={() =>
+                            handleConfirmReplacement(
+                              "ok"
+                            )
+                          }
+                          className="flex-1 bg-green-600 text-white py-1.5 rounded hover:bg-green-700 disabled:opacity-50"
+                        >
+                          Good
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            confirming
+                          }
+                          onClick={() =>
+                            handleConfirmReplacement(
+                              "damaged"
+                            )
+                          }
+                          className="flex-1 bg-red-600 text-white py-1.5 rounded hover:bg-red-700 disabled:opacity-50"
+                        >
+                          Damaged
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-green-700 font-medium flex items-center gap-1">
+                      <CheckCircle2 size={12} />
+                      You confirmed receiving the replacement.
+                    </p>
+                  )}
+                </>
               )}
-
-              {!refund.customer_confirmed_replacement ? (
-                <div className="mt-2">
-                  <p className="text-gray-600 dark:text-gray-400 mb-2">
-                    Confirm the condition of the replacement product:
-                  </p>
-
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={
-                        confirming
-                      }
-                      onClick={() =>
-                        handleConfirmReplacement(
-                          "ok"
-                        )
-                      }
-                      className="flex-1 bg-green-600 text-white py-1.5 rounded hover:bg-green-700 disabled:opacity-50"
-                    >
-                      Good
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={
-                        confirming
-                      }
-                      onClick={() =>
-                        handleConfirmReplacement(
-                          "damaged"
-                        )
-                      }
-                      className="flex-1 bg-red-600 text-white py-1.5 rounded hover:bg-red-700 disabled:opacity-50"
-                    >
-                      Damaged
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-1 text-green-700 font-medium flex items-center gap-1">
-                  <CheckCircle2 size={12} />
-                  You confirmed receiving the replacement.
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      )}
+          </div>
+        )}
     </div>
   );
 }
