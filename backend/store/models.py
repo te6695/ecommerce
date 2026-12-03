@@ -384,6 +384,14 @@ class Order(models.Model):
     )
     delivery_condition_note = models.TextField(blank=True)
     is_hidden_by_customer = models.BooleanField(default=False)
+    shipped_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shipped_orders",
+        help_text="Shipper who scanned and took the order"
+    )
     @property
     def warranty_active(self):
         if not self.warranty_expires_at:
@@ -447,7 +455,7 @@ class Refund(models.Model):
     REASON_TYPE_CHOICES = [
         ("unfunctional", "Product is unfunctional / does not work"),
         ("wrong_item", "Product ordered is not what was delivered"),
-        ("damaged", "Product arrived damaged"),
+        ("Internal damaged", "Product arrived damaged"),
     ]
     RESOLUTION_CHOICES = [
         ("refund_amount", "Money Refund"),

@@ -505,7 +505,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     delivery_zone_name = serializers.SerializerMethodField()
     items = OrderItemSerializer(many=True, read_only=True)
-
+    shipped_by_name = serializers.CharField(source="shipped_by.full_name", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
 
     # ✅ expose the model property so the frontend can read it
@@ -541,6 +541,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "delivery_longitude",
             "delivery_zone_name",
             "delivery_fee",
+            "shipped_by_name",
         ]
 
     def get_delivery_zone_name(self, obj):

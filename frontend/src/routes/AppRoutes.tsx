@@ -51,7 +51,7 @@ import ManageRefunds from "../pages/order-manager/ManageRefunds";
 import ReviewShipping from "../pages/order-manager/ReviewShipping";
 import ManageChats from "../pages/order-manager/ManageChats";
 import DeliveryZonesPage from "../pages/order-manager/delivery-zones/DeliveryZonesPage"; 
-import ShipperScanner from "../pages/order-manager/ShipperScanner";
+//import ShipperScanner from "../pages/order-manager/ShipperScanner";
 
 // ---- Staff dashboard (permission-driven) ----
 import StaffHome from "../pages/staff/StaffHome";
@@ -151,7 +151,7 @@ export default function AppRoutes() {
             <Route path="shipping/review" element={<ReviewShipping />} />
             
             {/* ADD THIS NEW ROUTE */}
-            <Route path="shipper-scanner" element={<ShipperScanner />} /> 
+            {/* <Route path="shipper-scanner" element={<ShipperScanner />} />  */}
           </Route>
           <Route element={<PermGuard code="manage_refunds" />}>
             <Route path="refunds" element={<ManageRefunds />} />

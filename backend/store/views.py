@@ -3011,7 +3011,7 @@ class StorePackOrderView(APIView):
 # ============================================================
 class ShipperScanOrderView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "manage_orders" # Assuming shippers have order_manager role
+    required_permission = "manage_orders"
 
     def post(self, request):
         order_id = request.data.get("order_id")
@@ -3023,15 +3023,18 @@ class ShipperScanOrderView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
-        if order.status != "processing":
-            return Response({"error": f"Order is {order.status}, not ready for shipping."}, status=400)
+        # Accept both 'paid' (store forgot to pack) and 'processing' (packed)
+        if order.status not in ["paid", "processing"]:
+            return Response({"error": f"Order is already {order.status}."}, status=400)
 
         order.status = "shipped"
-        order.save(update_fields=["status"])
+        order.shipped_by = request.user  # <--- Save the shipper
+        order.save(update_fields=["status", "shipped_by"])
         
         return Response({
             "message": "Order verified and marked as shipped.",
             "order_id": str(order.id),
             "customer_name": order.full_name,
-            "address": order.shipping_address
+            "address": order.shipping_address,
+            "shipper_name": request.user.full_name
         })

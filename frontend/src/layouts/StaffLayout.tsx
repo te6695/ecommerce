@@ -154,13 +154,7 @@ const ALL_ITEMS: Item[] = [
     icon: User,
     group: "Account",
   },
-  {
-    to: "/staff/shipper-scanner",
-    label: "Shipper Scanner",
-    icon: ScanLine,
-    perm: "manage_orders",
-    group: "Orders",
-  },
+ 
   {
     to: "/staff/fulfillment",
     label: "Order Fulfillment",

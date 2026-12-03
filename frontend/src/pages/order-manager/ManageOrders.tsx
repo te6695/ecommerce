@@ -1,12 +1,13 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search, ChevronRight, ShieldCheck, ShieldAlert, RefreshCw, 
-  X, AlertTriangle, MessageSquare, MapPin, Clock, ExternalLink
+  X, AlertTriangle, MessageSquare, MapPin, Clock, Camera, ScanLine, CheckCircle2
 } from "lucide-react";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
+import { Html5Qrcode } from "html5-qrcode";
 import api from "../../api/axios";
 import RefundChat from "../customer/RefundChat";
 
@@ -41,6 +42,7 @@ type Order = {
   refund: Refund | null;
   delivery_latitude: number | null;
   delivery_longitude: number | null;
+  shipped_by_name?: string | null; // NEW
 };
 
 const SECTION_ORDER = ["refund_requested", "pending", "paid", "processing", "shipped", "delivered", "canceled", "refunded"];
@@ -48,7 +50,7 @@ const SECTION_META: Record<string, { label: string }> = {
   refund_requested: { label: "Refund Requested" },
   pending: { label: "Pending Payment" },
   paid: { label: "Paid" },
-  processing: { label: "Processing" },
+  processing: { label: "Packed / Ready" },
   shipped: { label: "In Transit" },
   delivered: { label: "Delivered" },
   canceled: { label: "Canceled" },
@@ -61,7 +63,7 @@ export default function ManageOrders() {
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  const [activeSection, setActiveSection] = useState<string>("refund_requested");
+  const [activeSection, setActiveSection] = useState<string>("paid"); // Default to paid for shippers
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [chatRefundId, setChatRefundId] = useState<number | null>(null);
 
@@ -81,17 +83,14 @@ export default function ManageOrders() {
 
   const search = (e: React.FormEvent) => { e.preventDefault(); load(); };
 
-  // Calculate 24 hours ago
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-  // Group orders, but separate "paid" orders that are older than 24h
   const grouped = useMemo(() => {
     const g: Record<string, Order[]> = {};
     SECTION_ORDER.forEach((s) => (g[s] = []));
     
     orders.forEach((o) => {
       if (o.status === "paid" && o.paid_at && new Date(o.paid_at) < twentyFourHoursAgo) {
-        // It's paid but not shipped after 24 hours. Add to a special "urgent" group.
         if (!g["urgent_shipping"]) g["urgent_shipping"] = [];
         g["urgent_shipping"].push(o);
       } else {
@@ -103,12 +102,12 @@ export default function ManageOrders() {
   }, [orders]);
 
   const visibleOrders = activeSection === "all" ? orders : grouped[activeSection] || [];
-  const activeLabel = activeSection === "all" ? "All orders" : activeSection === "urgent_shipping" ? "Urgent: Paid > 24h ago (Needs Shipping)" : SECTION_META[activeSection]?.label;
+  const activeLabel = activeSection === "all" ? "All orders" : activeSection === "urgent_shipping" ? "Urgent: Paid > 24h ago" : SECTION_META[activeSection]?.label;
 
   return (
     <div className="w-full text-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-2">
-        <h5 className="text-lg font-bold">Customer Orders</h5>
+        <h5 className="text-lg font-bold">Customer Orders (Shipper Hub)</h5>
         <button onClick={load} className="border rounded px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800 dark:border-gray-700 flex items-center justify-center gap-1 transition-colors">
           <RefreshCw size={14} /> Refresh
         </button>
@@ -117,12 +116,7 @@ export default function ManageOrders() {
       <form onSubmit={search} className="mb-4 max-w-md">
         <div className="relative">
           <Search className="absolute left-3 top-2 w-4 h-4 text-gray-400" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search by customer email…"
-            className="w-full border rounded-lg pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-gray-800 dark:border-gray-700 outline-none focus:ring-1 focus:ring-blue-500"
-          />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by customer email…" className="w-full border rounded-lg pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-gray-800 dark:border-gray-700 outline-none focus:ring-1 focus:ring-blue-500" />
         </div>
       </form>
 
@@ -134,13 +128,11 @@ export default function ManageOrders() {
         <p className="text-gray-500 text-sm text-center py-10">No orders found.</p>
       ) : (
         <>
-          {/* Tabs */}
           <div className="flex flex-wrap items-center gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
             <button onClick={() => setActiveSection("all")} className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${activeSection === "all" ? "bg-blue-600 text-white shadow-md" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"}`}>
               All ({orders.length})
             </button>
             
-            {/* Urgent Tab (if there are any) */}
             {grouped["urgent_shipping"]?.length > 0 && (
               <button onClick={() => setActiveSection("urgent_shipping")} className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${activeSection === "urgent_shipping" ? "bg-red-600 text-white shadow-md" : "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30"}`}>
                 <AlertTriangle size={12} /> Overdue Shipping ({grouped["urgent_shipping"].length})
@@ -149,7 +141,7 @@ export default function ManageOrders() {
 
             {SECTION_ORDER.map((sectionKey) => {
               const count = grouped[sectionKey]?.length || 0;
-              if (count === 0 && sectionKey !== "paid") return null; // Hide empty tabs except Paid
+              if (count === 0 && sectionKey !== "paid") return null;
               return (
                 <button key={sectionKey} onClick={() => setActiveSection(sectionKey)} className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${activeSection === sectionKey ? "bg-blue-600 text-white shadow-md" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"}`}>
                   {SECTION_META[sectionKey].label} ({count})
@@ -164,7 +156,6 @@ export default function ManageOrders() {
           </div>
 
           <div className="border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm bg-white dark:bg-gray-900">
-            {/* Table Headers */}
             <div className="hidden xl:grid grid-cols-[30px_90px_1.2fr_1.5fr_100px_100px_90px_100px] items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 text-[10px] uppercase tracking-wider text-gray-500 font-semibold px-2 py-2">
               <div></div>
               <div>Order</div>
@@ -187,15 +178,12 @@ export default function ManageOrders() {
                     <span className="font-medium text-gray-900 dark:text-gray-100">{o.full_name}</span>
                     <span className="xl:hidden text-xs text-gray-500 block">{o.total_amount} ETB · {o.items.length} items</span>
                   </div>
-                  
-                  {/* Location */}
                   <div className="hidden xl:block px-2 py-3 text-xs text-gray-600 dark:text-gray-400 truncate">
                     <span className="inline-flex items-center gap-1 max-w-full bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-md">
                       <MapPin size={12} className="text-blue-500 shrink-0" />
                       <span className="truncate">{o.shipping_address}</span>
                     </span>
                   </div>
-
                   <div className="hidden xl:block px-2 py-3 text-xs text-gray-500">{new Date(o.created_at).toLocaleDateString()}</div>
                   <div className="hidden xl:block px-2 py-3 text-xs">{o.paid_at ? <span className="text-emerald-600 font-medium">{new Date(o.paid_at).toLocaleDateString()}</span> : <span className="text-gray-400">—</span>}</div>
                   <div className="hidden xl:block px-2 py-3 text-right font-mono text-xs">{o.total_amount}</div>
@@ -211,7 +199,13 @@ export default function ManageOrders() {
       )}
 
       {selectedOrder && (
-        <OrderModal order={selectedOrder} onClose={() => setSelectedOrder(null)} onReviewRefund={() => navigate("/staff/refunds")} onOpenChat={(refundId) => setChatRefundId(refundId)} />
+        <OrderModal 
+          order={selectedOrder} 
+          onClose={() => setSelectedOrder(null)} 
+          onReviewRefund={() => navigate("/staff/refunds")} 
+          onOpenChat={(refundId) => setChatRefundId(refundId)}
+          onRefresh={load}
+        />
       )}
 
       {chatRefundId !== null && (
@@ -221,13 +215,91 @@ export default function ManageOrders() {
   );
 }
 
-function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Order; onClose: () => void; onReviewRefund: () => void; onOpenChat: (refundId: number) => void; }) {
+// ---------------------------------------------------------
+// UPDATED MODAL WITH EMBEDDED SCANNER
+// ---------------------------------------------------------
+function OrderModal({ order, onClose, onReviewRefund, onOpenChat, onRefresh }: { 
+  order: Order; 
+  onClose: () => void; 
+  onReviewRefund: () => void; 
+  onOpenChat: (refundId: number) => void;
+  onRefresh: () => void;
+}) {
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanError, setScanError] = useState("");
+  const [scanSuccess, setScanSuccess] = useState(false);
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
-    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
+    return () => { 
+      window.removeEventListener("keydown", onKey); 
+      document.body.style.overflow = ""; 
+      if (scannerRef.current) stopCamera();
+    };
   }, [onClose]);
+
+  const startCamera = () => {
+    setScanError("");
+    setIsScanning(true);
+    
+    // Slight delay to allow React to render <div id="reader">
+    setTimeout(async () => {
+      try {
+        const html5QrCode = new Html5Qrcode("reader");
+        scannerRef.current = html5QrCode;
+
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 200, height: 200 } },
+          (decodedText) => {
+            stopCamera();
+            verifyOrder(decodedText);
+          },
+          () => {} // ignore frame errors
+        );
+      } catch (err: any) {
+        setScanError("Could not access camera. Please allow permissions.");
+        setIsScanning(false);
+      }
+    }, 300);
+  };
+
+  const stopCamera = async () => {
+    if (scannerRef.current) {
+      try {
+        await scannerRef.current.stop();
+        scannerRef.current.clear();
+      } catch (e) {
+        console.error(e);
+      }
+      setIsScanning(false);
+    }
+  };
+
+  const verifyOrder = async (scannedId: string) => {
+    setScanError("");
+    // Strip asterisks if the old barcode is scanned, though QR won't have them
+    const cleanId = scannedId.replace(/\*/g, "").trim();
+
+    if (cleanId !== order.id) {
+      setScanError(`Scanned code does not match this order (#${order.id.slice(0,8)}).`);
+      return;
+    }
+
+    try {
+      await api.post("/store/manage/orders/scan/", { order_id: cleanId });
+      setScanSuccess(true);
+      setTimeout(() => {
+        onRefresh(); // Reload orders list in background
+        onClose();   // Close modal
+      }, 2000); // Let user see success screen for 2 seconds
+    } catch (err: any) {
+      setScanError(err.response?.data?.error || "Failed to verify order.");
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
@@ -246,7 +318,6 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
 
         <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6 text-sm">
           
-          {/* Left Column: Info & Map */}
           <div className="space-y-6">
             <section className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-xl border border-gray-100 dark:border-gray-800">
               <h3 className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-3 flex items-center gap-2"><MapPin size={14}/> Delivery Location</h3>
@@ -254,7 +325,6 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
               <p className="text-xs text-gray-600 dark:text-gray-400 mb-3">{order.phone}</p>
               <p className="text-sm text-gray-800 dark:text-gray-200 font-semibold mb-4 bg-white dark:bg-gray-900 p-2.5 rounded-lg border border-gray-200 dark:border-gray-700">{order.shipping_address}</p>
               
-              {/* Map Display */}
               {order.delivery_latitude && order.delivery_longitude ? (
                 <div className="h-[250px] w-full rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 relative z-0">
                   <MapContainer center={[order.delivery_latitude, order.delivery_longitude]} zoom={15} className="h-full w-full">
@@ -266,7 +336,7 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
                 </div>
               ) : (
                 <div className="h-[100px] bg-gray-100 dark:bg-gray-800 rounded-lg flex items-center justify-center text-xs text-gray-500 border border-dashed border-gray-300 dark:border-gray-700">
-                  No exact map coordinates provided for this order.
+                  No exact map coordinates provided.
                 </div>
               )}
             </section>
@@ -277,11 +347,11 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
                 <p><b className="text-gray-900 dark:text-gray-200">Created:</b> {new Date(order.created_at).toLocaleString()}</p>
                 {order.paid_at && <p><b className="text-emerald-600">Paid:</b> {new Date(order.paid_at).toLocaleString()}</p>}
                 {order.delivered_at && <p><b className="text-blue-600">Delivered:</b> {new Date(order.delivered_at).toLocaleString()}</p>}
+                {order.shipped_by_name && <p><b className="text-indigo-600">Shipped By:</b> {order.shipped_by_name}</p>}
               </div>
             </section>
           </div>
 
-          {/* Right Column: Items & Refunds */}
           <div className="space-y-6">
             <section>
               <h3 className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-2">Items ({order.items.length})</h3>
@@ -301,6 +371,52 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat }: { order: Ord
                 </div>
               </div>
             </section>
+
+            {/* SCANNER SECTION FOR PAID/PROCESSING ORDERS */}
+            {(order.status === "paid" || order.status === "processing") && (
+              <section className="border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/20 rounded-xl p-4 space-y-4 shadow-sm">
+                <div className="flex items-start gap-3">
+                  <ScanLine className="w-6 h-6 text-indigo-600 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-bold text-indigo-900 dark:text-indigo-300">Shipper Verification</h3>
+                    <p className="text-xs text-indigo-700 dark:text-indigo-400 mt-1">I am taking this order. Scan the barcode on the package to confirm pickup.</p>
+                  </div>
+                </div>
+
+                {scanSuccess ? (
+                  <div className="flex flex-col items-center justify-center p-6 bg-white dark:bg-gray-900 rounded-lg border border-green-200 shadow-inner animate-in fade-in zoom-in duration-300">
+                    <CheckCircle2 className="w-12 h-12 text-green-500 mb-2" />
+                    <p className="text-green-700 font-bold text-lg">Order Verified!</p>
+                    <p className="text-xs text-green-600 mt-1">Status updated to Shipped. Closing...</p>
+                  </div>
+                ) : (
+                  <>
+                    {scanError && (
+                      <div className="p-3 bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-2 text-red-700 dark:text-red-400 text-xs">
+                        <AlertTriangle size={16} className="shrink-0" />
+                        <p>{scanError}</p>
+                      </div>
+                    )}
+
+                    {isScanning ? (
+                      <div className="rounded-xl overflow-hidden border-2 border-indigo-500 bg-black relative">
+                        <div id="reader" className="w-full"></div>
+                        <button onClick={stopCamera} className="absolute top-2 right-2 bg-red-600 text-white px-3 py-1 rounded text-xs font-bold shadow-lg z-10">
+                          Cancel Scan
+                        </button>
+                      </div>
+                    ) : (
+                      <button 
+                        onClick={startCamera}
+                        className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-lg font-bold shadow-md transition-colors"
+                      >
+                        <Camera size={20} /> Open Camera to Scan
+                      </button>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
 
             {order.status === "refund_requested" && order.refund && (
               <section className="border border-orange-200 dark:border-orange-900 bg-orange-50 dark:bg-orange-950/20 rounded-xl p-4 space-y-3">
