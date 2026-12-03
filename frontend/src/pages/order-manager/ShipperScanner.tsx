@@ -34,36 +34,40 @@ export default function ShipperScanner() {
   };
 
   // Start Camera Scanner
-  const startCamera = async () => {
+    // Start Camera Scanner
+  const startCamera = () => {
     setError("");
-    setIsScanning(true);
+    setScanResult(null);
+    setIsScanning(true); // This tells React to render <div id="reader">
     
-    try {
-      const html5QrCode = new Html5Qrcode("reader");
-      scannerRef.current = html5QrCode;
+    // Wait a moment for React to actually put the div on the screen
+    setTimeout(async () => {
+      try {
+        const html5QrCode = new Html5Qrcode("reader");
+        scannerRef.current = html5QrCode;
 
-      await html5QrCode.start(
-        { facingMode: "environment" }, // Use back camera on phones
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 },
-        },
-        (decodedText) => {
-          // Success callback
-          stopCamera();
-          verifyOrder(decodedText);
-        },
-        (errorMessage) => {
-          // Ignore scan errors (happens every frame before a code is found)
-        }
-      );
-    }  catch (err: any) {
-  console.error("Camera Error Details:", err); // <-- Add this line
-  setError("Could not access camera. Please check permissions or use HTTPS.");
-  setIsScanning(false);
-}
+        await html5QrCode.start(
+          { facingMode: "environment" }, // Use back camera
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 },
+          },
+          (decodedText) => {
+            // Success! 
+            stopCamera();
+            verifyOrder(decodedText);
+          },
+          (errorMessage) => {
+            // Ignore scan errors (happens every frame before a code is found)
+          }
+        );
+      } catch (err: any) {
+        console.error("Camera Error Details:", err.name, err.message);
+        setError(`Camera error: ${err.message || "Could not access camera"}`);
+        setIsScanning(false);
+      }
+    }, 300); // 300ms is usually enough for React to catch up
   };
-
   const stopCamera = async () => {
     if (scannerRef.current) {
       try {
