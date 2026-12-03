@@ -42,7 +42,7 @@ type Order = {
   refund: Refund | null;
   delivery_latitude: number | null;
   delivery_longitude: number | null;
-  shipped_by_name?: string | null; // NEW
+  shipped_by_name?: string | null;
 };
 
 const SECTION_ORDER = ["refund_requested", "pending", "paid", "processing", "shipped", "delivered", "canceled", "refunded"];
@@ -63,7 +63,7 @@ export default function ManageOrders() {
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  const [activeSection, setActiveSection] = useState<string>("paid"); // Default to paid for shippers
+  const [activeSection, setActiveSection] = useState<string>("paid"); 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [chatRefundId, setChatRefundId] = useState<number | null>(null);
 
@@ -107,7 +107,7 @@ export default function ManageOrders() {
   return (
     <div className="w-full text-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-2">
-        <h5 className="text-lg font-bold">Customer Orders (Shipper Hub)</h5>
+        <h5 className="text-lg font-bold">Customer Orders</h5>
         <button onClick={load} className="border rounded px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800 dark:border-gray-700 flex items-center justify-center gap-1 transition-colors">
           <RefreshCw size={14} /> Refresh
         </button>
@@ -215,9 +215,6 @@ export default function ManageOrders() {
   );
 }
 
-// ---------------------------------------------------------
-// UPDATED MODAL WITH EMBEDDED SCANNER
-// ---------------------------------------------------------
 function OrderModal({ order, onClose, onReviewRefund, onOpenChat, onRefresh }: { 
   order: Order; 
   onClose: () => void; 
@@ -281,7 +278,6 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat, onRefresh }: {
 
   const verifyOrder = async (scannedId: string) => {
     setScanError("");
-    // Strip asterisks if the old barcode is scanned, though QR won't have them
     const cleanId = scannedId.replace(/\*/g, "").trim();
 
     if (cleanId !== order.id) {
@@ -295,7 +291,7 @@ function OrderModal({ order, onClose, onReviewRefund, onOpenChat, onRefresh }: {
       setTimeout(() => {
         onRefresh(); // Reload orders list in background
         onClose();   // Close modal
-      }, 2000); // Let user see success screen for 2 seconds
+      }, 2000); 
     } catch (err: any) {
       setScanError(err.response?.data?.error || "Failed to verify order.");
     }

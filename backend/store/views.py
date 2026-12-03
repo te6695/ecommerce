@@ -3023,12 +3023,12 @@ class ShipperScanOrderView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
-        # Accept both 'paid' (store forgot to pack) and 'processing' (packed)
+        # ✅ Accept BOTH 'paid' and 'processing'
         if order.status not in ["paid", "processing"]:
             return Response({"error": f"Order is already {order.status}."}, status=400)
 
         order.status = "shipped"
-        order.shipped_by = request.user  # <--- Save the shipper
+        order.shipped_by = request.user  # Saves the shipper's info
         order.save(update_fields=["status", "shipped_by"])
         
         return Response({
