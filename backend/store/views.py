@@ -1184,6 +1184,7 @@ class OrderDetailView(APIView):
             "delivered",
             "refunded",
             "canceled",
+            "pending"
         ]
 
         if order.status not in hideable_statuses:
@@ -3038,3 +3039,74 @@ class ShipperScanOrderView(APIView):
             "address": order.shipping_address,
             "shipper_name": request.user.full_name
         })
+# ============================================================
+# CUSTOMER: VERIFY PACKAGE BEFORE RECEIVING
+# ============================================================
+class CustomerVerifyDeliveryScanView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        order_id = request.data.get("order_id")
+        scanned_code = request.data.get("scanned_code")
+
+        if not order_id:
+            return Response(
+                {"error": "Order ID is required."},
+                status=400
+            )
+
+        if not scanned_code:
+            return Response(
+                {"error": "No package code scanned."},
+                status=400
+            )
+
+        try:
+            order = Order.objects.get(pk=order_id)
+        except Order.DoesNotExist:
+            return Response(
+                {"error": "Invalid order."},
+                status=404
+            )
+
+        # ----------------------------------------------------
+        # CUSTOMER MUST OWN THIS ORDER
+        # ----------------------------------------------------
+        if order.customer != request.user:
+            return Response(
+                {"error": "You are not allowed to verify this order."},
+                status=403
+            )
+
+        # ----------------------------------------------------
+        # SCANNED PACKAGE CODE MUST MATCH THIS ORDER
+        # ----------------------------------------------------
+        if str(scanned_code).strip().lower() != str(order.id).strip().lower():
+            return Response(
+                {"error": "This package does not belong to this order."},
+                status=400
+            )
+
+        # ----------------------------------------------------
+        # ONLY SHIPPED ORDERS CAN BE RECEIVED
+        # ----------------------------------------------------
+        if order.status != "shipped":
+            return Response(
+                {
+                    "error": (
+                        f"Order cannot be received because its current "
+                        f"status is '{order.status}'."
+                    )
+                },
+                status=400
+            )
+
+        return Response(
+            {
+                "message": "Package verified successfully.",
+                "verified": True,
+                "order_id": str(order.id),
+                "status": order.status,
+            },
+            status=200
+        )

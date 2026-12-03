@@ -92,11 +92,10 @@ const DELETABLE_STATUSES = [
   "delivered",
   "refunded",
   "canceled",
+  "pending",
 ];
 
-const SCANNABLE_STATUSES = [
-  "paid",
-  "processing",
+const SCANNABLE_STATUSES = [  
   "shipped",
 ];
 
