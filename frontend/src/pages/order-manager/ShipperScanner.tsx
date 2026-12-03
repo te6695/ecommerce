@@ -57,10 +57,11 @@ export default function ShipperScanner() {
           // Ignore scan errors (happens every frame before a code is found)
         }
       );
-    } catch (err) {
-      setError("Could not access camera. Please check permissions.");
-      setIsScanning(false);
-    }
+    }  catch (err: any) {
+  console.error("Camera Error Details:", err); // <-- Add this line
+  setError("Could not access camera. Please check permissions or use HTTPS.");
+  setIsScanning(false);
+}
   };
 
   const stopCamera = async () => {
