@@ -40,7 +40,7 @@ export default function ManageFulfillment() {
   const [scanTarget, setScanTarget] = useState<{
     order: OrderLite;
     endpoint: string;
-    action: "pickup" | "receive" | "replace";
+    action: "pickup" | "receive" | "replace" | "shipper_pickup";
     title: string;
     successMessage: string;
   } | null>(null);
@@ -73,7 +73,6 @@ export default function ManageFulfillment() {
     loadOrders();
   }, []);
 
-  // ── Mark paid order as packed (existing flow) ──
   const markAsPacked = async (id: string) => {
     try {
       await api.post(`/store/manage/orders/${id}/pack/`);
@@ -83,7 +82,6 @@ export default function ManageFulfillment() {
     }
   };
 
-  // ── Hide shipped order (existing flow) ──
   const hideOrder = (id: string) => {
     if (
       !window.confirm(
@@ -96,7 +94,6 @@ export default function ManageFulfillment() {
     setOrders((prev) => prev.filter((o) => o.id !== id));
   };
 
-  // ── Print slip (handles normal + replacement) ──
   const printSlip = (order: OrderLite) => {
     const printWindow = window.open("", "", "width=800,height=900");
     if (!printWindow) return;
@@ -178,7 +175,6 @@ export default function ManageFulfillment() {
     }, 500);
   };
 
-  // ── Determine which set of orders appears under each tab ──
   const displayedOrders = orders.filter((o) => {
     if (activeTab === "queue") {
       return o.status === "paid" || o.status === "processing";
@@ -191,11 +187,9 @@ export default function ManageFulfillment() {
         o.status === "returning_to_store" || o.status === "returned_to_store"
       );
     }
-    // shipped (both normal + replacement delivery in progress)
     return o.status === "shipped";
   });
 
-  // ── Counts for tab badges ──
   const counts = {
     queue: orders.filter((o) => o.status === "paid" || o.status === "processing").length,
     approved: orders.filter((o) => o.status === "refund_approved").length,
@@ -371,35 +365,32 @@ export default function ManageFulfillment() {
                       </button>
                     )}
 
-                    {/* Received at store — dispatch replacement via SCAN */}
-                    {order.status === "returned_to_store" && isReplacement && (
-                      <button
-                        onClick={() =>
-                          setScanTarget({
-                            order,
-                            endpoint: "/store/manage/orders/refund-scan/",
-                            action: "replace",
-                            title: "Dispatch Replacement",
-                            successMessage:
-                              "Replacement dispatched. Shipper will deliver.",
-                          })
-                        }
-                        className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm font-medium"
-                      >
-                        <ArrowLeftRight size={16} />
-                        Scan to Dispatch Replacement
-                      </button>
-                    )}
-
-                    {/* Received at store — money refund: mark paid */}
-                    {order.status === "returned_to_store" && isMoney && (
-                      <button
-                        onClick={() => setPayTarget(order)}
-                        className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
-                      >
-                        <Send size={16} />
-                        Send Money Refund
-                      </button>
+                    {/* Returned to store — mark ready for shipper OR scan to dispatch immediately */}
+                    {order.status === "returned_to_store" && (
+                      <>
+                        <button
+                          onClick={() => markAsPacked(order.id)}
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
+                        >
+                          <PackageCheck size={16} />
+                          Mark Ready (Packed)
+                        </button>
+                        <button
+                          onClick={() =>
+                            setScanTarget({
+                              order,
+                              endpoint: "/store/manage/orders/scan/",
+                              action: "pickup",
+                              title: "Scan to Dispatch",
+                              successMessage: "Item dispatched. Status updated to Shipped.",
+                            })
+                          }
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium"
+                        >
+                          <ScanLine size={16} />
+                          Scan to Pickup
+                        </button>
+                      </>
                     )}
 
                     {/* Shipped — hide button */}
@@ -477,7 +468,7 @@ function ScanActionModal({
 }: {
   orderId: string;
   endpoint: string;
-  action: "pickup" | "receive" | "replace";
+  action: "pickup" | "receive" | "replace" | "shipper_pickup";
   title: string;
   successMessage: string;
   onClose: () => void;
