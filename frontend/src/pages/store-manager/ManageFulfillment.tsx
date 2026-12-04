@@ -315,17 +315,16 @@ export default function ManageFulfillment() {
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-                    {/* Print slip — available for everything except already-received returns */}
-                    {order.status !== "returned_to_store" &&
-                      order.status !== "returning_to_store" && (
-                        <button
-                          onClick={() => printSlip(order)}
-                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg text-sm font-medium"
-                        >
-                          <Printer size={16} />
-                          Print Slip
-                        </button>
-                      )}
+                    {/* Print slip — visible everywhere except currently on the way to store */}
+                    {order.status !== "returning_to_store" && (
+                      <button
+                        onClick={() => printSlip(order)}
+                        className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg text-sm font-medium"
+                      >
+                        <Printer size={16} />
+                        Print Slip
+                      </button>
+                    )}
 
                     {/* Packing Queue Actions */}
                     {order.status === "paid" && (
@@ -465,7 +464,7 @@ export default function ManageFulfillment() {
 }
 
 // ============================================================================
-// SCANNER MODAL — reusable for receive / dispatch / pickup
+// SCANNER MODAL
 // ============================================================================
 function ScanActionModal({
   orderId,
@@ -671,7 +670,7 @@ function ScanActionModal({
 }
 
 // ============================================================================
-// MARK PAID MODAL — money refund
+// MARK PAID MODAL
 // ============================================================================
 function MarkPaidModal({
   order,

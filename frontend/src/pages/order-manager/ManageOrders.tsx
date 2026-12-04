@@ -23,7 +23,6 @@ L.Icon.Default.mergeOptions({
     "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
 });
 
-// ── NEW ── widened Refund type with the fields the flow now uses
 type OrderItem = {
   id: string;
   product_name: string;
@@ -41,7 +40,6 @@ type Refund = {
   amount: string;
   has_chat: boolean;
   chat_status: string | null;
-  // NEW
   return_pickup_verified: boolean;
   store_received: boolean;
   replacement_dispatched: boolean;
@@ -75,7 +73,6 @@ type Order = {
   shipped_by_name?: string | null;
 };
 
-// ── NEW: include the new statuses in the section tabs
 const SECTION_ORDER = [
   "refund_requested",
   "refund_approved",
@@ -165,8 +162,8 @@ export default function ManageOrders() {
     activeSection === "all"
       ? "All orders"
       : activeSection === "urgent_shipping"
-      ? "Urgent: Paid > 24h ago"
-      : SECTION_META[activeSection]?.label;
+        ? "Urgent: Paid > 24h ago"
+        : SECTION_META[activeSection]?.label;
 
   return (
     <div className="w-full text-sm">
@@ -207,11 +204,10 @@ export default function ManageOrders() {
           <div className="flex flex-wrap items-center gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
             <button
               onClick={() => setActiveSection("all")}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
-                activeSection === "all"
-                  ? "bg-blue-600 text-white shadow-md"
-                  : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
-              }`}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${activeSection === "all"
+                ? "bg-blue-600 text-white shadow-md"
+                : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
+                }`}
             >
               All ({orders.length})
             </button>
@@ -219,11 +215,10 @@ export default function ManageOrders() {
             {grouped["urgent_shipping"]?.length > 0 && (
               <button
                 onClick={() => setActiveSection("urgent_shipping")}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${
-                  activeSection === "urgent_shipping"
-                    ? "bg-red-600 text-white shadow-md"
-                    : "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30"
-                }`}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${activeSection === "urgent_shipping"
+                  ? "bg-red-600 text-white shadow-md"
+                  : "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30"
+                  }`}
               >
                 <AlertTriangle size={12} /> Overdue Shipping (
                 {grouped["urgent_shipping"].length})
@@ -237,11 +232,10 @@ export default function ManageOrders() {
                 <button
                   key={sectionKey}
                   onClick={() => setActiveSection(sectionKey)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
-                    activeSection === sectionKey
-                      ? "bg-blue-600 text-white shadow-md"
-                      : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
-                  }`}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${activeSection === sectionKey
+                    ? "bg-blue-600 text-white shadow-md"
+                    : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
+                    }`}
                 >
                   {SECTION_META[sectionKey].label} ({count})
                 </button>
@@ -377,7 +371,6 @@ function OrderModal({
     };
   }, [onClose]);
 
-  // ── NEW ── derive which scan action to expose
   const refund = order.refund;
   const isReplacement = refund?.resolution_type === "replacement";
 
@@ -512,7 +505,6 @@ function OrderModal({
               </div>
             </section>
 
-            
             {/* =============================================================
                 SCANNER — SHIPPER PICKUPS (Normal & Returns)
                ============================================================= */}
@@ -530,47 +522,12 @@ function OrderModal({
                 }
                 accent={order.status === "refund_approved" ? "orange" : "indigo"}
                 orderId={order.id}
-                // Both normal and return pickups use the same endpoint now!
                 endpoint="/store/manage/orders/scan/"
                 successMessage={
                   order.status === "refund_approved"
                     ? "Return picked up. Deliver to store."
                     : "Order verified. Status updated to Shipped."
                 }
-                onRefresh={onRefresh}
-                onClose={onClose}
-              />
-            )}
-
-            {/* =============================================================
-                SCANNER — REFUND PICKUP FROM CUSTOMER
-               ============================================================= */}
-            {order.status === "refund_approved" && (
-              <ScanSection
-                title="Pick Up Return From Customer"
-                subtitle="Scan the package QR to confirm the returned item has been collected."
-                accent="orange"
-                orderId={order.id}
-                endpoint="/store/manage/orders/refund-scan/"
-                action="pickup"
-                successMessage="Return picked up. Deliver to store."
-                onRefresh={onRefresh}
-                onClose={onClose}
-              />
-            )}
-
-            {/* =============================================================
-                SCANNER — STORE RECEIVES RETURN
-               ============================================================= */}
-            {order.status === "returning_to_store" && (
-              <ScanSection
-                title="Receive Returned Item"
-                subtitle="Scan the package QR to confirm it arrived at the store."
-                accent="orange"
-                orderId={order.id}
-                endpoint="/store/manage/orders/refund-scan/"
-                action="receive"
-                successMessage="Item received at store."
                 onRefresh={onRefresh}
                 onClose={onClose}
               />
@@ -584,7 +541,7 @@ function OrderModal({
                 {isReplacement ? (
                   <ScanSection
                     title="Dispatch Replacement"
-                    subtitle="Pack the replacement, print the slip (same order QR), then scan to dispatch."
+                    subtitle="Pack the replacement, print the slip, then scan to dispatch."
                     accent="purple"
                     orderId={order.id}
                     endpoint="/store/manage/orders/refund-scan/"
@@ -629,11 +586,10 @@ function OrderModal({
                   {refund.has_chat && (
                     <button
                       onClick={() => onOpenChat(refund.id)}
-                      className={`flex-1 text-xs px-3 py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                        refund.chat_status === "queued"
-                          ? "bg-amber-500 text-white hover:bg-amber-600"
-                          : "bg-blue-600 text-white hover:bg-blue-700"
-                      }`}
+                      className={`flex-1 text-xs px-3 py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-colors ${refund.chat_status === "queued"
+                        ? "bg-amber-500 text-white hover:bg-amber-600"
+                        : "bg-blue-600 text-white hover:bg-blue-700"
+                        }`}
                     >
                       <MessageSquare size={14} />{" "}
                       {refund.chat_status === "queued"
@@ -655,19 +611,19 @@ function OrderModal({
                 REFUND PROGRESS BANNER
                ============================================================= */}
             {refund && ["approved", "paid"].includes(refund.status) && (
-  <section className="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 rounded-xl p-3 text-xs space-y-1">
-    <p className="font-bold text-blue-800 dark:text-blue-300">
-      Refund Progress
-    </p>
-    <Step done={refund.return_pickup_verified} label="Picked up from customer" />
-    <Step done={refund.store_received} label="Received at store" />
-    {isReplacement ? (
-      <Step done={refund.replacement_dispatched} label="Replacement dispatched" />
-    ) : (
-      <Step done={refund.status === "paid"} label="Money sent" />
-    )}
-  </section>
-)}
+              <section className="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 rounded-xl p-3 text-xs space-y-1">
+                <p className="font-bold text-blue-800 dark:text-blue-300">
+                  Refund Progress
+                </p>
+                <Step done={refund.return_pickup_verified} label="Picked up from customer" />
+                <Step done={refund.store_received} label="Received at store" />
+                {isReplacement ? (
+                  <Step done={refund.replacement_dispatched} label="Replacement dispatched" />
+                ) : (
+                  <Step done={refund.status === "paid"} label="Money sent" />
+                )}
+              </section>
+            )}
             {refund && refund.status === "paid" && isReplacement && (
               <section className="border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl p-3 text-xs">
                 <p className="font-bold text-emerald-800 dark:text-emerald-300">
@@ -699,11 +655,10 @@ function OrderModal({
 
             {order.confirmed_by_customer && !["refund_requested", "refund_approved", "returning_to_store", "returned_to_store"].includes(order.status) && (
               <section
-                className={`p-4 rounded-xl border ${
-                  order.delivery_condition === "ok"
-                    ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-900 text-emerald-800"
-                    : "bg-amber-50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-900 text-amber-800"
-                }`}
+                className={`p-4 rounded-xl border ${order.delivery_condition === "ok"
+                  ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-900 text-emerald-800"
+                  : "bg-amber-50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-900 text-amber-800"
+                  }`}
               >
                 <p className="text-sm font-bold flex items-center gap-1.5">
                   {order.delivery_condition === "ok" ? (
@@ -785,7 +740,7 @@ function ScanSection({
   useEffect(() => {
     return () => {
       if (scannerRef.current) {
-        scannerRef.current.stop().catch(() => {});
+        scannerRef.current.stop().catch(() => { });
         scannerRef.current = null;
       }
     };
@@ -807,7 +762,7 @@ function ScanSection({
             stopCamera();
             verifyOrder(decodedText);
           },
-          () => {}
+          () => { }
         );
       } catch {
         setScanError("Could not access camera. Please allow permissions.");
@@ -1048,9 +1003,8 @@ function StatusPill({ status, label }: { status: string; label: string }) {
   };
   return (
     <span
-      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider ${
-        colors[status] || "bg-gray-100 text-gray-800"
-      }`}
+      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider ${colors[status] || "bg-gray-100 text-gray-800"
+        }`}
     >
       {label}
     </span>
