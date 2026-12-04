@@ -566,20 +566,46 @@ class RefundSerializer(serializers.ModelSerializer):
     has_chat = serializers.SerializerMethodField()
     chat_status = serializers.SerializerMethodField()
 
+    # Proxied from the linked Order model
+    return_pickup_verified = serializers.SerializerMethodField()
+    store_received = serializers.SerializerMethodField()
+    replacement_dispatched = serializers.SerializerMethodField()
+
     class Meta:
         model = Refund
         fields = [
-            "id", "status", "reason", "reason_type", "resolution_type",
-            "reason_type_display", "amount", "review_note", "proof_image",
-            "created_at", "has_chat", "chat_status",
-            "payment_reference", "payment_proof", "customer_confirmed",
-            "replacement_tracking_no", "replacement_condition",
+            # identity
+            "id",
+            "order_id",              # ← was missing
+            "user_email",            # ← was missing
+            # core
+            "status",
+            "reason",
+            "reason_type",
+            "reason_type_display",
+            "resolution_type",
+            "resolution_type_display",  # ← was missing
+            "amount",
+            "review_note",
+            "proof_image",
+            "created_at",
+            # chat
+            "has_chat",
+            "chat_status",
+            # money refund
+            "payment_reference",
+            "payment_proof",
+            "customer_confirmed",
+            # replacement
+            "replacement_tracking_no",
+            "replacement_condition",
             "customer_confirmed_replacement",
-            # NEW:
-            "return_pickup_verified", "return_pickup_verified_at",
-            "store_received", "store_received_at",
-            "replacement_dispatched", "replacement_dispatched_at",
+            # progress proxies
+            "return_pickup_verified",
+            "store_received",
+            "replacement_dispatched",
         ]
+
     def validate_reason_type(self, value):
         if value not in self.ALLOWED_REASON_TYPES:
             raise serializers.ValidationError(
@@ -593,6 +619,21 @@ class RefundSerializer(serializers.ModelSerializer):
     def get_chat_status(self, obj):
         return obj.chat.status if hasattr(obj, "chat") else None
 
+    def get_return_pickup_verified(self, obj):
+        return obj.order.status in (
+            "returning_to_store", "returned_to_store", "shipped", "delivered"
+        )
+
+    def get_store_received(self, obj):
+        return obj.order.status in (
+            "returned_to_store", "shipped", "delivered"
+        )
+
+    def get_replacement_dispatched(self, obj):
+        return (
+            obj.resolution_type == "replacement"
+            and obj.order.status in ("shipped", "delivered")
+        )
 # ============================================================
 # CHAT
 # ============================================================

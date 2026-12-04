@@ -1221,7 +1221,7 @@ class OrderRefundRequestView(APIView):
         FormParser,
         JSONParser,
     ]
-
+    @transaction.atomic
     def post(self, request, pk):
         try:
             order = request.user.orders.get(pk=pk)
