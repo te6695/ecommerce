@@ -334,7 +334,7 @@ export default function MyOrdersPage() {
   // ----------------------------------------------------------
   const submitRefund = async (e: FormEvent) => {
     e.preventDefault();
-    if (!refundOrder) return;
+    if (!refundOrder || refundLoading) return;
     if (!refundReasonType) {
       setRefundErr(t("common.please_select_reason"));
       return;

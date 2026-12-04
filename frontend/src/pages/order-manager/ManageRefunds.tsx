@@ -9,6 +9,8 @@ import {
   Truck,
   Clock,
   CheckCircle2,
+  Inbox,
+  AlertCircle,
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "../customer/RefundChat";
@@ -32,6 +34,12 @@ type Refund = {
   payment_proof: string | null;
   customer_confirmed: boolean;
   replacement_tracking_no: string;
+  
+  // NEW FIELDS for the scan flow
+  return_pickup_verified: boolean;
+  store_received: boolean;
+  replacement_dispatched: boolean;
+  customer_confirmed_replacement: boolean;
 };
 
 export default function ManageRefunds() {
@@ -170,150 +178,189 @@ export default function ManageRefunds() {
         </p>
       ) : (
         <div className="space-y-2">
-          {visibleRefunds.map((r) => (
-            <div
-              key={r.id}
-              className="relative border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900"
-            >
-              <button
-                onClick={() => closeCard(r.id)}
-                className="absolute top-2 right-2 p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-                title="Close this card from view"
+          {visibleRefunds.map((r) => {
+            // Can only pay or dispatch if the store has received the item
+            const canFulfill = r.store_received;
+
+            return (
+              <div
+                key={r.id}
+                className="relative border border-gray-200 dark:border-gray-800 rounded-lg p-3 bg-white dark:bg-gray-900"
               >
-                <X className="w-4 h-4" />
-              </button>
-
-              <div className="flex items-start justify-between mb-2 pr-8">
-                <div className="flex items-start gap-2 min-w-0">
-                  <ReceiptText className="w-4 h-4 text-gray-400 mt-0.5 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="font-medium text-sm">
-                      Order #{r.order_id.slice(0, 8)}
-                    </p>
-                    <p className="text-[11px] text-gray-500 truncate">
-                      {r.user_email} · {new Date(r.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-bold text-sm">{r.amount} ETB</p>
-                  <p className="text-[10px] text-gray-500 uppercase">{r.status}</p>
-                </div>
-              </div>
-
-              <div className="mb-2 flex items-center gap-2">
-                <span
-                  className={
-                    "inline-flex text-[11px] px-2 py-0.5 rounded font-medium " +
-                    (r.reason_type === "unfunctional" || r.reason_type === "damaged"
-                      ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
-                      : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
-                  }
+                <button
+                  onClick={() => closeCard(r.id)}
+                  className="absolute top-2 right-2 p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                  title="Close this card from view"
                 >
-                  {r.reason_type_display}
-                </span>
-                <span className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
-                  Wants: {r.resolution_type === "replacement" ? "Replacement" : "Money"}
-                </span>
-              </div>
+                  <X className="w-4 h-4" />
+                </button>
 
-              <p className="text-xs mb-2 whitespace-pre-wrap">
-                <b>Customer reason:</b> {r.reason}
-              </p>
-
-              <div className="mb-2">
-                <p className="text-[11px] text-gray-500 mb-1">Customer proof:</p>
-                {r.proof_image ? (
-                  <a href={r.proof_image} target="_blank" rel="noopener noreferrer" className="inline-block">
-                    <img
-                      src={r.proof_image}
-                      alt="Refund proof"
-                      className="w-28 h-28 object-cover rounded border border-gray-200 dark:border-gray-700 hover:opacity-80 transition-opacity"
-                    />
-                  </a>
-                ) : (
-                  <div className="w-28 h-28 flex items-center justify-center rounded border border-dashed border-gray-300 dark:border-gray-700 text-gray-400">
-                    <ImageOff className="w-6 h-6" />
+                <div className="flex items-start justify-between mb-2 pr-8">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ReceiptText className="w-4 h-4 text-gray-400 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm">
+                        Order #{r.order_id.slice(0, 8)}
+                      </p>
+                      <p className="text-[11px] text-gray-500 truncate">
+                        {r.user_email} · {new Date(r.created_at).toLocaleString()}
+                      </p>
+                    </div>
                   </div>
-                )}
-              </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-bold text-sm">{r.amount} ETB</p>
+                    <p className="text-[10px] text-gray-500 uppercase">{r.status}</p>
+                  </div>
+                </div>
 
-              {r.review_note && (
-                <p className="text-[11px] text-gray-500 italic mb-2">
-                  Note: {r.review_note}
-                </p>
-              )}
-
-              <div className="flex gap-2 flex-wrap mt-3">
-                {r.has_chat && (
-                  <button
-                    onClick={() => setOpenRefundId(r.id)}
+                <div className="mb-2 flex items-center gap-2">
+                  <span
                     className={
-                      "text-xs px-2.5 py-1 rounded flex items-center gap-1 font-medium " +
-                      (r.chat_status === "queued"
-                        ? "bg-amber-600 text-white hover:bg-amber-700"
-                        : r.chat_status === "closed"
-                          ? "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300"
-                          : "bg-blue-600 text-white hover:bg-blue-700")
+                      "inline-flex text-[11px] px-2 py-0.5 rounded font-medium " +
+                      (r.reason_type === "unfunctional" || r.reason_type === "damaged"
+                        ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
+                        : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
                     }
                   >
-                    <MessageSquare className="w-3 h-3" />
-                    {r.chat_status === "queued" ? "Claim chat" : r.chat_status === "closed" ? "View closed chat" : "Open chat"}
-                  </button>
+                    {r.reason_type_display}
+                  </span>
+                  <span className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
+                    Wants: {r.resolution_type === "replacement" ? "Replacement" : "Money"}
+                  </span>
+                </div>
+
+                <p className="text-xs mb-2 whitespace-pre-wrap">
+                  <b>Customer reason:</b> {r.reason}
+                </p>
+
+                <div className="mb-2">
+                  <p className="text-[11px] text-gray-500 mb-1">Customer proof:</p>
+                  {r.proof_image ? (
+                    <a href={r.proof_image} target="_blank" rel="noopener noreferrer" className="inline-block">
+                      <img
+                        src={r.proof_image}
+                        alt="Refund proof"
+                        className="w-28 h-28 object-cover rounded border border-gray-200 dark:border-gray-700 hover:opacity-80 transition-opacity"
+                      />
+                    </a>
+                  ) : (
+                    <div className="w-28 h-28 flex items-center justify-center rounded border border-dashed border-gray-300 dark:border-gray-700 text-gray-400">
+                      <ImageOff className="w-6 h-6" />
+                    </div>
+                  )}
+                </div>
+
+                {r.review_note && (
+                  <p className="text-[11px] text-gray-500 italic mb-2">
+                    Note: {r.review_note}
+                  </p>
                 )}
 
-                {r.status === "requested" && (
-                  <>
-                    <button
-                      disabled={busy === r.id}
-                      onClick={() => review(r.id, "approve")}
-                      className="text-xs px-2.5 py-1 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
-                    >
-                      <Check className="w-3 h-3" /> Approve
-                    </button>
-                    <button
-                      disabled={busy === r.id}
-                      onClick={() => review(r.id, "reject")}
-                      className="text-xs px-2.5 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
-                    >
-                      <X className="w-3 h-3" /> Reject
-                    </button>
-                  </>
-                )}
-
-                {r.status === "approved" && r.resolution_type === "refund_amount" && (
-                  <button
-                    disabled={busy === r.id}
-                    onClick={() => setPaymentModalId(r.id)}
-                    className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
-                  >
-                    <DollarSign className="w-3 h-3" /> Upload Payment Proof
-                  </button>
-                )}
-
-                {r.status === "approved" && r.resolution_type === "replacement" && (
-                  <button
-                    disabled={busy === r.id}
-                    onClick={() => handleDispatchReplacement(r.id)}
-                    className="text-xs px-2.5 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1"
-                  >
-                    <Truck className="w-3 h-3" /> Dispatch Replacement
-                  </button>
-                )}
-                
-                {/* MANAGER VIEW: See if customer confirmed */}
-                {r.status === "paid" && r.resolution_type === "refund_amount" && (
-                  <div className="mt-2 text-xs font-medium w-full">
-                    {r.customer_confirmed ? (
-                       <p className="text-green-600 flex items-center gap-1"><CheckCircle2 size={14}/> Customer confirmed receiving money.</p>
-                    ) : (
-                       <p className="text-amber-600 flex items-center gap-1"><Clock size={14}/> Waiting for customer to confirm receipt.</p>
-                    )}
+                {/* PROGRESS TRACKER FOR APPROVED REFUNDS */}
+                {r.status === "approved" && (
+                  <div className="mb-3 mt-3 p-2 bg-blue-50 dark:bg-blue-950/20 rounded border border-blue-100 dark:border-blue-900 text-[11px]">
+                    <p className="font-semibold text-blue-800 dark:text-blue-300 mb-1">Refund Progress</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      <span className={r.return_pickup_verified ? "text-emerald-600" : "text-gray-500"}>
+                        {r.return_pickup_verified ? "✓" : "○"} Picked up by shipper
+                      </span>
+                      <span className={r.store_received ? "text-emerald-600" : "text-gray-500"}>
+                        {r.store_received ? "✓" : "○"} Received at store
+                      </span>
+                      {r.resolution_type === "replacement" && (
+                        <span className={r.replacement_dispatched ? "text-emerald-600" : "text-gray-500"}>
+                          {r.replacement_dispatched ? "✓" : "○"} Replacement dispatched
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
+
+                <div className="flex gap-2 flex-wrap mt-3">
+                  {r.has_chat && (
+                    <button
+                      onClick={() => setOpenRefundId(r.id)}
+                      className={
+                        "text-xs px-2.5 py-1 rounded flex items-center gap-1 font-medium " +
+                        (r.chat_status === "queued"
+                          ? "bg-amber-600 text-white hover:bg-amber-700"
+                          : r.chat_status === "closed"
+                            ? "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300"
+                            : "bg-blue-600 text-white hover:bg-blue-700")
+                      }
+                    >
+                      <MessageSquare className="w-3 h-3" />
+                      {r.chat_status === "queued" ? "Claim chat" : r.chat_status === "closed" ? "View closed chat" : "Open chat"}
+                    </button>
+                  )}
+
+                  {r.status === "requested" && (
+                    <>
+                      <button
+                        disabled={busy === r.id}
+                        onClick={() => review(r.id, "approve")}
+                        className="text-xs px-2.5 py-1 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <Check className="w-3 h-3" /> Approve
+                      </button>
+                      <button
+                        disabled={busy === r.id}
+                        onClick={() => review(r.id, "reject")}
+                        className="text-xs px-2.5 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <X className="w-3 h-3" /> Reject
+                      </button>
+                    </>
+                  )}
+
+                  {r.status === "approved" && r.resolution_type === "refund_amount" && (
+                    <button
+                      disabled={busy === r.id || !canFulfill}
+                      onClick={() => setPaymentModalId(r.id)}
+                      title={!canFulfill ? "You must scan the returned item at the store first." : ""}
+                      className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <DollarSign className="w-3 h-3" /> 
+                      {canFulfill ? "Upload Payment Proof" : "Awaiting Return"}
+                    </button>
+                  )}
+
+                  {r.status === "approved" && r.resolution_type === "replacement" && (
+                    <button
+                      disabled={busy === r.id || !canFulfill}
+                      onClick={() => handleDispatchReplacement(r.id)}
+                      title={!canFulfill ? "You must scan the returned item at the store first." : ""}
+                      className="text-xs px-2.5 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <Truck className="w-3 h-3" /> 
+                      {canFulfill ? "Dispatch Replacement" : "Awaiting Return"}
+                    </button>
+                  )}
+                  
+                  {/* MANAGER VIEW: See if customer confirmed */}
+                  {r.status === "paid" && r.resolution_type === "refund_amount" && (
+                    <div className="mt-2 text-xs font-medium w-full">
+                      {r.customer_confirmed ? (
+                        <p className="text-green-600 flex items-center gap-1"><CheckCircle2 size={14}/> Customer confirmed receiving money.</p>
+                      ) : (
+                        <p className="text-amber-600 flex items-center gap-1"><Clock size={14}/> Waiting for customer to confirm receipt.</p>
+                      )}
+                    </div>
+                  )}
+
+                  {r.status === "paid" && r.resolution_type === "replacement" && (
+                    <div className="mt-2 text-xs font-medium w-full">
+                      {r.customer_confirmed_replacement ? (
+                        <p className="text-green-600 flex items-center gap-1"><CheckCircle2 size={14}/> Customer confirmed receiving replacement.</p>
+                      ) : (
+                        <p className="text-amber-600 flex items-center gap-1"><Clock size={14}/> Waiting for customer to scan and confirm receipt.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
