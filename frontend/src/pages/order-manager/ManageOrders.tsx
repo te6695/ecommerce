@@ -512,17 +512,31 @@ function OrderModal({
               </div>
             </section>
 
+            
             {/* =============================================================
-                SCANNER — NEW ORDER FULFILLMENT
+                SCANNER — SHIPPER PICKUPS (Normal & Returns)
                ============================================================= */}
-            {(order.status === "paid" || order.status === "processing") && (
+            {["paid", "processing", "refund_approved"].includes(order.status) && (
               <ScanSection
-                title="Shipper Verification"
-                subtitle="Scan the barcode on the package to confirm pickup."
-                accent="indigo"
+                title={
+                  order.status === "refund_approved"
+                    ? "Pick Up Return From Customer"
+                    : "Shipper Verification"
+                }
+                subtitle={
+                  order.status === "refund_approved"
+                    ? "Scan the package QR to confirm the returned item has been collected."
+                    : "Scan the barcode on the package to confirm pickup."
+                }
+                accent={order.status === "refund_approved" ? "orange" : "indigo"}
                 orderId={order.id}
+                // Both normal and return pickups use the same endpoint now!
                 endpoint="/store/manage/orders/scan/"
-                successMessage="Order verified. Status updated to Shipped."
+                successMessage={
+                  order.status === "refund_approved"
+                    ? "Return picked up. Deliver to store."
+                    : "Order verified. Status updated to Shipped."
+                }
                 onRefresh={onRefresh}
                 onClose={onClose}
               />

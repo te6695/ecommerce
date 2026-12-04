@@ -621,7 +621,9 @@ export default function MyOrdersPage() {
                     )}
 
                   {/* WARRANTY */}
-                  {o.confirmed_by_customer && o.warranty_expires_at && (
+                  {o.confirmed_by_customer && 
+ o.warranty_expires_at && 
+ !["refund_requested", "refund_approved", "returning_to_store", "returned_to_store"].includes(o.status) && (
                     <Notice
                       color={o.warranty_active ? "emerald" : "gray"}
                       icon={

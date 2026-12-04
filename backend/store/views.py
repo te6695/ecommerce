@@ -3037,12 +3037,38 @@ class ShipperScanOrderView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
+        # ------------------------------------------------------
+        # CASE 1: SHIPPER IS PICKING UP A RETURN FROM CUSTOMER
+        # ------------------------------------------------------
+        if order.status == "refund_approved":
+            refund = order.refunds.filter(status="approved").first()
+            if not refund:
+                return Response({"error": "No approved refund found for this order."}, status=400)
+
+            order.status = "returning_to_store"
+            order.return_pickup_scanned_at = timezone.now()
+            order.shipped_by = request.user
+            order.save(update_fields=["status", "return_pickup_scanned_at", "shipped_by"])
+
+            refund.return_pickup_verified = True
+            refund.return_pickup_verified_at = timezone.now()
+            refund.save(update_fields=["return_pickup_verified", "return_pickup_verified_at"])
+
+            return Response({
+                "message": "Return item collected from customer. Deliver to store.",
+                "order_id": str(order.id),
+                "status": order.status,
+            })
+
+        # ------------------------------------------------------
+        # CASE 2: SHIPPER IS PICKING UP A NORMAL OR REPLACEMENT ORDER
+        # ------------------------------------------------------
         if order.status not in ["paid", "processing"]:
             return Response({"error": f"Order is already {order.status}."}, status=400)
 
         order.status = "shipped"
         
-        # ✅ Check if this is a replacement to save the right shipper field
+        # Check if this is a replacement to save the right shipper field
         is_replacement = order.refunds.filter(resolution_type="replacement", status="approved").exists()
         update_fields = ["status"]
 
