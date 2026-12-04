@@ -3006,19 +3006,34 @@ class DashboardStatsView(APIView):
 # ============================================================
 class StorePackOrderView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "manage_inventory" # Or "manage_orders" if you prefer
+    required_permission = "manage_inventory"
 
     def post(self, request, pk):
         order = get_object_or_404(Order, pk=pk)
         
-        if order.status != "paid":
-            return Response({"error": "Only paid orders can be packed."}, status=400)
+        # ✅ Allow packing if it's a normal paid order OR a received return
+        if order.status not in ["paid", "returned_to_store"]:
+            return Response(
+                {"error": f"Order is currently {order.status}. Only paid or received returns can be packed."}, 
+                status=400
+            )
+
+        # If it's a return, verify it's actually a replacement before packing
+        if order.status == "returned_to_store":
+            refund = order.refunds.filter(status="approved").first()
+            if not refund or refund.resolution_type != "replacement":
+                return Response(
+                    {"error": "This return does not require a replacement."}, 
+                    status=400
+                )
 
         order.status = "processing"
-        order.save(update_fields=["status"])
+        order.save(update_fields=["status", "updated_at"])
         
-        return Response({"message": "Order marked as packed and ready for shipper.", "status": order.status})
-
+        return Response({
+            "message": "Order marked as packed and ready for shipper.", 
+            "status": order.status
+        })
 
 # ============================================================
 # FULFILLMENT: SHIPPER SCANNER
