@@ -3037,13 +3037,23 @@ class ShipperScanOrderView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
-        # ✅ Accept BOTH 'paid' and 'processing'
         if order.status not in ["paid", "processing"]:
             return Response({"error": f"Order is already {order.status}."}, status=400)
 
         order.status = "shipped"
-        order.shipped_by = request.user  # Saves the shipper's info
-        order.save(update_fields=["status", "shipped_by"])
+        
+        # ✅ Check if this is a replacement to save the right shipper field
+        is_replacement = order.refunds.filter(resolution_type="replacement", status="approved").exists()
+        update_fields = ["status"]
+
+        if is_replacement:
+            order.replacement_shipped_by = request.user
+            update_fields.append("replacement_shipped_by")
+        else:
+            order.shipped_by = request.user
+            update_fields.append("shipped_by")
+
+        order.save(update_fields=update_fields)
         
         return Response({
             "message": "Order verified and marked as shipped.",
@@ -3058,204 +3068,128 @@ class CustomerVerifyDeliveryScanView(APIView):
     def post(self, request):
         order_id = request.data.get("order_id")
         scanned_code = request.data.get("scanned_code")
+        condition = request.data.get("condition", "ok")
 
-        if not order_id:
-            return Response(
-                {"error": "Order ID is required."},
-                status=400,
-            )
-
-        if not scanned_code:
-            return Response(
-                {"error": "No package code scanned."},
-                status=400,
-            )
+        if not order_id or not scanned_code:
+            return Response({"error": "Order ID and scanned code are required."}, status=400)
 
         try:
-            order = Order.objects.get(pk=order_id)
+            order = Order.objects.get(pk=order_id, user=request.user)
         except (Order.DoesNotExist, ValueError):
-            return Response(
-                {"error": "Invalid order."},
-                status=404,
-            )
+            return Response({"error": "Invalid order."}, status=404)
 
-        # Correct field from your Order model: user
-        if order.user_id != request.user.id:
-            return Response(
-                {"error": "You are not allowed to verify this order."},
-                status=403,
-            )
-
-        # QR code printed by fulfillment contains order.id
         if str(scanned_code).strip().lower() != str(order.id).lower():
-            return Response(
-                {"error": "This package does not belong to this order."},
-                status=400,
-            )
+            return Response({"error": "This package does not belong to this order."}, status=400)
 
         if order.status != "shipped":
-            return Response(
-                {
-                    "error": (
-                        f"Order cannot be received. "
-                        f"Current status: {order.status}."
-                    )
-                },
-                status=400,
-            )
+            return Response({"error": f"Order cannot be received. Current status: {order.status}."}, status=400)
 
         if order.confirmed_by_customer:
-            return Response(
-                {"error": "This order has already been confirmed."},
-                status=400,
-            )
+            return Response({"error": "This order has already been confirmed."}, status=400)
 
-        
-        return Response(
-            {
-                "message": "Package verified successfully.",
-                "verified": True,
-                "order_id": str(order.id),
-                "status": order.status,
-                "is_replacement": order.refunds.filter(
-                    resolution_type="replacement",
-                    status="approved",
-                ).exists(),
-            },
-            status=200,
-        )
+        # ✅ NEW: Actually mutate the database to complete the flow
+        now = timezone.now()
+        order.status = "delivered"
+        order.delivered_at = now
+        order.confirmed_by_customer = True
+        order.delivery_condition = condition
+        order.warranty_expires_at = now + timedelta(hours=order.warranty_hours)
+        order.save(update_fields=[
+            "status", "delivered_at", "confirmed_by_customer", 
+            "delivery_condition", "warranty_expires_at"
+        ])
+
+        # ✅ NEW: If this was a replacement, mark the refund as paid/completed
+        refund = order.refunds.filter(resolution_type="replacement", status="approved").first()
+        if refund:
+            refund.status = "paid"
+            refund.customer_confirmed_replacement = True
+            refund.customer_confirmed_replacement_at = now
+            refund.replacement_condition = condition
+            refund.save(update_fields=[
+                "status", "customer_confirmed_replacement", 
+                "customer_confirmed_replacement_at", "replacement_condition"
+            ])
+
+        return Response({
+            "message": "Package verified successfully.",
+            "verified": True,
+            "order_id": str(order.id),
+            "status": order.status,
+            "is_replacement": bool(refund),
+        }, status=200)
 class RefundScanProcessView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_orders"
 
     def post(self, request):
         order_id = request.data.get("order_id")
-        action = request.data.get("action")  # "pickup", "receive", or "replace"
+        action = request.data.get("action")
         scanned_code = request.data.get("scanned_code", "").strip()
 
         if not order_id or not action:
-            return Response(
-                {"error": "Missing order ID or action."},
-                status=400,
-            )
+            return Response({"error": "Missing order ID or action."}, status=400)
 
         try:
             order = Order.objects.get(pk=order_id)
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
-        # ------------------------------------------------------
-        # QR VERIFICATION (same QR the customer/package carried)
-        # ------------------------------------------------------
         if scanned_code and scanned_code.lower() != str(order.id).lower():
-            return Response(
-                {"error": "This package does not belong to this order."},
-                status=400,
-            )
+            return Response({"error": "This package does not belong to this order."}, status=400)
 
         # 1. SHIPPER PICKS UP FROM CUSTOMER
         if action == "pickup":
             if order.status != "refund_approved":
-                return Response(
-                    {"error": "Order is not approved for pickup yet."},
-                    status=400,
-                )
-
+                return Response({"error": "Order is not approved for pickup yet."}, status=400)
             refund = order.refunds.filter(status="approved").first()
             if not refund:
-                return Response(
-                    {"error": "No approved refund found for this order."},
-                    status=400,
-                )
-
+                return Response({"error": "No approved refund found."}, status=400)
+                
             order.status = "returning_to_store"
             order.return_pickup_scanned_at = timezone.now()
             order.shipped_by = request.user
-            order.save(
-                update_fields=[
-                    "status",
-                    "return_pickup_scanned_at",
-                    "shipped_by",
-                ]
-            )
-
+            order.save(update_fields=["status", "return_pickup_scanned_at", "shipped_by"])
+            
             refund.return_pickup_verified = True
             refund.return_pickup_verified_at = timezone.now()
-            refund.save(
-                update_fields=[
-                    "return_pickup_verified",
-                    "return_pickup_verified_at",
-                ]
-            )
-
-            return Response(
-                {"message": "Item picked up from customer. Returning to store."}
-            )
+            refund.save(update_fields=["return_pickup_verified", "return_pickup_verified_at"])
+            return Response({"message": "Item picked up from customer. Returning to store."})
 
         # 2. STORE MANAGER RECEIVES ITEM
         elif action == "receive":
             if order.status != "returning_to_store":
-                return Response(
-                    {"error": "Order is not in transit to store."},
-                    status=400,
-                )
-
+                return Response({"error": "Order is not in transit to store."}, status=400)
             refund = order.refunds.filter(status="approved").first()
             if not refund:
-                return Response(
-                    {"error": "No approved refund found for this order."},
-                    status=400,
-                )
+                return Response({"error": "No approved refund found."}, status=400)
 
             order.status = "returned_to_store"
             order.return_received_at = timezone.now()
             order.save(update_fields=["status", "return_received_at"])
-
+            
             refund.store_received = True
             refund.store_received_at = timezone.now()
             refund.save(update_fields=["store_received", "store_received_at"])
-
             return Response({"message": "Store received the returned item."})
 
-        # 3. STORE MANAGER DISPATCHES REPLACEMENT
+        # 3. STORE MANAGER PACKS REPLACEMENT
         elif action == "replace":
             if order.status != "returned_to_store":
-                return Response(
-                    {"error": "Item must be received at store first."},
-                    status=400,
-                )
-
+                return Response({"error": "Item must be received at store first."}, status=400)
             refund = order.refunds.filter(status="approved").first()
             if not refund or refund.resolution_type != "replacement":
-                return Response(
-                    {"error": "This is a money refund, not a replacement."},
-                    status=400,
-                )
+                return Response({"error": "This is a money refund, not a replacement."}, status=400)
 
-            # Advance to shipped so the customer's replacement-delivery
-            # scanner flow (CustomerVerifyDeliveryScanView) can proceed.
-            order.status = "shipped"
+            # ✅ SET TO 'processing' SO THE SHIPPER CAN SCAN IT
+            order.status = "processing"
             order.replacement_dispatched_at = timezone.now()
-            order.save(
-                update_fields=["status", "replacement_dispatched_at"]
-            )
+            order.save(update_fields=["status", "replacement_dispatched_at"])
 
             refund.replacement_dispatched = True
             refund.replacement_dispatched_at = timezone.now()
-            refund.save(
-                update_fields=[
-                    "replacement_dispatched",
-                    "replacement_dispatched_at",
-                ]
-            )
+            refund.save(update_fields=["replacement_dispatched", "replacement_dispatched_at"])
 
-            return Response(
-                {
-                    "message": (
-                        "Replacement dispatched. Shipper will deliver the "
-                        "replacement; customer must scan to confirm."
-                    )
-                }
-            )
+            return Response({"message": "Replacement packed. Ready for shipper to scan."})
 
         return Response({"error": "Invalid action."}, status=400)

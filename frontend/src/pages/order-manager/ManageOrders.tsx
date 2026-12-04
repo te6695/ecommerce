@@ -683,7 +683,7 @@ function OrderModal({
               </section>
             )}
 
-            {order.confirmed_by_customer && (
+            {order.confirmed_by_customer && !["refund_requested", "refund_approved", "returning_to_store", "returned_to_store"].includes(order.status) && (
               <section
                 className={`p-4 rounded-xl border ${
                   order.delivery_condition === "ok"
