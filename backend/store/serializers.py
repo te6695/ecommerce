@@ -569,21 +569,17 @@ class RefundSerializer(serializers.ModelSerializer):
     class Meta:
         model = Refund
         fields = [
-            "id", "order_id", "user_email", "reason",
-            "reason_type", "reason_type_display", "resolution_type", "resolution_type_display", "amount",
-            "status", "review_note", "proof_image", "created_at",
-            "has_chat", "chat_status", 
-            # Money Refund
-            "payment_reference", "payment_proof", "customer_confirmed", "customer_confirmed_at",
-            # Replacement
-            "replacement_tracking_no", "replacement_dispatched_at", "replacement_condition", "customer_confirmed_replacement", "customer_confirmed_replacement_at"
+            "id", "status", "reason", "reason_type", "resolution_type",
+            "reason_type_display", "amount", "review_note", "proof_image",
+            "created_at", "has_chat", "chat_status",
+            "payment_reference", "payment_proof", "customer_confirmed",
+            "replacement_tracking_no", "replacement_condition",
+            "customer_confirmed_replacement",
+            # NEW:
+            "return_pickup_verified", "return_pickup_verified_at",
+            "store_received", "store_received_at",
+            "replacement_dispatched", "replacement_dispatched_at",
         ]
-        read_only_fields = [
-            "status", "review_note", "created_at", "has_chat", "chat_status",
-            "payment_reference", "payment_proof", "customer_confirmed", "customer_confirmed_at",
-            "replacement_tracking_no", "replacement_dispatched_at", "replacement_condition", "customer_confirmed_replacement", "customer_confirmed_replacement_at"
-        ]
-
     def validate_reason_type(self, value):
         if value not in self.ALLOWED_REASON_TYPES:
             raise serializers.ValidationError(

@@ -1622,81 +1622,136 @@ class AdminRefundReviewView(APIView):
                 status=400,
             )
 
-        with transaction.atomic():
+        # ------------------------------------------------------
+        # SEQUENCE ENFORCEMENT
+        # Money refund and replacement dispatch both require
+        # the item to have been physically received at the store
+        # (verified via QR scan by store manager).
+        # ------------------------------------------------------
+        if action in ("paid", "dispatch_replacement"):
+            if not refund.store_received:
+                return Response(
+                    {
+                        "error": (
+                            "The returned item must be received at the "
+                            "store (scan verified) before processing this "
+                            "step."
+                        )
+                    },
+                    status=400,
+                )
 
+        with transaction.atomic():
+            order = refund.order
+
+            # --------------------------------------------------
+            # 1. APPROVE REFUND
+            # --------------------------------------------------
             if action == "approve":
                 refund.status = "approved"
+                order.status = "refund_approved"
+                order.save(update_fields=["status"])
 
+            # --------------------------------------------------
+            # 2. REJECT REFUND
+            # --------------------------------------------------
             elif action == "reject":
                 refund.status = "rejected"
+                order.status = "delivered"
+                order.save(update_fields=["status"])
 
-                Order.objects.filter(
-                    pk=refund.order_id
-                ).update(status="delivered")
-
+            # --------------------------------------------------
+            # 3. MONEY REFUND PAID
+            # --------------------------------------------------
             elif action == "paid":
+                if refund.resolution_type != "refund_amount":
+                    return Response(
+                        {"error": "This is not a money refund."},
+                        status=400,
+                    )
+
                 refund.status = "paid"
                 refund.payment_reference = request.data.get(
-                    "payment_reference",
-                    "",
+                    "payment_reference", ""
                 )
-                refund.payment_proof = request.FILES.get(
-                    "payment_proof"
-                )
+                refund.payment_proof = request.FILES.get("payment_proof")
 
-                Order.objects.filter(
-                    pk=refund.order_id
-                ).update(status="refunded")
+                order.status = "refunded"
+                order.save(update_fields=["status"])
 
+            # --------------------------------------------------
+            # 4. DISPATCH REPLACEMENT
+            # --------------------------------------------------
             elif action == "dispatch_replacement":
+                if refund.resolution_type != "replacement":
+                    return Response(
+                        {"error": "This is not a replacement refund."},
+                        status=400,
+                    )
+
+                # Only allow dispatch once the item is at the store
+                # AND the store has received it (enforced above).
                 refund.status = "paid"
                 refund.replacement_tracking_no = request.data.get(
-                    "tracking_no",
-                    "",
+                    "tracking_no", ""
                 )
                 refund.replacement_dispatched_at = timezone.now()
+                refund.replacement_dispatched = True
 
-                Order.objects.filter(
-                    pk=refund.order_id
-                ).update(status="refunded")
+                order.status = "shipped"
+                order.replacement_dispatched_at = timezone.now()
+                order.save(
+                    update_fields=[
+                        "status",
+                        "replacement_dispatched_at",
+                    ]
+                )
+
+                # --------------------------------------------------
+                # DECREMENT STOCK FOR THE SHIPPED REPLACEMENT
+                # (Money refunds restore stock; replacements ship
+                #  a *new* unit out, so we decrement here.)
+                # --------------------------------------------------
+                order_items = Order.objects.prefetch_related(
+                    "items__image", "items__product"
+                ).get(pk=refund.order_id)
+
+                for item in order_items.items.all():
+                    if item.image:
+                        item.image.stock = max(
+                            0, item.image.stock - item.quantity
+                        )
+                        item.image.save(update_fields=["stock"])
+                    else:
+                        inv = getattr(item.product, "inventory", None)
+                        if inv:
+                            inv.stock = max(0, inv.stock - item.quantity)
+                            inv.save(update_fields=["stock"])
 
             refund.review_note = note
             refund.reviewed_by = request.user
             refund.reviewed_at = timezone.now()
-
             refund.save()
 
             # --------------------------------------------------
-            # RESTORE STOCK WHEN REFUND / REPLACEMENT IS FINAL
+            # STOCK RESTORATION (MONEY REFUND ONLY)
             # --------------------------------------------------
-            if action in ("paid", "dispatch_replacement"):
-                order = (
-                    Order.objects
-                    .prefetch_related("items__image", "items__product")
-                    .get(pk=refund.order_id)
-                )
-
-                for item in order.items.all():
+            if action == "paid" and refund.resolution_type == "refund_amount":
+                order_items = Order.objects.prefetch_related(
+                    "items__image", "items__product"
+                ).get(pk=refund.order_id)
+                for item in order_items.items.all():
                     if item.image:
                         item.image.stock += item.quantity
-                        item.image.save(
-                            update_fields=["stock"]
-                        )
+                        item.image.save(update_fields=["stock"])
                     else:
-                        inv = getattr(
-                            item.product,
-                            "inventory",
-                            None,
-                        )
-
+                        inv = getattr(item.product, "inventory", None)
                         if inv:
                             inv.stock += item.quantity
-                            inv.save(
-                                update_fields=["stock"]
-                            )
+                            inv.save(update_fields=["stock"])
 
             # --------------------------------------------------
-            # CUSTOMER NOTIFICATION
+            # CUSTOMER NOTIFICATIONS (unchanged content)
             # --------------------------------------------------
             from accounts.models import Notification
 
@@ -1706,13 +1761,10 @@ class AdminRefundReviewView(APIView):
                     notification_type="refund",
                     title="Refund Approved",
                     message=(
-                        f"Your refund request for order "
-                        f"#{refund.order_id} has been approved."
-                        + (
-                            f" Manager note: {note}"
-                            if note
-                            else ""
-                        )
+                        f"Your refund request for order #{refund.order_id} "
+                        f"has been approved. Please have the item ready for "
+                        f"the shipper to pick up."
+                        + (f" Manager note: {note}" if note else "")
                     ),
                     link=f"/refunds/{refund.id}",
                     metadata={
@@ -1721,9 +1773,7 @@ class AdminRefundReviewView(APIView):
                         "order_id": str(refund.order_id),
                         "manager_id": str(request.user.id),
                     },
-                    dedupe_key=(
-                        f"refund-approved-{refund.id}"
-                    ),
+                    dedupe_key=f"refund-approved-{refund.id}",
                 )
 
             elif action == "reject":
@@ -1732,13 +1782,9 @@ class AdminRefundReviewView(APIView):
                     notification_type="refund",
                     title="Refund Rejected",
                     message=(
-                        f"Your refund request for order "
-                        f"#{refund.order_id} was rejected."
-                        + (
-                            f" Reason: {note}"
-                            if note
-                            else ""
-                        )
+                        f"Your refund request for order #{refund.order_id} "
+                        f"was rejected."
+                        + (f" Reason: {note}" if note else "")
                     ),
                     link=f"/refunds/{refund.id}",
                     metadata={
@@ -1748,22 +1794,16 @@ class AdminRefundReviewView(APIView):
                         "manager_id": str(request.user.id),
                         "reason": note,
                     },
-                    dedupe_key=(
-                        f"refund-rejected-{refund.id}"
-                    ),
+                    dedupe_key=f"refund-rejected-{refund.id}",
                 )
 
             elif action == "paid":
-                payment_reference = (
-                    refund.payment_reference or ""
-                )
-
+                payment_reference = refund.payment_reference or ""
                 proof_message = (
                     " Payment proof has been submitted."
                     if refund.payment_proof
                     else ""
                 )
-
                 reference_message = (
                     f" Payment reference: {payment_reference}."
                     if payment_reference
@@ -1775,15 +1815,10 @@ class AdminRefundReviewView(APIView):
                     notification_type="refund",
                     title="Refund Completed",
                     message=(
-                        f"Your refund for order "
-                        f"#{refund.order_id} has been completed."
-                        f"{proof_message}"
-                        f"{reference_message}"
-                        + (
-                            f" Manager note: {note}"
-                            if note
-                            else ""
-                        )
+                        f"Your refund for order #{refund.order_id} "
+                        f"has been completed."
+                        f"{proof_message}{reference_message}"
+                        + (f" Manager note: {note}" if note else "")
                     ),
                     link=f"/refunds/{refund.id}",
                     metadata={
@@ -1792,37 +1827,27 @@ class AdminRefundReviewView(APIView):
                         "order_id": str(refund.order_id),
                         "manager_id": str(request.user.id),
                         "payment_reference": payment_reference,
-                        "has_payment_proof": bool(
-                            refund.payment_proof
-                        ),
+                        "has_payment_proof": bool(refund.payment_proof),
                     },
-                    dedupe_key=(
-                        f"refund-paid-{refund.id}"
-                    ),
+                    dedupe_key=f"refund-paid-{refund.id}",
                 )
 
             elif action == "dispatch_replacement":
-                tracking_no = (
-                    refund.replacement_tracking_no or ""
-                )
+                tracking_no = refund.replacement_tracking_no or ""
 
                 Notification.objects.create(
                     user=refund.user,
                     notification_type="refund",
                     title="Replacement Dispatched",
                     message=(
-                        f"Your replacement for order "
-                        f"#{refund.order_id} has been dispatched."
+                        f"Your replacement for order #{refund.order_id} "
+                        f"has been dispatched."
                         + (
                             f" Tracking number: {tracking_no}."
                             if tracking_no
                             else ""
                         )
-                        + (
-                            f" Manager note: {note}"
-                            if note
-                            else ""
-                        )
+                        + (f" Manager note: {note}" if note else "")
                     ),
                     link=f"/refunds/{refund.id}",
                     metadata={
@@ -1832,14 +1857,10 @@ class AdminRefundReviewView(APIView):
                         "manager_id": str(request.user.id),
                         "tracking_number": tracking_no,
                     },
-                    dedupe_key=(
-                        f"replacement-dispatched-{refund.id}"
-                    ),
+                    dedupe_key=f"replacement-dispatched-{refund.id}",
                 )
 
-        return Response(
-            RefundSerializer(refund).data
-        )
+        return Response(RefundSerializer(refund).data)
 class AdminShippingReviewView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "review_shipping"
@@ -2658,32 +2679,32 @@ class CustomerConfirmRefundView(APIView):
                 user=request.user,
             )
         except Refund.DoesNotExist:
-            return Response(
-                {"error": "Refund not found."},
-                status=404,
-            )
-
-        if refund.status != "paid":
-            return Response(
-                {
-                    "error": (
-                        "Manager has not completed the refund "
-                        "process yet."
-                    )
-                },
-                status=400,
-            )
+            return Response({"error": "Refund not found."}, status=404)
 
         action = request.data.get("action")
+
+        if action not in ("confirm_refund", "confirm_replacement"):
+            return Response({"error": "Invalid action."}, status=400)
 
         # ======================================================
         # CUSTOMER CONFIRMED MONEY REFUND
         # ======================================================
         if action == "confirm_refund":
-
             if refund.resolution_type != "refund_amount":
                 return Response(
                     {"error": "This is not a money refund."},
+                    status=400,
+                )
+
+            # Money refund requires the manager to have marked it paid
+            if refund.status != "paid":
+                return Response(
+                    {
+                        "error": (
+                            "Manager has not completed the refund "
+                            "process yet."
+                        )
+                    },
                     status=400,
                 )
 
@@ -2695,7 +2716,6 @@ class CustomerConfirmRefundView(APIView):
 
             refund.customer_confirmed = True
             refund.customer_confirmed_at = timezone.now()
-
             refund.save(
                 update_fields=[
                     "customer_confirmed",
@@ -2703,9 +2723,6 @@ class CustomerConfirmRefundView(APIView):
                 ]
             )
 
-            # --------------------------------------------------
-            # NOTIFY THE MANAGER WHO HANDLED THIS REFUND
-            # --------------------------------------------------
             from accounts.models import Notification
 
             if refund.reviewed_by:
@@ -2725,34 +2742,19 @@ class CustomerConfirmRefundView(APIView):
                         "order_id": str(refund.order_id),
                         "customer_id": str(request.user.id),
                     },
-                    dedupe_key=(
-                        f"customer-confirmed-refund-{refund.id}"
-                    ),
+                    dedupe_key=f"customer-confirmed-refund-{refund.id}",
                 )
-
-            # --------------------------------------------------
-            # FALLBACK:
-            # IF THERE IS NO REVIEWED MANAGER, NOTIFY STAFF
-            # WITH REFUND PERMISSION.
-            # --------------------------------------------------
             else:
                 User = request.user.__class__
-
-                managers = User.objects.filter(
-                    is_active=True,
-                ).exclude(
-                    id=request.user.id,
+                managers = User.objects.filter(is_active=True).exclude(
+                    id=request.user.id
                 )
-
                 for manager in managers:
                     try:
-                        if not manager.has_perm_code(
-                            "manage_refunds"
-                        ):
+                        if not manager.has_perm_code("manage_refunds"):
                             continue
                     except Exception:
                         continue
-
                     Notification.objects.create(
                         user=manager,
                         notification_type="refund",
@@ -2777,16 +2779,13 @@ class CustomerConfirmRefundView(APIView):
 
         # ======================================================
         # CUSTOMER CONFIRMED REPLACEMENT
+        # (This action is what marks the refund paid, so it
+        #  must NOT require refund.status == "paid" up front.)
         # ======================================================
         elif action == "confirm_replacement":
-
             if refund.resolution_type != "replacement":
                 return Response(
-                    {
-                        "error": (
-                            "This is not a replacement request."
-                        )
-                    },
+                    {"error": "This is not a replacement request."},
                     status=400,
                 )
 
@@ -2796,39 +2795,64 @@ class CustomerConfirmRefundView(APIView):
                     status=400,
                 )
 
-            condition = request.data.get(
-                "condition",
-                "ok",
-            )
-
-            if condition not in [
-                "ok",
-                "damaged",
-            ]:
+            # Require prior scan verification: the frontend must
+            # have called CustomerVerifyDeliveryScanView, and the
+            # store must have dispatched the replacement.
+            order = refund.order
+            if (
+                order.status != "shipped"
+                or not refund.replacement_dispatched
+            ):
                 return Response(
                     {
                         "error": (
-                            "Condition must be 'ok' or 'damaged'."
+                            "Replacement is not ready for confirmation. "
+                            "Scan the package first."
                         )
                     },
                     status=400,
                 )
 
+            condition = request.data.get("condition", "ok")
+            if condition not in ["ok", "damaged"]:
+                return Response(
+                    {"error": "Condition must be 'ok' or 'damaged'."},
+                    status=400,
+                )
+
+            now = timezone.now()
+
+            refund.status = "paid"
             refund.customer_confirmed_replacement = True
-            refund.customer_confirmed_replacement_at = timezone.now()
+            refund.customer_confirmed_replacement_at = now
             refund.replacement_condition = condition
+            refund.save(update_fields=[
+                "status",
+                "customer_confirmed_replacement",
+                "customer_confirmed_replacement_at",
+                "replacement_condition",
+            ])
 
-            refund.save(
-                update_fields=[
-                    "customer_confirmed_replacement",
-                    "customer_confirmed_replacement_at",
-                    "replacement_condition",
-                ]
+            # Complete the order
+            order.status = "delivered"
+            order.delivered_at = now
+            order.confirmed_by_customer = True
+            order.delivery_condition = condition
+            order.replacement_delivered_at = now
+            order.replacement_shipped_by = order.shipped_by
+            order.warranty_expires_at = now + timedelta(
+                hours=order.warranty_hours
             )
+            order.save(update_fields=[
+                "status",
+                "delivered_at",
+                "confirmed_by_customer",
+                "delivery_condition",
+                "replacement_delivered_at",
+                "replacement_shipped_by",
+                "warranty_expires_at",
+            ])
 
-            # --------------------------------------------------
-            # NOTIFY ASSIGNED MANAGER
-            # --------------------------------------------------
             from accounts.models import Notification
 
             if refund.reviewed_by:
@@ -2851,22 +2875,11 @@ class CustomerConfirmRefundView(APIView):
                         "condition": condition,
                     },
                     dedupe_key=(
-                        f"customer-confirmed-replacement-"
-                        f"{refund.id}"
+                        f"customer-confirmed-replacement-{refund.id}"
                     ),
                 )
 
-        else:
-            return Response(
-                {"error": "Invalid action."},
-                status=400,
-            )
-
-        return Response(
-            {
-                "message": "Confirmation saved successfully."
-            }
-        )
+        return Response({"message": "Confirmation saved successfully."})
 class ManagerChatUnreadCountView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_refunds"
@@ -3049,13 +3062,13 @@ class CustomerVerifyDeliveryScanView(APIView):
         if not order_id:
             return Response(
                 {"error": "Order ID is required."},
-                status=400
+                status=400,
             )
 
         if not scanned_code:
             return Response(
                 {"error": "No package code scanned."},
-                status=400
+                status=400,
             )
 
         try:
@@ -3063,21 +3076,21 @@ class CustomerVerifyDeliveryScanView(APIView):
         except (Order.DoesNotExist, ValueError):
             return Response(
                 {"error": "Invalid order."},
-                status=404
+                status=404,
             )
 
         # Correct field from your Order model: user
         if order.user_id != request.user.id:
             return Response(
                 {"error": "You are not allowed to verify this order."},
-                status=403
+                status=403,
             )
 
         # QR code printed by fulfillment contains order.id
         if str(scanned_code).strip().lower() != str(order.id).lower():
             return Response(
                 {"error": "This package does not belong to this order."},
-                status=400
+                status=400,
             )
 
         if order.status != "shipped":
@@ -3088,18 +3101,161 @@ class CustomerVerifyDeliveryScanView(APIView):
                         f"Current status: {order.status}."
                     )
                 },
-                status=400
+                status=400,
             )
 
         if order.confirmed_by_customer:
             return Response(
                 {"error": "This order has already been confirmed."},
-                status=400
+                status=400,
             )
 
-        return Response({
-            "message": "Package verified successfully.",
-            "verified": True,
-            "order_id": str(order.id),
-            "status": order.status,
-        }, status=200)
+        
+        return Response(
+            {
+                "message": "Package verified successfully.",
+                "verified": True,
+                "order_id": str(order.id),
+                "status": order.status,
+                "is_replacement": order.refunds.filter(
+                    resolution_type="replacement",
+                    status="approved",
+                ).exists(),
+            },
+            status=200,
+        )
+class RefundScanProcessView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_orders"
+
+    def post(self, request):
+        order_id = request.data.get("order_id")
+        action = request.data.get("action")  # "pickup", "receive", or "replace"
+        scanned_code = request.data.get("scanned_code", "").strip()
+
+        if not order_id or not action:
+            return Response(
+                {"error": "Missing order ID or action."},
+                status=400,
+            )
+
+        try:
+            order = Order.objects.get(pk=order_id)
+        except Order.DoesNotExist:
+            return Response({"error": "Invalid Order ID."}, status=404)
+
+        # ------------------------------------------------------
+        # QR VERIFICATION (same QR the customer/package carried)
+        # ------------------------------------------------------
+        if scanned_code and scanned_code.lower() != str(order.id).lower():
+            return Response(
+                {"error": "This package does not belong to this order."},
+                status=400,
+            )
+
+        # 1. SHIPPER PICKS UP FROM CUSTOMER
+        if action == "pickup":
+            if order.status != "refund_approved":
+                return Response(
+                    {"error": "Order is not approved for pickup yet."},
+                    status=400,
+                )
+
+            refund = order.refunds.filter(status="approved").first()
+            if not refund:
+                return Response(
+                    {"error": "No approved refund found for this order."},
+                    status=400,
+                )
+
+            order.status = "returning_to_store"
+            order.return_pickup_scanned_at = timezone.now()
+            order.shipped_by = request.user
+            order.save(
+                update_fields=[
+                    "status",
+                    "return_pickup_scanned_at",
+                    "shipped_by",
+                ]
+            )
+
+            refund.return_pickup_verified = True
+            refund.return_pickup_verified_at = timezone.now()
+            refund.save(
+                update_fields=[
+                    "return_pickup_verified",
+                    "return_pickup_verified_at",
+                ]
+            )
+
+            return Response(
+                {"message": "Item picked up from customer. Returning to store."}
+            )
+
+        # 2. STORE MANAGER RECEIVES ITEM
+        elif action == "receive":
+            if order.status != "returning_to_store":
+                return Response(
+                    {"error": "Order is not in transit to store."},
+                    status=400,
+                )
+
+            refund = order.refunds.filter(status="approved").first()
+            if not refund:
+                return Response(
+                    {"error": "No approved refund found for this order."},
+                    status=400,
+                )
+
+            order.status = "returned_to_store"
+            order.return_received_at = timezone.now()
+            order.save(update_fields=["status", "return_received_at"])
+
+            refund.store_received = True
+            refund.store_received_at = timezone.now()
+            refund.save(update_fields=["store_received", "store_received_at"])
+
+            return Response({"message": "Store received the returned item."})
+
+        # 3. STORE MANAGER DISPATCHES REPLACEMENT
+        elif action == "replace":
+            if order.status != "returned_to_store":
+                return Response(
+                    {"error": "Item must be received at store first."},
+                    status=400,
+                )
+
+            refund = order.refunds.filter(status="approved").first()
+            if not refund or refund.resolution_type != "replacement":
+                return Response(
+                    {"error": "This is a money refund, not a replacement."},
+                    status=400,
+                )
+
+            # Advance to shipped so the customer's replacement-delivery
+            # scanner flow (CustomerVerifyDeliveryScanView) can proceed.
+            order.status = "shipped"
+            order.replacement_dispatched_at = timezone.now()
+            order.save(
+                update_fields=["status", "replacement_dispatched_at"]
+            )
+
+            refund.replacement_dispatched = True
+            refund.replacement_dispatched_at = timezone.now()
+            refund.save(
+                update_fields=[
+                    "replacement_dispatched",
+                    "replacement_dispatched_at",
+                ]
+            )
+
+            return Response(
+                {
+                    "message": (
+                        "Replacement dispatched. Shipper will deliver the "
+                        "replacement; customer must scan to confirm."
+                    )
+                }
+            )
+
+        return Response({"error": "Invalid action."}, status=400)

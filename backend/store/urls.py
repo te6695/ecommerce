@@ -80,7 +80,7 @@ urlpatterns = [
         # ── Fulfillment ──────────────────────────────────────────
     path("manage/orders/<uuid:pk>/pack/", views.StorePackOrderView.as_view()),
     path("manage/orders/scan/", views.ShipperScanOrderView.as_view()),
-    path(
-    "orders/verify-delivery-scan/", views.CustomerVerifyDeliveryScanView.as_view()),
-
+    path("orders/verify-delivery-scan/", views.CustomerVerifyDeliveryScanView.as_view()),
+    path("manage/orders/refund-scan/", views.RefundScanProcessView.as_view()),
+    
 ]

@@ -323,11 +323,14 @@ class Order(models.Model):
     STATUS_CHOICES = [
         ("pending", "Pending payment"),
         ("paid", "Paid"),
-        ("processing", "Processing"),
+        ("processing", "Packed / Ready"),
         ("shipped", "Shipped"),
         ("delivered", "Delivered"),
         ("canceled", "Canceled"),
         ("refund_requested", "Refund requested"),
+        ("refund_approved", "Refund Approved - Awaiting Pickup"), # NEW
+        ("returning_to_store", "Returning to Store"),             # NEW
+        ("returned_to_store", "Returned to Store"),               # NEW
         ("refunded", "Refunded"),
     ]
 
@@ -384,6 +387,7 @@ class Order(models.Model):
     )
     delivery_condition_note = models.TextField(blank=True)
     is_hidden_by_customer = models.BooleanField(default=False)
+    
     shipped_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -392,6 +396,21 @@ class Order(models.Model):
         related_name="shipped_orders",
         help_text="Shipper who scanned and took the order"
     )
+    return_pickup_scanned_at = models.DateTimeField(null=True, blank=True)
+    return_received_at = models.DateTimeField(null=True, blank=True)
+
+    # NEW: replacement dispatch/delivery tracking
+    replacement_dispatched_at = models.DateTimeField(null=True, blank=True)
+    replacement_delivered_at = models.DateTimeField(null=True, blank=True)
+
+    replacement_shipped_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="replacement_shipped_orders",
+        help_text="Shipper who delivered the replacement product",
+    )
+
     @property
     def warranty_active(self):
         if not self.warranty_expires_at:
@@ -442,20 +461,17 @@ class OrderItem(models.Model):
 # REFUND
 # ============================================================
 class Refund(models.Model):
+    # Reverted back to proper Refund statuses
     STATUS_CHOICES = [
-        ("pending", "Pending payment"),
-        ("paid", "Paid / Needs Packing"),      
-        ("processing", "Packed / Ready to Ship"), 
-        ("shipped", "Shipped"),
-        ("delivered", "Delivered"),
-        ("canceled", "Canceled"),
-        ("refund_requested", "Refund requested"),
-        ("refunded", "Refunded"),
+        ("requested", "Requested"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("paid", "Resolved / Paid"),
     ]
     REASON_TYPE_CHOICES = [
         ("unfunctional", "Product is unfunctional / does not work"),
         ("wrong_item", "Product ordered is not what was delivered"),
-        ("Internal damaged", "Product arrived damaged"),
+        ("damaged", "Product arrived damaged"), # Fixed typo here
     ]
     RESOLUTION_CHOICES = [
         ("refund_amount", "Money Refund"),
@@ -497,6 +513,14 @@ class Refund(models.Model):
     # --- REPLACEMENT FIELDS ---
     replacement_tracking_no = models.CharField(max_length=150, blank=True, default="")
     replacement_dispatched_at = models.DateTimeField(null=True, blank=True)
+    return_pickup_verified = models.BooleanField(default=False)
+    return_pickup_verified_at = models.DateTimeField(null=True, blank=True)
+
+    store_received = models.BooleanField(default=False)
+    store_received_at = models.DateTimeField(null=True, blank=True)
+
+    # Replacement dispatch tracking
+    replacement_dispatched = models.BooleanField(default=False)
     replacement_condition = models.CharField(
         max_length=20,
         choices=[("ok", "Received OK"), ("damaged", "Damaged again")],
@@ -507,7 +531,8 @@ class Refund(models.Model):
     customer_confirmed_replacement_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
-        return f"Refund #{str(self.id)[:8]} - {self.get_resolution_type_display()}"    
+        return f"Refund #{str(self.id)[:8]} - {self.get_resolution_type_display()}" 
+       
 
 
 # ============================================================
