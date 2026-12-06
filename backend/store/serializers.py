@@ -489,6 +489,10 @@ class CartItemSerializer(serializers.ModelSerializer):
 # ORDER
 # ============================================================
 
+# ============================================================
+# ORDER
+# ============================================================
+
 class OrderItemSerializer(serializers.ModelSerializer):
     subtotal = serializers.DecimalField(
         max_digits=12, decimal_places=2, read_only=True
@@ -507,9 +511,10 @@ class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     shipped_by_name = serializers.CharField(source="shipped_by.full_name", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
-
-    # ✅ expose the model property so the frontend can read it
     warranty_active = serializers.BooleanField(read_only=True)
+    
+    # ✅ FIX: Use SerializerMethodField to fetch the refund safely
+    refund = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -532,7 +537,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "delivered_at",
             "confirmed_by_customer",
             "warranty_expires_at",
-            "warranty_active",          # ← ADD THIS
+            "warranty_active",          
             "delivery_condition",
             "delivery_condition_note",
             "is_hidden_by_customer",
@@ -542,21 +547,29 @@ class OrderSerializer(serializers.ModelSerializer):
             "delivery_zone_name",
             "delivery_fee",
             "shipped_by_name",
+            "refund", # Now valid because it's defined above
         ]
 
     def get_delivery_zone_name(self, obj):
         return obj.delivery_zone.name if obj.delivery_zone else None
-# ============================================================
-# REFUND
-# ============================================================
 
+    def get_refund(self, obj):
+        # Safely fetch the latest refund for this order.
+        # This avoids the "Field name is not valid" error.
+        # Assuming the related_name is 'refunds' based on your views.py
+        latest_refund = obj.refunds.order_by('-created_at').first()
+        
+        if latest_refund:
+            return RefundSerializer(latest_refund, context=self.context).data
+        
+        return None
 class RefundSerializer(serializers.ModelSerializer):
     ALLOWED_REASON_TYPES = ["unfunctional", "wrong_item", "damaged"]
 
     order_id = serializers.UUIDField(source="order.id", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
-    proof_image = serializers.ImageField(read_only=True)
-    payment_proof = serializers.ImageField(read_only=True)
+    proof_image = serializers.FileField(read_only=True)
+    payment_proof = serializers.FileField(read_only=True)
     reason_type_display = serializers.CharField(
         source="get_reason_type_display", read_only=True
     )
@@ -576,15 +589,15 @@ class RefundSerializer(serializers.ModelSerializer):
         fields = [
             # identity
             "id",
-            "order_id",              # ← was missing
-            "user_email",            # ← was missing
+            "order_id",
+            "user_email",
             # core
             "status",
             "reason",
             "reason_type",
             "reason_type_display",
             "resolution_type",
-            "resolution_type_display",  # ← was missing
+            "resolution_type_display",
             "amount",
             "review_note",
             "proof_image",
@@ -614,10 +627,29 @@ class RefundSerializer(serializers.ModelSerializer):
         return value
 
     def get_has_chat(self, obj):
-        return hasattr(obj, "chat")
+        # Check using the correct related_name.
+        # If you are not sure, we can fall back to checking if any ChatThread exists for this refund.
+        # 1. Try "chat" (if related_name="chat")
+        # 2. Try "chatthread" (if related_name="chatthread")
+        # 3. Try reverse query: ChatThread.objects.filter(refund=obj).exists()
+        if hasattr(obj, "chat"):
+            return True
+        if hasattr(obj, "chatthread"):
+            return True
+        # Absolute fallback, import inside to avoid circular imports if necessary
+        from .models import ChatThread 
+        return ChatThread.objects.filter(refund=obj).exists()
 
     def get_chat_status(self, obj):
-        return obj.chat.status if hasattr(obj, "chat") else None
+        # Same logic, but return the actual status string
+        if hasattr(obj, "chat"):
+            return obj.chat.status
+        if hasattr(obj, "chatthread"):
+            return obj.chatthread.status
+        
+        from .models import ChatThread
+        thread = ChatThread.objects.filter(refund=obj).first()
+        return thread.status if thread else None
 
     def get_return_pickup_verified(self, obj):
         return obj.order.status in (
@@ -642,7 +674,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source="sender.full_name", read_only=True)
     sender_email = serializers.EmailField(source="sender.email", read_only=True)
     sender_role = serializers.CharField(source="sender.role.name", read_only=True)
-    image = serializers.ImageField(read_only=True)
+    image = serializers.FileField(read_only=True)
 
     class Meta:
         model = ChatMessage

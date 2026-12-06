@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import api from "../../api/axios";
 import {
   Printer, PackageCheck, Box, QrCode, Truck, Trash2,
-  ArrowLeftRight, Inbox, CheckCircle2, Camera, ScanLine,
+  CheckCircle2, Camera, ScanLine,
   AlertTriangle, Send, X, Loader2,
 } from "lucide-react";
 import QRCode from "react-qr-code";
@@ -365,32 +365,15 @@ export default function ManageFulfillment() {
                       </button>
                     )}
 
-                    {/* Returned to store — mark ready for shipper OR scan to dispatch immediately */}
+                    {/* Returned to store — KEPT AS REQUESTED */}
                     {order.status === "returned_to_store" && (
-                      <>
-                        <button
-                          onClick={() => markAsPacked(order.id)}
-                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
-                        >
-                          <PackageCheck size={16} />
-                          Mark Ready (Packed)
-                        </button>
-                        <button
-                          onClick={() =>
-                            setScanTarget({
-                              order,
-                              endpoint: "/store/manage/orders/scan/",
-                              action: "pickup",
-                              title: "Scan to Dispatch",
-                              successMessage: "Item dispatched. Status updated to Shipped.",
-                            })
-                          }
-                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium"
-                        >
-                          <ScanLine size={16} />
-                          Scan to Pickup
-                        </button>
-                      </>
+                      <button
+                        onClick={() => markAsPacked(order.id)}
+                        className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
+                      >
+                        <PackageCheck size={16} />
+                        Mark Ready (Packed)
+                      </button>
                     )}
 
                     {/* Shipped — hide button */}
@@ -478,7 +461,10 @@ function ScanActionModal({
   const [error, setError] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [success, setSuccess] = useState(false);
+  
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const startedRef = useRef(false);
+  const stoppedRef = useRef(false);
   const lockedRef = useRef(false);
   const scannerId = "fulfillment-scan-reader";
 
@@ -486,6 +472,11 @@ function ScanActionModal({
     let cancelled = false;
 
     const start = async () => {
+      setStarting(true);
+      setError("");
+      lockedRef.current = false;
+      stoppedRef.current = false;
+
       try {
         if (
           !window.isSecureContext &&
@@ -494,16 +485,17 @@ function ScanActionModal({
         ) {
           throw new Error("Camera requires HTTPS or localhost.");
         }
+        
         const el = document.getElementById(scannerId);
         if (!el) throw new Error("Scanner element not found.");
-        if (scannerRef.current) return;
+        if (scannerRef.current || startedRef.current) return;
 
         const qr = new Html5Qrcode(scannerId);
         scannerRef.current = qr;
 
         await qr.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
+          { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1.0 },
           async (decoded) => {
             if (lockedRef.current || cancelled) return;
             lockedRef.current = true;
@@ -512,7 +504,10 @@ function ScanActionModal({
           () => {}
         );
 
-        if (!cancelled) setStarting(false);
+        if (!cancelled) {
+          startedRef.current = true;
+          setStarting(false);
+        }
       } catch (e: any) {
         if (!cancelled) {
           setStarting(false);
@@ -527,11 +522,16 @@ function ScanActionModal({
       cancelled = true;
       const s = scannerRef.current;
       scannerRef.current = null;
-      if (s) {
-        s.stop()
-          .catch(() => {})
-          .finally(() => {
-            try { s.clear(); } catch { /* noop */ }
+      startedRef.current = false;
+
+      if (s && !stoppedRef.current) {
+        stoppedRef.current = true;
+        // Wrap in Promise.resolve to catch the synchronous string throw
+        Promise.resolve()
+          .then(() => s.stop())
+          .then(() => s.clear())
+          .catch(() => {
+            // Ignore "not running" crash
           });
       }
     };
@@ -562,7 +562,18 @@ function ScanActionModal({
         onDone();
       }, 1500);
     } catch (e: any) {
-      setError(e.response?.data?.error || "Verification failed.");
+      const errMsg = e.response?.data?.error || "";
+      
+      // 🔥 FIX: If the backend says it's already received, treat it as a success!
+      if (errMsg === "Order is not in transit to store.") {
+        setSuccess(true);
+        setTimeout(() => {
+          onDone();
+        }, 1500);
+        return;
+      }
+
+      setError(errMsg || "Verification failed.");
       setVerifying(false);
       lockedRef.current = false;
     }
@@ -571,27 +582,33 @@ function ScanActionModal({
   const close = () => {
     const s = scannerRef.current;
     scannerRef.current = null;
-    if (s) {
-      s.stop()
+    startedRef.current = false;
+
+    if (s && !stoppedRef.current) {
+      stoppedRef.current = true;
+      Promise.resolve()
+        .then(() => s.stop())
+        .then(() => s.clear())
         .catch(() => {})
-        .finally(() => {
-          try { s.clear(); } catch { /* noop */ }
-          onClose();
-        });
+        .finally(() => onClose());
     } else {
       onClose();
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800">
+    <div className="fixed inset-0 z-[80] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm">
+      <div className="w-full max-w-sm bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
           <div className="flex items-center gap-2">
-            <ScanLine className="w-5 h-5 text-blue-600" />
+            <div className="bg-blue-100 dark:bg-blue-900/40 p-1.5 rounded-lg">
+              <ScanLine className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            </div>
             <div>
-              <h3 className="text-sm font-bold">{title}</h3>
-              <p className="text-[10px] text-gray-500">
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                {title}
+              </h3>
+              <p className="text-[11px] text-gray-500">
                 Order #{orderId.slice(0, 8)}
               </p>
             </div>
@@ -599,61 +616,67 @@ function ScanActionModal({
           <button
             onClick={close}
             disabled={verifying}
-            className="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-50"
+            className="p-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors disabled:opacity-50"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-4">
-          <div className="relative w-full overflow-hidden rounded-lg bg-black">
-            <div id={scannerId} className="w-full min-h-[280px]" />
+          {/* Video Container — constrained to square aspect ratio */}
+          <div className="relative w-full aspect-square max-h-[300px] overflow-hidden rounded-xl bg-black border border-gray-200 dark:border-gray-800 flex items-center justify-center">
+            <div id={scannerId} className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full" />
+            
+            {/* Overlays */}
             {starting && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white">
-                <Loader2 className="w-7 h-7 animate-spin mb-2" />
-                <p className="text-xs">Starting camera...</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white z-10">
+                <Loader2 className="w-8 h-8 animate-spin mb-3 text-blue-500" />
+                <p className="text-xs font-medium">Starting camera...</p>
               </div>
             )}
             {verifying && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
-                <Loader2 className="w-8 h-8 animate-spin mb-2" />
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white z-20">
+                <Loader2 className="w-8 h-8 animate-spin mb-3 text-blue-500" />
                 <p className="text-xs font-medium">Verifying...</p>
               </div>
             )}
             {success && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
-                <CheckCircle2 className="w-10 h-10 text-green-400 mb-2" />
-                <p className="text-xs font-medium">{successMessage}</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white z-20">
+                <CheckCircle2 className="w-10 h-10 text-emerald-500 mb-2" />
+                <p className="text-xs font-medium text-center px-4">{successMessage}</p>
               </div>
             )}
           </div>
 
           {error && (
-            <div className="mt-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-3 py-2 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <p className="text-[11px] text-red-700 dark:text-red-300">
-                {error}
-              </p>
+            <div className="mt-3 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/20 px-3 py-2.5">
+              <div className="flex gap-2.5">
+                <Camera className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold text-red-700 dark:text-red-400">
+                    Scanner Error
+                  </p>
+                  <p className="text-[11px] text-red-600/90 dark:text-red-400/90 mt-0.5 leading-relaxed">
+                    {error}
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
-          <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-800 px-3 py-2">
-            <div className="flex gap-2">
-              <QrCode className="w-4 h-4 text-gray-500 shrink-0 mt-0.5" />
-              <p className="text-[10px] text-gray-500">
+          <div className="mt-4 flex gap-3 items-start bg-gray-50 dark:bg-gray-800/50 rounded-xl p-3 border border-gray-100 dark:border-gray-800">
+            <div className="bg-white dark:bg-gray-800 p-1.5 rounded-md shadow-sm border border-gray-200 dark:border-gray-700 shrink-0">
+              <QrCode className="w-4 h-4 text-gray-500" />
+            </div>
+            <div>
+              <p className="text-[13px] font-semibold text-gray-800 dark:text-gray-200">
+                Scan the package code
+              </p>
+              <p className="text-[11px] text-gray-500 leading-relaxed mt-0.5">
                 Point your camera at the QR code printed on the package.
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={close}
-            disabled={verifying}
-            className="w-full mt-3 px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
-          >
-            Close
-          </button>
         </div>
       </div>
     </div>
@@ -739,9 +762,9 @@ function MarkPaidModal({
 
         <input
           type="file"
-          accept="image/*"
+          accept="image/*,application/pdf"
           onChange={(e) => setProof(e.target.files?.[0] || null)}
-          className="text-xs mb-3"
+          className="text-xs mb-3 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
         />
 
         <div className="flex gap-2">

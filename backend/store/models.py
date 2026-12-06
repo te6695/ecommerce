@@ -493,7 +493,7 @@ class Refund(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="requested")
     review_note = models.TextField(blank=True)
-    proof_image = models.ImageField(upload_to="refunds/", null=True, blank=True)
+    proof_image = models.FileField(upload_to="refunds/", null=True, blank=True)
     
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -506,7 +506,7 @@ class Refund(models.Model):
 
     # --- MONEY REFUND FIELDS ---
     payment_reference = models.CharField(max_length=150, blank=True, default="", help_text="Bank/Telebirr Tx ID")
-    payment_proof = models.ImageField(upload_to="refund_proofs/", null=True, blank=True, help_text="Screenshot of transfer")
+    payment_proof = models.FileField(upload_to="refund_proofs/", null=True, blank=True, help_text="Screenshot of transfer")
     customer_confirmed = models.BooleanField(default=False, help_text="Customer confirmed they received the money")
     customer_confirmed_at = models.DateTimeField(null=True, blank=True)
 
@@ -579,7 +579,7 @@ class ChatMessage(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
     )
     text = models.TextField(blank=True)
-    image = models.ImageField(upload_to="chat_images/", null=True, blank=True)
+    image = models.FileField(upload_to="chat_images/", null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(default=False)
 

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Search, ChevronRight, ShieldCheck, ShieldAlert, RefreshCw,
   X, AlertTriangle, MessageSquare, MapPin, Clock, Camera, ScanLine,
-  CheckCircle2, PackageCheck, Inbox, ArrowLeftRight, Truck, Send,
+  CheckCircle2, Send,
 } from "lucide-react";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -250,71 +250,77 @@ export default function ManageOrders() {
             </span>
           </div>
 
-          <div className="border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm bg-white dark:bg-gray-900">
-            <div className="hidden xl:grid grid-cols-[30px_90px_1.2fr_1.5fr_100px_100px_90px_100px] items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 text-[10px] uppercase tracking-wider text-gray-500 font-semibold px-2 py-2">
-              <div></div>
-              <div>Order</div>
-              <div>Customer</div>
-              <div>Location (Map)</div>
-              <div>Created</div>
-              <div>Paid</div>
-              <div className="text-right">Total</div>
-              <div>Status</div>
-            </div>
-
-            <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {visibleOrders.map((o) => (
-                <button
-                  key={o.id}
-                  onClick={() => setSelectedOrder(o)}
-                  className="w-full grid grid-cols-[30px_1fr_auto] xl:grid-cols-[30px_90px_1.2fr_1.5fr_100px_100px_90px_100px] items-center text-left hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-                >
-                  <div className="px-2 py-3 flex items-center justify-center">
-                    <ChevronRight className="w-4 h-4 text-gray-400" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
+            {visibleOrders.map((o) => (
+              <article
+                key={o.id}
+                className="min-w-0 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm hover:shadow-md hover:border-blue-300 dark:hover:border-blue-800 transition-all"
+              >
+                <div className="flex items-start justify-between gap-3 mb-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-500 dark:text-gray-400">
+                      Order ID
+                    </p>
+                    <p className="font-mono text-sm font-bold text-gray-800 dark:text-gray-100 truncate">
+                      #{o.id.slice(0, 8)}
+                    </p>
                   </div>
-                  <div className="px-2 py-3 font-mono text-xs text-gray-700 dark:text-gray-300">
-                    #{o.id.slice(0, 8)}
-                  </div>
-                  <div className="px-2 py-3 truncate">
-                    <span className="font-medium text-gray-900 dark:text-gray-100">
-                      {o.full_name}
-                    </span>
-                    <span className="xl:hidden text-xs text-gray-500 block">
-                      {o.total_amount} ETB · {o.items.length} items
-                    </span>
-                  </div>
-                  <div className="hidden xl:block px-2 py-3 text-xs text-gray-600 dark:text-gray-400 truncate">
-                    <span className="inline-flex items-center gap-1 max-w-full bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-md">
-                      <MapPin size={12} className="text-blue-500 shrink-0" />
-                      <span className="truncate">{o.shipping_address}</span>
-                    </span>
-                  </div>
-                  <div className="hidden xl:block px-2 py-3 text-xs text-gray-500">
-                    {new Date(o.created_at).toLocaleDateString()}
-                  </div>
-                  <div className="hidden xl:block px-2 py-3 text-xs">
-                    {o.paid_at ? (
-                      <span className="text-emerald-600 font-medium">
-                        {new Date(o.paid_at).toLocaleDateString()}
-                      </span>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </div>
-                  <div className="hidden xl:block px-2 py-3 text-right font-mono text-xs">
-                    {o.total_amount}
-                  </div>
-                  <div className="px-2 py-3 flex flex-col items-start gap-1">
+                  <div className="shrink-0 flex flex-col items-end gap-1">
                     <StatusPill status={o.status} label={o.status_display} />
                     {o.warranty_active && (
-                      <span className="text-[9px] text-emerald-600 flex items-center gap-0.5">
-                        <ShieldCheck size={10} /> Warranty
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                        <ShieldCheck size={11} /> Warranty
                       </span>
                     )}
                   </div>
+                </div>
+
+                <div className="mb-3">
+                  <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
+                    {o.full_name}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 flex items-start gap-1.5">
+                    <MapPin size={13} className="shrink-0 mt-0.5 text-blue-500" />
+                    <span className="line-clamp-2">{o.shipping_address || "No address provided"}</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 mb-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Created</p>
+                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200 truncate">
+                      {new Date(o.created_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Paid</p>
+                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200 truncate">
+                      {o.paid_at ? new Date(o.paid_at).toLocaleDateString() : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Items</p>
+                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200">
+                      {o.items.length}
+                    </p>
+                  </div>
+                  <div className="text-right min-w-0">
+                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Total</p>
+                    <p className="text-sm font-bold text-blue-600 dark:text-blue-400 truncate">
+                      {o.total_amount} ETB
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(o)}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 px-3 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                >
+                  View Details <ChevronRight size={14} />
                 </button>
-              ))}
-            </div>
+              </article>
+            ))}
           </div>
         </>
       )}
