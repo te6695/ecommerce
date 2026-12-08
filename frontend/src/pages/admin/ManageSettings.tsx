@@ -27,7 +27,6 @@ export default function ManageSettings() {
       .then(({ data }) => {
         setForm({
           ...data,
-          // Format datetime for <input type="datetime-local">
           maintenance_scheduled_at: data.maintenance_scheduled_at 
             ? new Date(data.maintenance_scheduled_at).toISOString().slice(0, 16) 
             : "",
@@ -66,6 +65,9 @@ export default function ManageSettings() {
     );
   }
 
+  // Are we in Maintenance Mode? (If either login or signup is disabled)
+  const isMaintenance = !form.system_login_enabled || !form.system_signup_enabled;
+
   return (
     <div className="p-4 md:p-8 max-w-3xl mx-auto">
       <h5 className="text-2xl font-bold mb-6">System Settings</h5>
@@ -89,30 +91,49 @@ export default function ManageSettings() {
           </div>
         </section>
 
-        {/* ================= LOGIN / SIGNUP TOGGLES ================= */}
+        {/* ================= ACCESS CONTROL ================= */}
         <section className="space-y-4 border-t border-gray-200 dark:border-gray-800 pt-6">
           <h6 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Access Control</h6>
           
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* LOGIN TOGGLE */}
             <Toggle 
               label="System Login Enabled" 
-              description="Turn off to block ALL users (including admins) from logging in."
+              description="Master switch for logging in. Turn off to block ALL users (including admins)."
               checked={form.system_login_enabled} 
               onChange={(v) => setForm({ ...form, system_login_enabled: v })} 
             />
-            <Toggle 
-              label="System Signup Enabled" 
-              description="Turn off to block new user registrations."
-              checked={form.system_signup_enabled} 
-              onChange={(v) => setForm({ ...form, system_signup_enabled: v })} 
-            />
-            <Toggle 
-              label="Allow customer signup" 
-              checked={form.allow_customer_signup} 
-              onChange={(v) => setForm({ ...form, allow_customer_signup: v })} 
-            />
+
+            {/* SIGNUP TOGGLES - Grouped cleanly */}
+            <div className="p-4 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-100 dark:border-gray-800">
+              <Toggle 
+                label="System Signup Enabled" 
+                description="Master switch for new registrations. Turn off to block ALL new accounts."
+                checked={form.system_signup_enabled} 
+                onChange={(v) => {
+                  // If they disable system signup, force customer signup to false as well
+                  setForm({ 
+                    ...form, 
+                    system_signup_enabled: v,
+                    allow_customer_signup: v ? form.allow_customer_signup : false 
+                  });
+                }} 
+              />
+              
+              <div className={`mt-3 pl-7 transition-opacity ${form.system_signup_enabled ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
+                <Toggle 
+                  label="Allow Customer Registration" 
+                  description="Allow new customers to create an account."
+                  checked={form.allow_customer_signup} 
+                  onChange={(v) => setForm({ ...form, allow_customer_signup: v })} 
+                />
+              </div>
+            </div>
+
+            {/* OAUTH TOGGLE */}
             <Toggle 
               label="Allow Google login" 
+              description="Allow users to sign in using their Google accounts."
               checked={form.allow_google_login} 
               onChange={(v) => setForm({ ...form, allow_google_login: v })} 
             />
@@ -120,7 +141,7 @@ export default function ManageSettings() {
         </section>
 
         {/* ================= MAINTENANCE WINDOW ================= */}
-        {(form.system_login_enabled === false || form.system_signup_enabled === false) && (
+        {isMaintenance && (
           <section className="space-y-4 border-t border-gray-200 dark:border-gray-800 pt-6 bg-orange-50/50 dark:bg-orange-950/20 p-4 rounded-xl border border-orange-200 dark:border-orange-900">
             <div className="flex items-center gap-2 text-orange-700 dark:text-orange-400 mb-2">
               <AlertTriangle className="w-5 h-5" />
