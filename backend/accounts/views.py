@@ -281,11 +281,26 @@ class CustomerSignupView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-
 class CompleteProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        # Check settings
+        sys_settings = SystemSettings.load()
+        
+        # If signup is disabled AND this user is new (not profile complete yet)
+        if not sys_settings.system_signup_enabled and not request.user.is_profile_complete:
+             if not (request.user.is_superuser or (request.user.role and request.user.role.name == "admin")):
+                return Response(
+                    {
+                        "error": sys_settings.block_reason or "New registrations are temporarily disabled.",
+                        "maintenance": True,
+                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
+                        "support_email": sys_settings.support_email,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         s = ProfileCompleteSerializer(
             request.user, data=request.data, partial=True
         )
@@ -295,7 +310,6 @@ class CompleteProfileView(APIView):
             "user": UserSerializer(request.user).data,
             "next_step": "browse",
         })
-
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
@@ -623,6 +637,8 @@ class ChangePasswordView(APIView):
 # ============================================================
 # GOOGLE AUTH
 # ============================================================
+
+
 class GoogleAuthView(APIView):
     permission_classes = [AllowAny]
 
@@ -654,49 +670,42 @@ class GoogleAuthView(APIView):
         google_id = info.get("sub")
         email_verified = info.get("email_verified", False)
 
-        logger.info(
-            f"[Google] email={email} verified={email_verified} sub={google_id}"
-        )
-
         if not email:
             return error("No email in Google token.")
 
-        if not email_verified:
-            logger.warning(f"[Google] email_verified=False for {email}")
-
         customer_role = get_customer_role()
         user = User.objects.filter(email__iexact=email).first()
-        if user:
-            is_admin = user.is_superuser or (user.role and user.role.name == "admin")
-            
-            if not is_admin:
-                sys_settings = SystemSettings.load()
-                if not sys_settings.system_login_enabled:
-                    return Response(
-                        {"error": sys_settings.block_reason or "System is under maintenance."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
+
+        # ======================================================
+        # SYSTEM SETTINGS CHECK
+        # ======================================================
+        sys_settings = SystemSettings.load()
+        is_admin = user and (user.is_superuser or (user.role and user.role.name == "admin"))
+
+        # If creating a new user (Signup)
         if user is None:
-            try:
-                user = User.objects.create_user(
-                    email=email,
-                    password=None,
-                    full_name=full_name,
-                    role=customer_role,
-                    is_google_user=True,
-                    google_id=google_id,
-                    is_profile_complete=False,
-                    is_email_verified=True, 
-                ) 
-            except Exception as e:
-                logger.exception("[Google] failed to create user")
-                return error(f"Could not create account: {e}", 500)
+            if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
+                return Response(
+                    {
+                        "error": sys_settings.block_reason or "New registrations are temporarily disabled.",
+                        "maintenance": True,
+                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
+                        "support_email": sys_settings.support_email,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        # If existing user (Login)
         else:
-            if user.role and user.role.name != "customer":
-                return error(
-                    "This email belongs to a staff account. "
-                    "Please sign in with your password.",
-                    status.HTTP_403_FORBIDDEN,
+            if not is_admin and not sys_settings.system_login_enabled:
+                return Response(
+                    {
+                        "error": sys_settings.block_reason or "System is under maintenance.",
+                        "maintenance": True,
+                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
+                        "support_email": sys_settings.support_email,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
                 )
 
             if not user.is_google_user:
@@ -723,11 +732,27 @@ class GoogleAuthView(APIView):
                 )
 
         # --- 2FA CHECK (must match password login) ---
-        if user.two_factor_enabled:
+        if user and user.two_factor_enabled:
             return Response({
                 "requires_2fa": True,
                 "email": user.email,
             })
+
+        if user is None:
+            try:
+                user = User.objects.create_user(
+                    email=email,
+                    password=None,
+                    full_name=full_name,
+                    role=customer_role,
+                    is_google_user=True,
+                    google_id=google_id,
+                    is_profile_complete=False,
+                    is_email_verified=True, 
+                ) 
+            except Exception as e:
+                logger.exception("[Google] failed to create user")
+                return error(f"Could not create account: {e}", 500)
 
         user.last_login = timezone.now()
         user.failed_login_attempts = 0
@@ -738,7 +763,6 @@ class GoogleAuthView(APIView):
             "tokens": issue_tokens(user),
             "is_new": not user.is_profile_complete,
         })
-
 
 # ============================================================
 # ADMIN: USERS
