@@ -136,6 +136,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Timestamps
     date_joined = models.DateTimeField(default=timezone.now)
     last_login = models.DateTimeField(null=True, blank=True)
+    failed_login_attempts = models.PositiveIntegerField(default=0)
+    last_failed_login = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()
 
@@ -434,3 +436,45 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.user.email} - {self.title}"
+
+class SystemSettings(models.Model):
+    """
+    Singleton model to store global system settings.
+    Only one row should exist in this table.
+    """
+    # Store Details
+    store_name = models.CharField(max_length=100, default="AI Store")
+    support_email = models.EmailField(default="support@aistore.local")
+    currency = models.CharField(max_length=10, default="ETB")
+    low_stock_threshold = models.PositiveIntegerField(default=5)
+
+    # Access Toggles
+    allow_customer_signup = models.BooleanField(default=True)
+    allow_google_login = models.BooleanField(default=True)
+    system_login_enabled = models.BooleanField(default=True)
+    system_signup_enabled = models.BooleanField(default=True)
+
+    # Maintenance / Block Reason
+    block_reason = models.TextField(blank=True, help_text="Reason shown to users when login/signup is disabled.")
+    maintenance_scheduled_at = models.DateTimeField(null=True, blank=True, help_text="Optional: When the system will be back online.")
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "System Setting"
+        verbose_name_plural = "System Settings"
+
+    def __str__(self):
+        return "Global System Settings"
+
+    def save(self, *args, **kwargs):
+        # Ensure this is a singleton (only one row)
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        obj, created = cls.objects.get_or_create(pk=1)
+        return obj
+
+   

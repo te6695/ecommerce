@@ -9,12 +9,18 @@ from datetime import timedelta
 import random
 from django.core.mail import send_mail
 from django.conf import settings
+from .models import SystemSettings
 
 User = get_user_model()
 
 ADMIN_CREATABLE_ROLES = ["store_manager", "order_manager", "supplier"]
 
 
+
+class SystemSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SystemSettings
+        fields = "__all__"
 # ============================================================
 # SIGNUP / PROFILE / LOGIN
 # ============================================================

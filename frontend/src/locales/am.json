@@ -127,7 +127,10 @@
     "soon": "በቅርቡ",
     "max_stock_cart": "በጋሪ ውስጥ ያለው ከፍተኛ ክምችት",
     "could_not_add": "መጨመር አልተቻለም",
-    "could_not_buy": "አሁን መግዛት አልተቻለም"
+    "could_not_buy": "አሁን መግዛት አልተቻለም",     
+    "left": "ቀርቷል",
+    "buy_now": "አሁን ይግዙ",
+    "view_alternate": "አማራጭ እይታ ይመልከቱ"
   },
   "receipt": {
     "loading": "ደረሰኝ በመጫን ላይ...",

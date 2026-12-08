@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useCart } from "../../hooks/useCart";
 import { useAuth } from "../../context/AuthContext";
-import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight,Zap } from "lucide-react";
+import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight, Zap } from "lucide-react";
 
 // ============================================================
 // TYPES
@@ -117,28 +117,26 @@ export default function ProductDetailPage() {
       .finally(() => setLoading(false));
   };
 
+  // Re-run load whenever slug OR i18n.language changes
   useEffect(load, [slug, i18n.language]);
 
   // ============================================================
-  // DERIVED STATE (Images, Stock, Sizes)
+  // DERIVED STATE
   // ============================================================
   const selectedImage = useMemo(() => {
     if (!product) return null;
     return product.images.find(img => img.id === selectedImageId) || product.images[0] || null;
   }, [product, selectedImageId]);
 
-  // Find all unique sizes available across all images
   const availableSizes = useMemo(() => {
     if (!product) return [];
     const sizes = product.images.map(img => img.size).filter(Boolean);
     return Array.from(new Set(sizes)) as string[];
   }, [product]);
 
-  // Gallery (Primary images first, then overlay candidates, then videos)
   const galleryImages = useMemo(() => {
     if (!product) return [];
     
-    // Per-color images
     const fromImages = product.images.map(i => ({
       id: i.id,
       url: i.image,
@@ -152,7 +150,6 @@ export default function ProductDetailPage() {
       color: i.color
     }));
 
-    // Extra media images (overlays, etc.)
     const fromMedia = (product.media || []).filter(m => m.media_type === "image").map(m => ({
       id: m.id,
       url: m.url,
@@ -171,7 +168,6 @@ export default function ProductDetailPage() {
 
   const videos = useMemo(() => (product?.media || []).filter(m => m.media_type === "video"), [product]);
 
-  // OVERLAY LOGIC: Moved ABOVE the early returns
   const activeOverlay = useMemo(() => {
     if (!product || !selectedImageId) return null;
     
@@ -179,18 +175,17 @@ export default function ProductDetailPage() {
       m => m.media_type === "image" && m.is_overlay && (!m.image || m.image === selectedImageId)
     );
 
-    // Return the most specific one (the one tied to the image) or fallback to the global one
     return applicableOverlays.find(m => m.image === selectedImageId) || applicableOverlays[0] || null;
   }, [product, selectedImageId]);
 
   // ============================================================
-  // EARLY RETURNS (MUST BE AFTER ALL HOOKS)
+  // EARLY RETURNS
   // ============================================================
   if (loading) return <p className="p-4 text-xs text-center text-gray-500">{t("product.loading")}</p>;
   if (!product) return <p className="p-4 text-xs text-center text-gray-500">{t("product.not_found")}</p>;
 
   // ============================================================
-  // AVAILABILITY & PRICING (Normal variables, no hooks)
+  // AVAILABILITY & PRICING
   // ============================================================
   const currentStock = selectedImage ? selectedImage.stock : (product.availability?.stock || 0);
   const reorderLevel = selectedImage ? selectedImage.reorder_level : (product.availability?.reorder_level || 0);
@@ -260,47 +255,48 @@ export default function ProductDetailPage() {
     } finally { setAdding(false); }
   };
 
-const onBuyNow = async () => {
-  if (!canBuy || buying || adding) return;
+  const onBuyNow = async () => {
+    if (!canBuy || buying || adding) return;
 
-  setBuying(true);
-  setAddErr("");
-  try {
-    if (user) {
-      await api.post("/store/cart/add/", {
-        product: product.id,
-        image: selectedImage?.id || null,
-        size: selectedSize || "",
-        quantity: 1,
-      });
-      window.dispatchEvent(new Event("cart-updated"));
-    } else {
-      const addedQty = add(
-        {
-          productId: product.id,
-          slug: product.slug,
-          name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
-          price: Math.round(Number(displayPrice) * 100),
-          image: selectedImage?.url || product.primary_image,
-          stock: currentStock,
-          imageId: selectedImage?.id,
-        },
-        1
-      );
-      if (addedQty === 0) {
-        setAddErr(t("common.max_stock_cart"));
-        setTimeout(() => setAddErr(""), 2500);
-        return;
+    setBuying(true);
+    setAddErr("");
+    try {
+      if (user) {
+        await api.post("/store/cart/add/", {
+          product: product.id,
+          image: selectedImage?.id || null,
+          size: selectedSize || "",
+          quantity: 1,
+        });
+        window.dispatchEvent(new Event("cart-updated"));
+      } else {
+        const addedQty = add(
+          {
+            productId: product.id,
+            slug: product.slug,
+            name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
+            price: Math.round(Number(displayPrice) * 100),
+            image: selectedImage?.url || product.primary_image,
+            stock: currentStock,
+            imageId: selectedImage?.id,
+          },
+          1
+        );
+        if (addedQty === 0) {
+          setAddErr(t("common.max_stock_cart"));
+          setTimeout(() => setAddErr(""), 2500);
+          return;
+        }
       }
+      navigate("/checkout");
+    } catch (err: any) {
+      setAddErr(err?.response?.data?.error || t("common.could_not_add_cart"));
+      setTimeout(() => setAddErr(""), 2500);
+    } finally {
+      setBuying(false);
     }
-    navigate("/checkout");
-  } catch (err: any) {
-    setAddErr(err?.response?.data?.error || t("common.could_not_add_cart"));
-    setTimeout(() => setAddErr(""), 2500);
-  } finally {
-    setBuying(false);
-  }
-};
+  };
+
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     setReviewErr("");
@@ -321,7 +317,6 @@ const onBuyNow = async () => {
         
         {/* ======================= LEFT: GALLERY ======================= */}
         <div className="flex flex-col-reverse sm:flex-row gap-3">
-          {/* Thumbnails */}
           <div className="flex sm:flex-col gap-2 overflow-x-auto sm:overflow-y-auto max-h-[350px] shrink-0 scrollbar-hide">
             {galleryImages.map((img, idx) => (
               <button key={img.id} onClick={() => { 
@@ -341,7 +336,6 @@ const onBuyNow = async () => {
             ))}
           </div>
 
-          {/* Main Image / Video Area */}
           <div className="flex-1">
             <div className="aspect-square rounded-lg overflow-hidden bg-gray-50 dark:bg-gray-800 relative border border-gray-100 dark:border-gray-800">
               {showVideo && videos[0] ? (
@@ -350,7 +344,6 @@ const onBuyNow = async () => {
                 <>
                   <img src={activeImg.url} alt={activeImg.alt} className="w-full h-full object-cover" />
                   
-                  {/* OVERLAY RENDERING */}
                   {activeOverlay && (
                     <div 
                       className="absolute border-2 border-white shadow-xl rounded-md overflow-hidden cursor-pointer z-10 hover:scale-105 transition-transform bg-white"
@@ -361,7 +354,6 @@ const onBuyNow = async () => {
                         transform: "translate(-50%, -50%)",
                       }}
                       onClick={() => {
-                        // Clicking the overlay switches to it as the main image
                         const idx = galleryImages.findIndex(g => g.id === activeOverlay.id);
                         if (idx !== -1) setActiveMediaIdx(idx);
                       }}
@@ -375,7 +367,6 @@ const onBuyNow = async () => {
                 <div className="w-full h-full flex items-center justify-center text-gray-400"><ImageOff className="w-8 h-8" /></div>
               )}
               
-              {/* Navigation Arrows */}
               {galleryImages.length > 1 && !showVideo && (
                 <>
                   <button onClick={() => setActiveMediaIdx(i => (i - 1 + galleryImages.length) % galleryImages.length)} className="absolute left-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronLeft size={16} /></button>
@@ -405,7 +396,6 @@ const onBuyNow = async () => {
           
           <p className="text-xs text-gray-600 dark:text-gray-400 mb-4 line-clamp-3">{product.description || t("product.no_description")}</p>
 
-          {/* Color / Image Selector */}
           {product.images.length > 0 && (
             <div className="mb-4">
               <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">
@@ -431,7 +421,6 @@ const onBuyNow = async () => {
             </div>
           )}
 
-          {/* Size Selector */}
           {availableSizes.length > 0 && (
             <div className="mb-4">
               <p className="text-[11px] font-medium mb-1.5 text-gray-700 dark:text-gray-300">
@@ -460,32 +449,28 @@ const onBuyNow = async () => {
             </div>
           )}
 
-          {/* Stock Badge */}
           <div className="mb-4 text-xs font-medium">
             <span className={isOutOfStock ? "text-red-500" : isLowStock ? "text-orange-500" : "text-green-600"}>
               {isOutOfStock 
                 ? t("product.coming_soon") 
                 : isLowStock 
-                  ? `Low stock: only ${currentStock} left!` 
+                  ? `${t("product.low_stock")}: ${currentStock} ${t("product.left")}` 
                   : `${t("product.in_stock")}: ${currentStock}`}
             </span>
           </div>
 
-                    {/* Quantity + Buy Now + Add to Cart */}
           <div className="flex items-center gap-2 mt-auto">
-            {/* Qty stepper — applies to Add to Cart only */}
             <div className="flex items-center border border-gray-300 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 h-10">
               <button onClick={() => setQty(Math.max(1, qty - 1))} disabled={!canBuy || qty <= 1} className="px-2.5 text-sm disabled:opacity-40">−</button>
               <span className="w-8 text-center text-xs font-semibold">{qty}</span>
               <button onClick={() => setQty(Math.min(qty + 1, currentStock))} disabled={!canBuy || qty >= currentStock} className="px-2.5 text-sm disabled:opacity-40">+</button>
             </div>
 
-            {/* Buy Now — always exactly 1 item → /checkout */}
             <button
               onClick={onBuyNow}
               disabled={!canBuy || buying || adding}
               className="h-10 px-3 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-gray-400 transition flex items-center justify-center gap-1"
-              title="Buy now (1 item)"
+              title={t("product.buy_now")}
             >
               {buying ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -497,7 +482,6 @@ const onBuyNow = async () => {
               )}
             </button>
 
-            {/* Add to Cart — unchanged, uses qty stepper */}
             <button
               onClick={onAdd}
               disabled={!canBuy || adding || buying}

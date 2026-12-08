@@ -1,9 +1,42 @@
 @import "tailwindcss";
-@import 'leaflet/dist/leaflet.css';          
+@import 'leaflet/dist/leaflet.css';
 @import 'leaflet-draw/dist/leaflet.draw.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* =========================================
+   BRAND — soft blue (Tailwind blue scale)
+   Use: bg-brand-50, text-brand-600, border-brand-200, ...
+   ========================================= */
+@theme {
+  --color-brand-50:  #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+}
+
+/* =========================================
+   GLOBAL ANIMATIONS (global scope — NOT inside @media print)
+   ========================================= */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* =========================================
+   RESET
+   ========================================= */
 html, body, #root {
   height: 100%;
   margin: 0;
@@ -19,15 +52,18 @@ body {
   @apply bg-gray-950 text-gray-100;
 }
 
+/* =========================================
+   THEME TOKENS
+   ========================================= */
 :root {
   --text: #6b6375;
   --text-h: #08060d;
   --bg: #fff;
   --border: hwb(260 89% 9%);
   --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
+  --accent: #3b82f6;              /* soft brand blue */
+  --accent-bg: rgba(59, 130, 246, 0.08);
+  --accent-border: rgba(59, 130, 246, 0.4);
   --social-bg: rgba(244, 243, 236, 0.5);
   --shadow:
     rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
@@ -54,9 +90,9 @@ body {
     --bg: #16171d;
     --border: #2e303a;
     --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
+    --accent: #60a5fa;            /* softer brand blue in dark */
+    --accent-bg: rgba(96, 165, 250, 0.12);
+    --accent-border: rgba(96, 165, 250, 0.4);
     --social-bg: rgba(47, 48, 58, 0.5);
     --shadow:
       rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
@@ -67,6 +103,9 @@ body {
   }
 }
 
+/* =========================================
+   ROOT LAYOUT
+   ========================================= */
 #root {
   width: 100%;
   max-width: 100%;
@@ -79,6 +118,9 @@ body {
   box-sizing: border-box;
 }
 
+/* =========================================
+   TYPOGRAPHY
+   ========================================= */
 h1, h2 {
   font-family: var(--heading);
   font-weight: 500;
@@ -89,6 +131,7 @@ h1 {
   font-size: 56px;
   letter-spacing: -1.68px;
   margin: 32px 0;
+
   @media (max-width: 1024px) {
     font-size: 36px;
     margin: 20px 0;
@@ -100,6 +143,7 @@ h2 {
   line-height: 118%;
   letter-spacing: -0.24px;
   margin: 0 0 8px;
+
   @media (max-width: 1024px) {
     font-size: 20px;
   }
@@ -124,17 +168,81 @@ code {
 }
 
 /* =========================================
-   PRINT STYLES (FIXED)
+   SELECTION — brand-tinted
+   ========================================= */
+::selection {
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+
+/* =========================================
+   SCROLLBAR — subtle, brand-tinted thumb on hover
+   ========================================= */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(209 213 219) transparent;
+}
+
+.dark * {
+  scrollbar-color: rgb(55 65 81) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(209 213 219);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #93c5fd; /* brand-300 */
+  background-clip: content-box;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgb(55 65 81);
+  background-clip: content-box;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3b82f6; /* brand-500 */
+  background-clip: content-box;
+}
+
+/* =========================================
+   FOCUS — brand-tinted ring across the app
+   ========================================= */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+
+.animate-fade-in   { animation: fadeIn 140ms ease-out; }
+.animate-slide-down { animation: slideDown 160ms ease-out; }
+
+/* =========================================
+   PRINT STYLES (FIXED — keyframes removed from here)
    ========================================= */
 @media print {
-  /* 1. Force Light Mode styles for printing */
+  /* 1. Force light mode for printing */
   html, body {
     background: white !important;
     color: black !important;
     height: auto !important;
   }
 
-  /* 2. Override the flexbox layout on #root so it flows like a normal document */
+  /* 2. Override flex layout on #root so it flows normally */
   #root {
     display: block !important;
     min-height: auto !important;
@@ -151,7 +259,7 @@ code {
     visibility: visible;
   }
 
-  /* 5. Position it at the top left of the page */
+  /* 5. Position it at the top-left of the page */
   .print-only {
     position: absolute;
     left: 0;
@@ -171,7 +279,7 @@ code {
     display: none !important;
   }
 
-  /* 7. Set page margins */
+  /* 7. Page margins */
   @page {
     margin: 1.5cm;
     size: auto;

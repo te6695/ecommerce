@@ -3,8 +3,10 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
   ReactNode,
 } from "react";
+import { useNavigate } from "react-router-dom";
 import api from "../api/axios";
 
 export type User = {
@@ -44,6 +46,10 @@ const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
+  
+  // Prevents redirect loops
+  const isHandlingRestriction = useRef(false);
 
   const isProfileReady = !!(
     user &&
@@ -89,6 +95,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // --- LISTEN FOR SYSTEM RESTRICTIONS (Blocked / Maintenance) ---
+  useEffect(() => {
+    const handleRestricted = (e: Event) => {
+      if (isHandlingRestriction.current) return;
+      isHandlingRestriction.current = true;
+
+      const customEvent = e as CustomEvent;
+      const data = customEvent.detail;
+      
+      // Clear the user session
+      setUser(null);
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+
+      // Redirect to the Blocked page
+      navigate("/blocked", {
+        replace: true,
+        state: {
+          maintenance: data.maintenance || false,
+          reason: data.error || data.block_reason || "Access denied.",
+          schedule: data.schedule || null,
+          support_email: data.support_email || "support@aistore.local",
+          email: user?.email || "",
+        },
+      });
+
+      // Reset the flag after a short delay so future blocks can be caught
+      setTimeout(() => {
+        isHandlingRestriction.current = false;
+      }, 2000);
+    };
+
+    window.addEventListener("system-restricted", handleRestricted);
+    return () => window.removeEventListener("system-restricted", handleRestricted);
+  }, [navigate, user?.email]);
+
+
   useEffect(() => {
     const token = localStorage.getItem("access_token");
     if (!token) {
@@ -105,7 +148,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string) => {
     const { data } = await api.post("/auth/login/", { email, password });
 
-    // If 2FA is required, don't log in yet. Throw a special object.
     if (data.requires_2fa) {
       throw { requires_2fa: true, email: data.email };
     }
@@ -134,10 +176,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data.user as User;
   };
 
-   const logout = () => {
+  const logout = () => {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
-    setUser(null); // <--- THIS must be here
+    setUser(null);
     window.dispatchEvent(new Event("cart-updated"));
   };
 

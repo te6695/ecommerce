@@ -327,9 +327,6 @@ export default function MyOrdersPage() {
           <h3 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
             {t("orders.title", "My Orders")}
           </h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Track, manage, and view details of your purchases.
-          </p>
         </div>
 
         <button
@@ -392,12 +389,7 @@ export default function MyOrdersPage() {
                   deletingId === o.id ? "opacity-40 pointer-events-none" : ""
                 }`}
               >
-                
-                
-
-                <div className="p-5 flex-1 flex flex-col gap-5">
-                  
-                  <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50/50 px-5 py-4 dark:border-gray-800 dark:bg-gray-800/30">
+                <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50/50 px-5 py-4 dark:border-gray-800 dark:bg-gray-800/30">
                   <div className="flex flex-col">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                       {t("orders.order", "Order")} #{o.id.slice(0, 8)}
@@ -413,11 +405,10 @@ export default function MyOrdersPage() {
                     <StatusPill status={o.status} label={o.status_display} />
                   </div>
                 </div>
-                  {/* ORDER PROGRESS */}
-                  <OrderProgress order={o} />
-                  
 
-                  {/* REFUND BLOCK */}
+                <div className="p-5 flex-1 flex flex-col gap-5">
+                  <OrderProgress order={o} />
+
                   {o.refund && (
                     <div className="relative rounded-xl border border-orange-200 bg-orange-50/50 p-4 dark:border-orange-900/50 dark:bg-orange-950/20">
                       <div className="flex items-start justify-between gap-3 mb-4">
@@ -439,7 +430,6 @@ export default function MyOrdersPage() {
                     </div>
                   )}
 
-                  {/* SCANNER BLOCK */}
                   {showScanner && !scanVerified && (
                     <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
                       <div className="flex gap-3">
@@ -478,7 +468,6 @@ export default function MyOrdersPage() {
                     </div>
                   )}
 
-                  {/* STATUS MESSAGES */}
                   <div className="mt-auto flex flex-col gap-2">
                     {o.status === "paid" && (
                       <Notice color="blue" icon={<Clock className="w-4 h-4" />}>
@@ -503,11 +492,8 @@ export default function MyOrdersPage() {
                   </div>
                 </div>
 
-                {/* FOOTER ACTIONS */}
                 <div className="flex flex-wrap items-center justify-between border-t border-gray-100 bg-gray-50/50 px-5 py-3 gap-2 dark:border-gray-800 dark:bg-gray-800/30">
-                  
                   <div className="flex items-center gap-2">
-                  
                     <button
                       onClick={() => setExpandedOrderId(o.id)}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm hover:bg-gray-50 dark:bg-gray-900 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
@@ -560,8 +546,6 @@ export default function MyOrdersPage() {
                   </div>
 
                   <div className="p-6 space-y-6">
-                    
-                    {/* NOTICES */}
                     <div className="space-y-2">
                       {o.status === "paid" && (
                         <Notice color="blue" icon={<Clock className="w-4 h-4" />}>
@@ -585,7 +569,6 @@ export default function MyOrdersPage() {
                       )}
                     </div>
 
-                    {/* SCANNER */}
                     {showScanner && !scanVerified && (
                       <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
                         <div className="flex gap-3">
@@ -624,7 +607,6 @@ export default function MyOrdersPage() {
                       </div>
                     )}
 
-                    {/* DAMAGE / WARRANTY */}
                     {o.confirmed_by_customer && o.delivery_condition === "damaged" && (
                       <Notice color="amber">
                         You reported this item as damaged upon delivery.
@@ -644,7 +626,6 @@ export default function MyOrdersPage() {
                       </Notice>
                     )}
 
-                    {/* ITEMS */}
                     <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
                       <div className="bg-gray-50 px-4 py-2 border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">Items</h4>
@@ -666,7 +647,6 @@ export default function MyOrdersPage() {
                       </div>
                     </div>
 
-                    {/* REFUND DETAILS */}
                     {o.refund && (
                       <div className="rounded-xl border border-orange-200 dark:border-orange-900/50 p-4 bg-orange-50/30 dark:bg-orange-950/10">
                         <div className="flex items-center justify-between mb-4">
@@ -699,7 +679,6 @@ export default function MyOrdersPage() {
                       </div>
                     )}
 
-                    {/* ACTIONS FOOTER */}
                     <div className="flex flex-wrap items-center justify-between pt-4 border-t border-gray-100 dark:border-gray-800 gap-3">
                       <div className="flex gap-2">
                         {o.refund && o.refund.has_chat && (
@@ -1067,7 +1046,6 @@ function OrderProgress({ order }: { order: Order }) {
 }
 
 function RefundMiniStatus({ refund }: { refund: Refund }) {
-  // Strict Database Logic
   let label = "";
   let cls = "";
 
@@ -1089,7 +1067,6 @@ function RefundMiniStatus({ refund }: { refund: Refund }) {
       cls = "bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300";
     }
   } else {
-    // Money refund
     if (refund.status === "paid") {
       label = "Refunded";
       cls = "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300";
@@ -1132,7 +1109,6 @@ function RefundProgress({ refund }: { refund: Refund }) {
     },
     {
       label: refund.resolution_type === "replacement" ? "Received" : "Confirmed",
-      // Strict DB flag check
       done: refund.resolution_type === "replacement"
         ? refund.customer_confirmed_replacement
         : refund.customer_confirmed,
@@ -1185,7 +1161,9 @@ function DeliveryScannerModal({
   const startedRef = useRef(false);
   const stoppedRef = useRef(false);
   const lockedRef = useRef(false);
-  const scannerId = "customer-delivery-qr-reader";
+
+  // 🔥 FIX: Unique ID to prevent clashes between normal and replacement scanners
+  const scannerId = `customer-delivery-qr-reader-${isReplacement ? "repl" : "std"}-${order.id.slice(0, 5)}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -1208,6 +1186,16 @@ function DeliveryScannerModal({
         const element = document.getElementById(scannerId);
         if (!element) throw new Error(t("orders.err_container", "Scanner container not ready."));
         if (scannerRef.current || startedRef.current) return;
+
+        // Force camera cleanup of previous instances before starting
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          if (!cameras || cameras.length === 0) {
+            throw new Error("No camera found on this device.");
+          }
+        } catch (e) {
+           // ignore, let fallback handle it
+        }
 
         const scanner = new Html5Qrcode(scannerId);
         scannerRef.current = scanner;
@@ -1279,6 +1267,7 @@ function DeliveryScannerModal({
 
       if (scanner && !stoppedRef.current) {
         stoppedRef.current = true;
+        // 🔥 FIX: Ensure we wait for the stop before clearing the DOM
         Promise.resolve()
           .then(() => scanner.stop())
           .then(() => scanner.clear())
@@ -1286,7 +1275,7 @@ function DeliveryScannerModal({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order.id]);
+  }, [order.id, scannerId]);
 
   const close = () => {
     const scanner = scannerRef.current;

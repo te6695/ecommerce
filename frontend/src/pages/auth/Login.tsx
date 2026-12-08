@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Mail, Lock, Eye, EyeOff, ShieldCheck, X } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ShieldCheck, X, AlertTriangle, Clock } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
@@ -17,6 +17,44 @@ type Props = {
   onClose?: () => void;
 };
 
+// --- Helper Hook for Countdowns ---
+function useCountdown(targetDate: string | Date | number | null | undefined) {
+  const [timeLeft, setTimeLeft] = useState<string>("");
+
+  useEffect(() => {
+    if (!targetDate) return;
+
+    const interval = setInterval(() => {
+      const now = new Date().getTime();
+      const target = new Date(targetDate).getTime();
+      const distance = target - now;
+
+      if (distance < 0) {
+        clearInterval(interval);
+        setTimeLeft("");
+        return;
+      }
+
+      const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+      const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+      const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+      let formatted = "";
+      if (days > 0) formatted += `${days}d `;
+      if (hours > 0) formatted += `${hours}h `;
+      if (minutes > 0) formatted += `${minutes}m `;
+      formatted += `${seconds}s`;
+
+      setTimeLeft(formatted);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [targetDate]);
+
+  return timeLeft;
+}
+
 export default function Login({ isModal, onClose }: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -27,6 +65,13 @@ export default function Login({ isModal, onClose }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Attempts State
+  const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
+
+  // Maintenance State
+  const [maintenance, setMaintenance] = useState<{ reason: string; schedule: string | null } | null>(null);
+  const maintenanceCountdown = useCountdown(maintenance?.schedule || null);
 
   // 2FA state
   const [requires2FA, setRequires2FA] = useState(false);
@@ -54,7 +99,7 @@ export default function Login({ isModal, onClose }: Props) {
         await mergeGuestCart();
         handleUserNavigation(data.user);
       } catch (e: any) {
-        setErr(e.response?.data?.error || t("auth.telegram_login_failed"));
+        handleAuthError(e);
       } finally {
         setLoading(false);
       }
@@ -77,6 +122,38 @@ export default function Login({ isModal, onClose }: Props) {
     };
   }, []);
 
+  const handleAuthError = (e: any) => {
+    const data = e.response?.data || {};
+    
+    if (data.maintenance) {
+      setMaintenance({
+        reason: data.error,
+        schedule: data.schedule || null,
+      });
+      return;
+    }
+
+    // Redirect to Blocked page if account is blocked
+    if (data.blocked) {
+      if (isModal && onClose) onClose(); // Close modal if open
+      
+      navigate("/blocked", {
+        state: {
+          reason: data.block_reason || "Your account has been temporarily suspended.",
+          support_email: data.support_email || "support@aistore.local",
+          email: email,
+        },
+      });
+      return;
+    }
+    
+    if (data.attempts_left !== undefined) {
+      setAttemptsLeft(data.attempts_left);
+    }
+    
+    setErr(data.error || t("auth.login_failed"));
+  };
+
   const handleUserNavigation = (user: any) => {
     if (user.must_change_password) {
       navigate("/change-password");
@@ -93,6 +170,7 @@ export default function Login({ isModal, onClose }: Props) {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
+    setAttemptsLeft(null);
     setLoading(true);
     try {
       const user = await login(email, password);
@@ -102,19 +180,7 @@ export default function Login({ isModal, onClose }: Props) {
         setRequires2FA(true);
         return;
       }
-
-      const data = e.response?.data || {};
-      if (data.blocked) {
-        navigate("/blocked", {
-          state: {
-            reason: data.block_reason,
-            support_email: data.support_email,
-            email: email,
-          },
-        });
-        return;
-      }
-      setErr(data.error || t("auth.login_failed"));
+      handleAuthError(e);
     } finally {
       setLoading(false);
     }
@@ -158,65 +224,71 @@ export default function Login({ isModal, onClose }: Props) {
       await mergeGuestCart();
       handleUserNavigation(data.user);
     } catch (e: any) {
-      const data = e.response?.data || {};
-      if (data.blocked) {
-        navigate("/blocked", {
-          state: {
-            reason: data.block_reason,
-            support_email: data.support_email,
-          },
-        });
-        return;
-      }
-      setErr(data.error || t("auth.google_login_failed"));
+      handleAuthError(e);
     } finally {
       setLoading(false);
     }
   };
 
-  // Wrapper for both Modal and Standalone routing
+  // --- RENDER: MAINTENANCE MODE ---
+  if (maintenance) {
+    return (
+      <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12'}`}>
+        <div className="bg-white dark:bg-gray-900 w-full p-8 rounded-xl shadow-sm max-w-sm text-center relative">
+          {!isModal && (
+            <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
+              <X className="w-5 h-5" />
+            </button>
+          )}
+          <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
+          <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">System Under Maintenance</h3>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">{maintenance.reason}</p>
+          
+          {maintenance.schedule && maintenanceCountdown && (
+            <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg flex flex-col items-center">
+              <span className="text-xs text-gray-500 uppercase tracking-wide mb-1">Expected Back Online In</span>
+              <span className="text-2xl font-mono font-bold text-blue-600 dark:text-blue-400">{maintenanceCountdown}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // --- RENDER: STANDARD LOGIN ---
   return (
     <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors'}`}>
       <div className={`bg-white dark:bg-gray-900 w-full transition-colors ${isModal ? 'p-6 sm:p-8' : 'border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm max-w-sm relative'}`}>
-
+        
         {!isModal && (
           <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
             <X className="w-5 h-5" />
           </button>
         )}
 
-
-        <div
-          role="note"
-          aria-label={t("nav.info")}
-          tabIndex={0}
-          className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300"
-        >
-          <ShieldCheck
-            aria-hidden="true"
-            className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
-          />
+        <div className="flex items-center justify-center w-full gap-2 text-sm text-gray-600 dark:text-gray-300 mb-6">
+          <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{t("nav.info")}</span>
         </div>
-
-
 
         <h3 className="text-2xl font-bold mb-6 text-center text-gray-800 dark:text-gray-100">
           {requires2FA ? t("auth.two_factor_title") : t("auth.sign_in")}
         </h3>
 
+        {/* Standard Errors & Remaining Attempts Warning */}
         {err && (
-          <p className="text-red-600 dark:text-red-400 text-sm mb-3 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded border border-red-200 dark:border-red-900">
-            {err}
-          </p>
+          <div className={`text-sm mb-3 font-medium p-2 rounded border ${attemptsLeft !== null ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900' : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900'}`}>
+            <p>{err}</p>
+            {attemptsLeft !== null && (
+              <p className="text-xs mt-1 font-bold">Careful! You have {attemptsLeft} attempts remaining.</p>
+            )}
+          </div>
         )}
 
         {requires2FA ? (
           <form onSubmit={onVerify2FA} className="space-y-4">
             <p className="text-sm text-center text-gray-500 mb-4">
-              {isBackupMode
-                ? t("auth.two_factor_enter_backup")
-                : t("auth.two_factor_enter_app")}
+              {isBackupMode ? t("auth.two_factor_enter_backup") : t("auth.two_factor_enter_app")}
             </p>
 
             <div className="flex justify-center mb-4 text-blue-600">
@@ -250,9 +322,7 @@ export default function Login({ isModal, onClose }: Props) {
               }}
               className="w-full text-sm text-blue-600 dark:text-blue-400 hover:underline pt-2"
             >
-              {isBackupMode
-                ? t("auth.use_authenticator")
-                : t("auth.use_backup_code")}
+              {isBackupMode ? t("auth.use_authenticator") : t("auth.use_backup_code")}
             </button>
 
             <button
@@ -304,13 +374,8 @@ export default function Login({ isModal, onClose }: Props) {
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                    title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
                   >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </label>
@@ -351,7 +416,6 @@ export default function Login({ isModal, onClose }: Props) {
                 shape="rectangular"
                 width="320"
               />
-              {/* Telegram Login Widget renders here */}
               <div id="telegram-login-container" className="flex justify-center w-full"></div>
             </div>
 

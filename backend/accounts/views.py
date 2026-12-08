@@ -31,13 +31,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.db.models import Sum
-from store.models import Order,Product
+from store.models import Order, Product
 
 from .models import (
     Role, UserPermission, PermissionCatalog,
     PasswordResetOTP, AccountAppeal,
-    Notification,
+    Notification, SystemSettings,
 )
+
+from rest_framework.permissions import IsAdminUser
+from .serializers import SystemSettingsSerializer
 from .permissions import HasPermCode
 from .serializers import (
     AccountAppealSerializer,
@@ -55,7 +58,6 @@ from .serializers import (
     RequestPasswordResetSerializer,
     VerifyOTPSerializer,
     ResetPasswordWithOTPSerializer,
-    # ---- NEW ----
     VerifySignupOTPSerializer,
     ResendSignupOTPSerializer,
 )
@@ -65,6 +67,7 @@ logger = logging.getLogger(__name__)
 ACTIVE_ORDER_STATUSES = [
     "pending", "paid", "processing", "shipped", "refund_requested",
 ]
+
 # ============================================================
 # HELPERS
 # ============================================================
@@ -72,10 +75,8 @@ def issue_tokens(user):
     refresh = RefreshToken.for_user(user)
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
-
 def error(msg, code=400):
     return Response({"error": msg}, status=code)
-
 
 def get_customer_role():
     role, _ = Role.objects.get_or_create(
@@ -90,6 +91,25 @@ def get_customer_role():
         },
     )
     return role
+
+
+# ============================================================
+# SYSTEM SETTINGS
+# ============================================================
+class SystemSettingsView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        settings = SystemSettings.load()
+        return Response(SystemSettingsSerializer(settings).data)
+
+    def patch(self, request):
+        settings = SystemSettings.load()
+        serializer = SystemSettingsSerializer(settings, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data)
+        return Response(serializer.errors, status=400)
 
 
 # ============================================================
@@ -148,7 +168,6 @@ class Verify2FASetupView(APIView):
 
 
 class Disable2FAView(APIView):
-    """Optional but recommended: allows a user to turn 2FA off."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -170,12 +189,12 @@ class Disable2FAView(APIView):
         ])
         return Response({"message": "2FA disabled."})
 
+
 # ============================================================
 # GOOGLE TOKEN VERIFICATION
 # ============================================================
 _google_request = grequests.Request()
 _orig_getaddrinfo = socket.getaddrinfo
-
 
 def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     if family == 0:
@@ -188,7 +207,6 @@ def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
         except socket.gaierror:
             pass
     return _orig_getaddrinfo(host, port, family, type, proto, flags)
-
 
 def _verify_google_token(raw_token: str, max_attempts: int = 3):
     last_err = None
@@ -230,6 +248,12 @@ class CustomerSignupView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        # 1. Check System Settings
+        sys_settings = SystemSettings.load()
+        if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
+            reason = sys_settings.block_reason or "New registrations are temporarily disabled."
+            return Response({"error": reason}, status=status.HTTP_403_FORBIDDEN)
+
         s = CustomerSignupSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         user = s.save()
@@ -285,13 +309,63 @@ class LoginView(APIView):
 
         user = authenticate(request, email=email, password=password)
         if not user:
-            return error("Invalid credentials", status.HTTP_401_UNAUTHORIZED)
+            try:
+                target_user = User.objects.get(email__iexact=email)
+                is_admin = target_user.is_superuser or (target_user.role and target_user.role.name == "admin")
+                
+                if not is_admin:
+                    if target_user.last_failed_login and timezone.now() - target_user.last_failed_login > timedelta(hours=1):
+                        target_user.failed_login_attempts = 0
 
+                    target_user.failed_login_attempts += 1
+                    target_user.last_failed_login = timezone.now()
+
+                    # Auto-block after 5 attempts
+                    if target_user.failed_login_attempts >= 5:
+                        target_user.is_blocked = True
+                        target_user.block_reason = "Auto-blocked due to 5 consecutive failed login attempts."
+                        target_user.blocked_at = timezone.now()
+                        target_user.save()
+                        return Response(
+                            {
+                                "error": "Account locked due to too many failed attempts.",
+                                "blocked": True,
+                                "block_reason": target_user.block_reason,
+                                "support_email": sys_settings.support_email
+                            }, 
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    
+                    target_user.save()
+                    
+                    # RETURN REMAINING ATTEMPTS
+                    attempts_left = max(0, 5 - target_user.failed_login_attempts)
+                    return Response(
+                        {"error": f"Invalid credentials. You have {attempts_left} attempts remaining.", "attempts_left": attempts_left},
+                        status=status.HTTP_401_UNAUTHORIZED
+                    )
+            except User.DoesNotExist:
+                pass
+            
+            return error("Invalid credentials", status.HTTP_401_UNAUTHORIZED)
+        # 3. Check System Settings (BYPASS FOR ADMINS)
+        is_admin = user.is_superuser or (user.role and user.role.name == "admin")
+        
+        if not is_admin:
+            sys_settings = SystemSettings.load()
+            if not sys_settings.system_login_enabled:
+                reason = sys_settings.block_reason or "System is under maintenance."
+                if sys_settings.maintenance_scheduled_at:
+                    reason += f" Expected back online: {sys_settings.maintenance_scheduled_at.strftime('%Y-%m-%d %H:%M')}."
+                return Response(
+                    {"error": reason, "maintenance": True},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        # 4. Standard Checks (Active, Verified, Blocked)
         if not user.is_active:
             return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
-        is_admin = user.is_superuser or (user.role and user.role.name == "admin")
-        
         if not user.is_email_verified and not is_admin:
             return Response(
                 {
@@ -303,15 +377,17 @@ class LoginView(APIView):
             )
 
         if user.is_blocked:
-            return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                    "support_email": "support@aistore.local",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            # Admins can never be manually blocked either (failsafe)
+            if not is_admin:
+                return Response(
+                    {
+                        "error": "Your account has been blocked.",
+                        "blocked": True,
+                        "block_reason": user.block_reason or "",
+                        "support_email": sys_settings.support_email,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         # --- 2FA CHECK ---
         if user.two_factor_enabled:
@@ -320,8 +396,10 @@ class LoginView(APIView):
                 "email": user.email,
             })
 
+        # 5. Success - Reset Attempts
         user.last_login = timezone.now()
-        user.save(update_fields=["last_login"])
+        user.failed_login_attempts = 0
+        user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
             "user": UserSerializer(user).data,
@@ -329,9 +407,7 @@ class LoginView(APIView):
             "must_change_password": user.must_change_password,
             "is_profile_complete": user.is_profile_complete,
         })
-
 class TwoFactorLoginView(APIView):
-    """Step 2 of login: validate TOTP or backup code and issue tokens."""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -356,7 +432,7 @@ class TwoFactorLoginView(APIView):
                     "error": "Your account has been blocked.",
                     "blocked": True,
                     "block_reason": user.block_reason or "",
-                    "support_email": "support@aistore.local",
+                    "support_email": sys_settings.support_email,
                 },
                 status=403,
             )
@@ -384,7 +460,8 @@ class TwoFactorLoginView(APIView):
             return Response({"error": "Invalid 2FA code."}, status=400)
 
         user.last_login = timezone.now()
-        user.save(update_fields=["last_login"])
+        user.failed_login_attempts = 0 # Reset failed attempts on successful 2FA
+        user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
             "user": UserSerializer(user).data,
@@ -409,16 +486,7 @@ class MeView(APIView):
 # ============================================================
 # NOTIFICATIONS
 # ============================================================
-
 class NotificationListView(APIView):
-    """
-    Returns the authenticated user's notifications.
-
-    GET /auth/notifications/
-
-    Optional:
-        ?unread=true
-    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -458,11 +526,6 @@ class NotificationListView(APIView):
 
 
 class NotificationMarkReadView(APIView):
-    """
-    Marks one notification as read.
-
-    POST /auth/notifications/<notification_id>/read/
-    """
     permission_classes = [IsAuthenticated]
 
     def post(self, request, notification_id):
@@ -487,11 +550,6 @@ class NotificationMarkReadView(APIView):
 
 
 class NotificationMarkAllReadView(APIView):
-    """
-    Marks all notifications belonging to the current user as read.
-
-    POST /auth/notifications/read-all/
-    """
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -512,11 +570,6 @@ class NotificationMarkAllReadView(APIView):
 
 
 class NotificationUnreadCountView(APIView):
-    """
-    Returns only the unread notification count.
-
-    GET /auth/notifications/unread-count/
-    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -528,12 +581,8 @@ class NotificationUnreadCountView(APIView):
         return Response({
             "unread_count": count,
         })
-class NotificationDeleteView(APIView):
-    """
-    Deletes one notification belonging to the current user.
 
-    DELETE /auth/notifications/<notification_id>/delete/
-    """
+class NotificationDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, notification_id):
@@ -552,6 +601,7 @@ class NotificationDeleteView(APIView):
             },
             status=status.HTTP_204_NO_CONTENT,
         )
+
 class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -616,7 +666,16 @@ class GoogleAuthView(APIView):
 
         customer_role = get_customer_role()
         user = User.objects.filter(email__iexact=email).first()
-
+        if user:
+            is_admin = user.is_superuser or (user.role and user.role.name == "admin")
+            
+            if not is_admin:
+                sys_settings = SystemSettings.load()
+                if not sys_settings.system_login_enabled:
+                    return Response(
+                        {"error": sys_settings.block_reason or "System is under maintenance."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
         if user is None:
             try:
                 user = User.objects.create_user(
@@ -658,7 +717,7 @@ class GoogleAuthView(APIView):
                         "error": "Your account has been blocked.",
                         "blocked": True,
                         "block_reason": user.block_reason or "",
-                        "support_email": "support@aistore.local",
+                        "support_email": sys_settings.support_email,
                     },
                     status=status.HTTP_403_FORBIDDEN,
                 )
@@ -671,7 +730,8 @@ class GoogleAuthView(APIView):
             })
 
         user.last_login = timezone.now()
-        user.save(update_fields=["last_login"])
+        user.failed_login_attempts = 0
+        user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
             "user": UserSerializer(user).data,
@@ -749,6 +809,7 @@ class BlockCustomerView(APIView):
         target.is_blocked = s.validated_data["is_blocked"]
         target.block_reason = s.validated_data.get("block_reason", "")
         target.blocked_at = timezone.now() if target.is_blocked else None
+        target.failed_login_attempts = 0 # Reset attempts when admin blocks/unblocks
         target.save()
 
         return Response(UserSerializer(target).data)
@@ -991,14 +1052,12 @@ class RequestPasswordResetView(APIView):
             email__iexact=email, is_active=True
         ).first()
 
-        # ── NEW: reject unknown emails explicitly ──
         if not user:
             return Response(
                 {"error": "No account found with this email address."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # Invalidate any previous unused OTPs
         PasswordResetOTP.objects.filter(
             user=user, is_used=False
         ).update(is_used=True)
@@ -1057,13 +1116,13 @@ class ResetPasswordView(APIView):
         return Response({
             "message": "Password reset successfully. You can now log in."
         })
+
 class GenerateTelegramLinkView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         user = request.user
 
-        # Telegram is a login method — only customers may link it.
         if not user.role or user.role.name != "customer":
             return Response(
                 {"error": "Telegram linking is only available for customers."},
@@ -1077,8 +1136,8 @@ class GenerateTelegramLinkView(APIView):
         bot_username = "dbuis_bot"
         link = f"https://t.me/{bot_username}?start={code}"
         return Response({"link": link})
+
 class TelegramWebhookView(APIView):
-    """Receives messages from Telegram."""
     permission_classes = [] 
 
     def post(self, request):
@@ -1098,12 +1157,10 @@ class TelegramWebhookView(APIView):
 
         print(f" [Telegram Webhook] Received: '{text}' from chat {chat_id}")
 
-        # 1. Handle plain /start (No code)
         if text == "/start":
             self.send_telegram_message(token, chat_id, 
                 "Welcome to  our Store Bot!\n\n")
 
-        # 2. Handle /start with a linking code
         elif text.startswith("/start "):
             try:
                 code = text.split(" ")[1]
@@ -1118,7 +1175,6 @@ class TelegramWebhookView(APIView):
             except User.DoesNotExist:
                 self.send_telegram_message(token, chat_id, " Invalid or expired link code.")
 
-        # 3. Handle /orders
         elif text == "/orders":
             user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
             if not user:
@@ -1146,7 +1202,6 @@ class TelegramWebhookView(APIView):
             print(f" [Telegram Send] Failed: {e}")
 
 class TelegramLoginWidgetView(APIView):
-    """Handles the LEGACY Telegram Login Widget data."""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -1156,7 +1211,6 @@ class TelegramLoginWidgetView(APIView):
         if not bot_token:
             return Response({"error": "Telegram not configured."}, status=500)
 
-        # 1. Verify the hash (Legacy Flow)
         received_hash = data.pop("hash", None)
         if not received_hash:
             return Response({"error": "Missing hash."}, status=400)
@@ -1172,12 +1226,10 @@ class TelegramLoginWidgetView(APIView):
         if calculated_hash != received_hash:
             return Response({"error": "Invalid Telegram data."}, status=400)
 
-        # 2. Extract User Info (Legacy fields)
         telegram_id = str(data.get("id"))
         first_name = data.get("first_name", "")
-        phone_number = data.get("phone_number", "") # Will be empty unless requested in script
+        phone_number = data.get("phone_number", "")
 
-        # 3. Find or create the user
         user = User.objects.filter(telegram_chat_id=telegram_id).first()
 
         if not user:
@@ -1203,12 +1255,12 @@ class TelegramLoginWidgetView(APIView):
                 user.phone = phone_number
                 user.save(update_fields=["phone"])
 
-        # 4. Handle 2FA
         if user.two_factor_enabled:
             return Response({"requires_2fa": True, "email": user.email})
 
         user.last_login = timezone.now()
-        user.save(update_fields=["last_login"])
+        user.failed_login_attempts = 0
+        user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
             "user": UserSerializer(user).data,
@@ -1218,7 +1270,6 @@ class TelegramLoginWidgetView(APIView):
         })
 
 class VerifySignupOTPView(APIView):
-    """Confirms the signup OTP and issues JWT tokens."""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -1235,7 +1286,8 @@ class VerifySignupOTPView(APIView):
         otp.save(update_fields=["is_used"])
 
         user.last_login = timezone.now()
-        user.save(update_fields=["last_login"])
+        user.failed_login_attempts = 0
+        user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
             "message": "Email verified successfully.",
@@ -1260,7 +1312,6 @@ class ResendSignupOTPView(APIView):
 class StaffProfileUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
-    # Strict allowlist — email is completely removed
     ALLOWED_FIELDS = {"full_name", "phone", "location"}
 
     def patch(self, request):
@@ -1282,7 +1333,6 @@ class StaffProfileUpdateView(APIView):
         errors = {}
         updated = []
 
-        # ---- full_name ----
         if "full_name" in request.data:
             new_name = str(request.data["full_name"]).strip()
             if not new_name:
@@ -1291,7 +1341,6 @@ class StaffProfileUpdateView(APIView):
                 user.full_name = new_name
                 updated.append("full_name")
 
-        # ---- phone ----
         if "phone" in request.data:
             new_phone = str(request.data["phone"]).strip()
             digits = (
@@ -1303,7 +1352,6 @@ class StaffProfileUpdateView(APIView):
                 user.phone = new_phone
                 updated.append("phone")
 
-        # ---- location ----
         if "location" in request.data:
             new_location = str(request.data["location"]).strip()
             if new_location != user.location:
@@ -1323,6 +1371,7 @@ class StaffProfileUpdateView(APIView):
             "updated": updated,
             "user": UserSerializer(user).data,
         })
+
 class StaffChangePasswordView(APIView):
    
     permission_classes = [IsAuthenticated]
@@ -1350,18 +1399,17 @@ class StaffChangePasswordView(APIView):
         user.save(update_fields=["password", "must_change_password"])
 
         return Response({"message": "Password changed successfully."})
+
 # ============================================================
 # ADMIN EMAIL CHANGE (confirm via OLD email)
 # ============================================================
 class RequestEmailChangeView(APIView):
-    
     permission_classes = [IsAuthenticated]
     OTP_EXPIRY_MINUTES = 10
 
     def post(self, request):
         user = request.user
 
-        # Admin-only
         if not user.role or user.role.name != "admin":
             return Response(
                 {"error": "Only admins can change email."},
@@ -1400,11 +1448,9 @@ class RequestEmailChangeView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Store the pending target
         user.pending_email = new_email
         user.save(update_fields=["pending_email"])
 
-        # Invalidate any previous email_change OTPs
         PasswordResetOTP.objects.filter(
             user=user, purpose="email_change", is_used=False
         ).update(is_used=True)
@@ -1431,7 +1477,6 @@ class RequestEmailChangeView(APIView):
                 f"[EmailChange] delivery failed for {user.email}: "
                 f"{e.code} {e.detail}"
             )
-            # Clear pending on failure so nothing is half-applied
             user.pending_email = None
             user.save(update_fields=["pending_email"])
             return Response(
@@ -1439,8 +1484,6 @@ class RequestEmailChangeView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        # Do NOT leak the new email in the response — the OTP goes
-        # to the current inbox, which is the trust anchor.
         return Response({
             "message": (
                 f"A confirmation code was sent to your current email "
@@ -1451,7 +1494,6 @@ class RequestEmailChangeView(APIView):
 
 
 class ConfirmEmailChangeView(APIView):
-    
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -1489,7 +1531,6 @@ class ConfirmEmailChangeView(APIView):
 
         new_email = user.pending_email.lower()
 
-        # Re-check uniqueness (race-safe)
         if User.objects.filter(email__iexact=new_email).exclude(
             pk=user.pk
         ).exists():
@@ -1500,17 +1541,13 @@ class ConfirmEmailChangeView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Apply atomically
         user.email = new_email
         user.pending_email = None
-        # Keep is_email_verified True — they proved control of the
-        # old address; nothing else to verify.
         user.save(update_fields=["email", "pending_email"])
 
         otp.is_used = True
         otp.save(update_fields=["is_used"])
 
-        # Audit trail (optional but recommended for admins)
         Notification.objects.create(
             user=user,
             notification_type="account",
@@ -1526,7 +1563,6 @@ class ConfirmEmailChangeView(APIView):
 
 
 def _mask_email(email: str) -> str:
-   
     try:
         local, domain = email.split("@", 1)
         if len(local) <= 2:
@@ -1568,7 +1604,6 @@ class AIChatbotView(APIView):
             print(f"[Django AI Error] {e}")
             return Response({"reply": "I'm having trouble connecting right now. Try again later."})
 
-        # 3. Database Search
         if ai_reply.startswith("[SEARCH:"):
             raw_command = ai_reply.replace("[SEARCH:", "").replace("]", "")
             
@@ -1615,7 +1650,6 @@ class AIChatbotView(APIView):
                 else:
                     final_reply = "I found the product, but I'm not sure how to format the response."
 
-            # 4. Translate via FastAPI ONLY if needed
             if is_amharic_request:
                 try:
                     trans_res = requests.post(

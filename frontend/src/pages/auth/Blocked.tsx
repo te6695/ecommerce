@@ -11,7 +11,9 @@ export default function Blocked() {
   };
   
   const reason = location.state?.reason || "Blocked by admin";
-  const supportEmail = location.state?.support_email || "support@aistore.local";
+  
+  // ONLY use what the backend sent. No hardcoded fallback.
+  const supportEmail = location.state?.support_email;
 
   const [email, setEmail] = useState(location.state?.email || "");
   const [message, setMessage] = useState("");
@@ -39,9 +41,9 @@ export default function Blocked() {
     } finally {
       setLoading(false);
     }
-  }
-  {
-  const { t } = useTranslation();
+  };
+
+  const gmailLink = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(supportEmail || "")}&su=${encodeURIComponent("Account Appeal - " + email)}&body=${encodeURIComponent("Hello Admin,\n\nMy account is blocked.\nEmail: " + email + "\n\nMessage: " + message)}`;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-4 transition-colors">
@@ -57,9 +59,17 @@ export default function Blocked() {
           </p>
           <p className="text-gray-600 dark:text-gray-400 leading-normal">
             {t("blocked.main")}
-            <span className="font-semibold text-blue-600 dark:text-blue-400 underline">
-              {supportEmail}
-            </span>.
+            {supportEmail && (
+              <a 
+                href={gmailLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+              >
+                {supportEmail}
+              </a>
+            )}
+            .
           </p>
         </div>
 
@@ -136,5 +146,4 @@ export default function Blocked() {
       </div>
     </div>
   );
-}
 }

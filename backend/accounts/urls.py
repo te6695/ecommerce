@@ -42,6 +42,7 @@ urlpatterns = [
     path("permissions/override/", views.OverrideCreateUpdateView.as_view()),
     path("permissions/override/user/<uuid:user_id>/", views.UserOverrideListView.as_view()),
     path("permissions/override/<int:override_id>/", views.OverrideDeleteView.as_view()),
+    path("system-settings/", views.SystemSettingsView.as_view(), name="system-settings"),
 
     # ---------- appeals ----------
     path("appeal/", views.AccountAppealView.as_view()),

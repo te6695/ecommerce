@@ -2,7 +2,7 @@ import axios from "axios";
 
 const BASE = (
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api"
-).replace(/\/+$/, "");           // strips any trailing slash
+).replace(/\/+$/, "");
 
 const api = axios.create({
   baseURL: BASE,
@@ -19,6 +19,24 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const original = error.config;
+    const data = error.response?.data;
+
+    // 1. HANDLE BLOCK / MAINTENANCE (Force Redirect)
+    if (error.response?.status === 403 && (data?.maintenance || data?.blocked)) {
+      // Clear tokens immediately
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      
+      // Dispatch a custom event to trigger the AuthContext redirect
+      window.dispatchEvent(
+        new CustomEvent("system-restricted", { detail: data })
+      );
+      
+      // Return a rejected promise so the calling component (Cart/Checkout) stops execution
+      return Promise.reject(error);
+    }
+
+    // 2. HANDLE TOKEN REFRESH (401)
     if (
       error.response?.status === 401 &&
       !original._retry &&
@@ -27,12 +45,11 @@ api.interceptors.response.use(
       original._retry = true;
       try {
         const refresh = localStorage.getItem("refresh_token");
-        // Uses BASE so it works both locally and on Vercel
-        const { data } = await axios.post(`${BASE}/auth/token/refresh/`, {
+        const { data: refreshData } = await axios.post(`${BASE}/auth/token/refresh/`, {
           refresh,
         });
-        localStorage.setItem("access_token", data.access);
-        original.headers.Authorization = `Bearer ${data.access}`;
+        localStorage.setItem("access_token", refreshData.access);
+        original.headers.Authorization = `Bearer ${refreshData.access}`;
         return api(original);
       } catch (e) {
         localStorage.clear();
