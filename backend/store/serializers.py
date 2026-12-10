@@ -8,6 +8,8 @@ from .models import (
     CartItem, Order, OrderItem, Refund,
     ChatThread, ChatMessage, ProductMedia,
 )
+from decimal import Decimal
+from .models import ProductAdvertisement, ProductTimeDiscount
 
 
 # ============================================================
@@ -218,7 +220,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     )
     average_rating = serializers.SerializerMethodField()
     availability = serializers.SerializerMethodField()
-
+    live_discount = serializers.SerializerMethodField()
     class Meta:
         model = Product
         fields = [
@@ -226,7 +228,18 @@ class ProductListSerializer(serializers.ModelSerializer):
             "current_price", "category", "category_slug", "brand", "tags",
             "primary_image", "average_rating", "availability",
             "is_active", "stock",
+            "live_discount",
         ]
+    def get_live_discount(self, obj):
+        disc = obj.active_time_discount()
+        if not disc:
+            return None
+        base = obj.discount_price or obj.price
+        return {
+            "percent_off": str(disc.percent_off),
+            "discounted_price": str(disc.discounted_price(Decimal(base))),
+            "ends_at": disc.ends_at.isoformat(),
+        }
 
     def get_name(self, obj):
         lang = get_language()
@@ -315,11 +328,21 @@ class ProductDetailSerializer(ProductListSerializer):
     media = ProductMediaSerializer(many=True, read_only=True)
     name_am = serializers.CharField(read_only=True)
     description_am = serializers.CharField(read_only=True)
-
+    live_discount = serializers.SerializerMethodField()
     class Meta(ProductListSerializer.Meta):
         fields = ProductListSerializer.Meta.fields + [
-            "images", "media", "created_at", "name_am", "description_am",
+            "images", "media", "created_at", "name_am", "description_am","live_discount"
         ]
+    def get_live_discount(self, obj):
+        disc = obj.active_time_discount()
+        if not disc:
+            return None
+        base = obj.discount_price or obj.price
+        return {
+            "percent_off": str(disc.percent_off),
+            "discounted_price": str(disc.discounted_price(Decimal(base))),
+            "ends_at": disc.ends_at.isoformat(),
+        }
 
 
 # ============================================================
@@ -444,9 +467,7 @@ class CartItemSerializer(serializers.ModelSerializer):
         source="image.color_hex", read_only=True, default=""
     )
     size = serializers.CharField(source="image.size", read_only=True, default="")
-    unit_price = serializers.DecimalField(
-        max_digits=12, decimal_places=2, read_only=True
-    )
+    unit_price = serializers.SerializerMethodField()
     subtotal = serializers.DecimalField(
         max_digits=12, decimal_places=2, read_only=True
     )
@@ -460,7 +481,17 @@ class CartItemSerializer(serializers.ModelSerializer):
             "image_id", "image_url", "color", "color_hex", "size",
             "unit_price", "quantity", "subtotal", "stock", "availability",
         ]
-
+    def get_unit_price(self, obj):
+        if not obj.product:
+            return "0.00"
+        
+        # Check for active time-limited discount
+        disc = obj.product.active_time_discount()
+        if disc:
+            base = obj.product.discount_price or obj.product.price
+            return str(disc.discounted_price(Decimal(base)))
+            
+        return str(obj.product.current_price)
     def get_product_name(self, obj):
         lang = get_language()
         return (
@@ -484,10 +515,6 @@ class CartItemSerializer(serializers.ModelSerializer):
             return "low"
         return "in"
 
-
-# ============================================================
-# ORDER
-# ============================================================
 
 # ============================================================
 # ORDER
@@ -710,3 +737,82 @@ class ChatThreadSerializer(serializers.ModelSerializer):
             "id", "customer", "assigned_manager",
             "status", "created_at", "updated_at",
         ]
+
+# store/serializers.py
+
+class ProductAdvertisementSerializer(serializers.ModelSerializer):
+    product_slug = serializers.CharField(source="product.slug", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    product_image = serializers.SerializerMethodField()
+    is_live = serializers.BooleanField(read_only=True)
+    
+    # Make sure these are read_only so they don't interfere with saving
+    discount_percent = serializers.CharField(source="discount.percent_off", read_only=True, allow_null=True)
+    discount_price = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductAdvertisement
+        fields = [
+            "id", "product", "product_slug", "product_name", "product_image",
+            "placement", "title", "subtitle", "banner_image", "priority",
+            "is_active", "is_live", "starts_at", "ends_at", "created_at",
+            "discount", "discount_percent", "discount_price"
+        ]
+        read_only_fields = [
+            "id", "created_at", "product_slug", "product_name",
+            "product_image", "is_live", "discount_percent", "discount_price"
+        ]
+        # This forces Django to accept partial dates properly
+        extra_kwargs = {
+            'starts_at': {'required': False},
+            'ends_at': {'required': False},
+        }
+
+    def get_product_image(self, obj):
+        primary = (
+            obj.product.images.filter(is_primary=True).first()
+            or obj.product.images.first()
+        )
+        if primary and primary.image:
+            request = self.context.get("request")
+            return request.build_absolute_uri(primary.image.url) if request else primary.image.url
+        return None
+        
+    def get_discount_price(self, obj):
+        if obj.discount and obj.discount.is_live:
+            base = obj.product.discount_price or obj.product.price
+            return str(obj.discount.discounted_price(Decimal(base)))
+        return None
+
+
+class ProductTimeDiscountSerializer(serializers.ModelSerializer):
+    product_slug = serializers.CharField(source="product.slug", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    is_live = serializers.BooleanField(read_only=True)
+    
+    # Make these read-only to prevent validation crashes
+    original_price = serializers.SerializerMethodField()
+    discounted_price = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductTimeDiscount
+        fields = [
+            "id", "product", "product_slug", "product_name", "percent_off",
+            "starts_at", "ends_at", "is_active", "is_live",
+            "original_price", "discounted_price", "created_at",
+        ]
+        read_only_fields = [
+            "id", "created_at", "product_slug", "product_name", "is_live",
+            "original_price", "discounted_price",
+        ]
+        extra_kwargs = {
+            'starts_at': {'required': False},
+            'ends_at': {'required': False},
+        }
+
+    def get_original_price(self, obj):
+        return str(obj.product.discount_price or obj.product.price)
+
+    def get_discounted_price(self, obj):
+        base = obj.product.discount_price or obj.product.price
+        return str(obj.discounted_price(Decimal(base)))

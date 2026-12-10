@@ -203,7 +203,18 @@ class User(AbstractBaseUser, PermissionsMixin):
                 # Only warn: this hook is a soft guard, not a hard block.
                 pass
 
+class TelegramSettings(models.Model):
+    """Singleton-ish flags the admin can flip from web UI or via bot."""
+    support_enabled = models.BooleanField(default=True)
+    order_notifications_enabled = models.BooleanField(default=True)
+    login_enabled = models.BooleanField(default=True)
+    ai_assist_enabled = models.BooleanField(default=True)
+    broadcast_enabled = models.BooleanField(default=True)
 
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
 # ============================================================
 # USER PERMISSION OVERRIDE
 # ============================================================

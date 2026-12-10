@@ -8,7 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from accounts.models import User, AccountAppeal, Notification
 from rest_framework.views import APIView
-from django.db.models import Q, Avg, Count, F, Sum
+from django.db.models import Q, Avg, Count, F, Sum,Case, When, Value, IntegerField 
 from django.db.models import ProtectedError
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -17,7 +17,7 @@ from .models import (
     Category, Product, ProductImage, Inventory, Review,
     Cart, CartItem, Order, OrderItem, Refund,
     ChatThread, ChatMessage, ProductView,
-    ProductMedia,                                   
+    ProductMedia,ProductTimeDiscount,ProductAdvertisement                            
 )
 from .serializers import (
     CategorySerializer, CategoryWriteSerializer,
@@ -25,7 +25,7 @@ from .serializers import (
     ProductImageSerializer, InventorySerializer, ReviewSerializer,
     CartItemSerializer, OrderSerializer, OrderItemSerializer,
     RefundSerializer, ChatThreadSerializer, ChatMessageSerializer,
-    ProductMediaSerializer,ProductImageWriteSerializer,                        
+    ProductMediaSerializer,ProductImageWriteSerializer,ProductAdvertisementSerializer, ProductTimeDiscountSerializer                        
 )
 from accounts.permissions import HasPermCode
 from django.db import transaction,IntegrityError
@@ -63,8 +63,6 @@ class CategoryListView(APIView):
         return Response(
             CategorySerializer(qs, many=True, context={"request": request}).data
         )
-
-
 class ProductListView(APIView):
     permission_classes = [AllowAny]
 
@@ -72,7 +70,7 @@ class ProductListView(APIView):
         qs = (
             Product.objects
             .select_related("category", "inventory")
-            .prefetch_related("images", "reviews")
+            .prefetch_related("images", "reviews", "time_discounts")
         )
 
         if not _is_manager(request.user):
@@ -105,7 +103,7 @@ class ProductListView(APIView):
                 Q(inventory__stock__gt=0) | Q(images__stock__gt=0)
             ).distinct()
 
-        # --- size filter (XS/S/M/L/XL/2XL/...) ---
+        # --- size filter ---
         size_q = request.query_params.get("size")
         if size_q:
             qs = qs.filter(images__size__iexact=size_q).distinct()
@@ -117,22 +115,44 @@ class ProductListView(APIView):
                 avg_rating=Avg("reviews__rating")
             ).filter(avg_rating__gte=min_rating)
 
-        # --- sort (uses effective = coalesce(discount_price, price)) ---
+        # =========================================================
+        # SORTING LOGIC (WITH LIVE DISCOUNT PRIORITY)
+        # =========================================================
         sort = request.query_params.get("sort", "newest")
+        now = timezone.now()
+
+        # 1. Annotate a flag for whether the product has an active time discount
+        live_discount_condition = Case(
+            When(
+                time_discounts__is_active=True,
+                time_discounts__starts_at__lte=now,
+                time_discounts__ends_at__gte=now,
+                then=Value(1)
+            ),
+            default=Value(0),
+            output_field=IntegerField()
+        )
+        qs = qs.annotate(has_live_discount=live_discount_condition)
+
+        # 2. Apply sorting (always prioritizing live discounts first)
         if sort == "price_asc":
             qs = qs.annotate(
                 effective_price=Coalesce("discount_price", "price")
-            ).order_by("effective_price")
+            ).order_by("-has_live_discount", "effective_price")
         elif sort == "price_desc":
             qs = qs.annotate(
                 effective_price=Coalesce("discount_price", "price")
-            ).order_by("-effective_price")
+            ).order_by("-has_live_discount", "-effective_price")
         elif sort == "rating":
             qs = qs.annotate(
                 avg_rating=Avg("reviews__rating")
-            ).order_by("-avg_rating")
+            ).order_by("-has_live_discount", "-avg_rating")
         else:
-            qs = qs.order_by("-created_at")
+            # Default "newest" or any other sort
+            qs = qs.order_by("-has_live_discount", "-created_at")
+
+        # Prevent duplicate rows caused by joins in Case/When
+        qs = qs.distinct()
 
         # --- pagination ---
         page = int(request.query_params.get("page", 1))
@@ -150,7 +170,6 @@ class ProductListView(APIView):
                 items, many=True, context={"request": request}
             ).data,
         })
-
 
 class ProductDetailView(APIView):
     permission_classes = [AllowAny]
@@ -851,91 +870,48 @@ class OrderCreateView(APIView):
 
         # =========================================================
         # STOCK VALIDATION
-        #
-        # ONLY stock == 0 means the item cannot be purchased.
-        # reorder_level does NOT prevent purchasing.
         # =========================================================
         for item in items:
-
             if item.image:
                 stock = item.image.stock or 0
             else:
-                inventory = getattr(
-                    item.product,
-                    "inventory",
-                    None,
-                )
+                inventory = getattr(item.product, "inventory", None)
                 stock = inventory.stock if inventory else 0
 
             if stock == 0:
                 return Response(
-                    {
-                        "error": (
-                            f"{item.product.name} is out of stock."
-                        )
-                    },
+                    {"error": f"{item.product.name} is out of stock."},
                     status=400,
                 )
 
             if item.quantity > stock:
                 return Response(
-                    {
-                        "error": (
-                            f"Only {stock} of "
-                            f"{item.product.name} available."
-                        )
-                    },
+                    {"error": f"Only {stock} of {item.product.name} available."},
                     status=400,
                 )
 
         # =========================================================
         # CUSTOMER / SHIPPING INFORMATION
         # =========================================================
-        full_name = (
-            request.data.get("full_name", "").strip()
-        )
-
-        phone = (
-            request.data.get("phone", "").strip()
-        )
-
-        address = (
-            request.data.get(
-                "shipping_address",
-                "",
-            ).strip()
-        )
-
-        note = (
-            request.data.get("note", "").strip()
-        )
+        full_name = request.data.get("full_name", "").strip()
+        phone = request.data.get("phone", "").strip()
+        address = request.data.get("shipping_address", "").strip()
+        note = request.data.get("note", "").strip()
 
         if not full_name or not phone or not address:
             return Response(
-                {
-                    "error": (
-                        "Full name, phone, and shipping address "
-                        "are required."
-                    )
-                },
+                {"error": "Full name, phone, and shipping address are required."},
                 status=400,
             )
 
         # =========================================================
-        # LOCATION / DELIVERABILITY CHECK  ← NEW
-        #
-        # Client may send either (latitude, longitude) from a map
-        # picker, or just shipping_address (will be geocoded).
-        # This blocks the order if the location is outside active
-        # delivery zones, inside an exclusion zone, or within a
-        # blocked address radius.
+        # LOCATION / DELIVERABILITY CHECK
         # =========================================================
         from locations.services import check_deliverability
 
         latitude = request.data.get("latitude")
         longitude = request.data.get("longitude")
 
-        # Coerce strings to float (frontends often send "8.99")
         try:
             latitude = float(latitude) if latitude not in (None, "") else None
             longitude = float(longitude) if longitude not in (None, "") else None
@@ -955,9 +931,7 @@ class OrderCreateView(APIView):
         if not delivery.deliverable:
             return Response(
                 {
-                    "error": (
-                        "This location is not currently deliverable."
-                    ),
+                    "error": "This location is not currently deliverable.",
                     "reason": delivery.reason,
                     "deliverable": False,
                 },
@@ -965,20 +939,37 @@ class OrderCreateView(APIView):
             )
 
         # =========================================================
-        # CALCULATE TOTAL
-        #
-        # Include delivery fee resolved from the matched zone.
+        # CALCULATE TOTAL (UPDATED FOR TIME DISCOUNTS)
         # =========================================================
-        subtotal = sum(
-            item.subtotal
-            for item in items
-        )
+        subtotal = Decimal("0.00")
+        
+        # We will store the validated final prices here to use when creating OrderItems
+        item_final_prices = {}
+
+        for item in items:
+            # 1. Check for Time-Limited Discount
+            disc = item.product.active_time_discount()
+            if disc:
+                base_price = item.product.discount_price or item.product.price
+                final_unit_price = disc.discounted_price(base_price)
+            # 2. Fallback to standard discount
+            elif item.product.discount_price:
+                final_unit_price = item.product.discount_price
+            # 3. Fallback to base price
+            else:
+                final_unit_price = item.product.price
+
+            # Save the calculated price
+            item_final_prices[item.id] = final_unit_price
+            
+            # Calculate subtotal based on this new price
+            subtotal += (final_unit_price * item.quantity)
 
         delivery_fee = delivery.fee or Decimal("0.00")
         total = subtotal + delivery_fee
 
         # =========================================================
-        # CREATE ORDER  ← delivery_zone / delivery_fee added
+        # CREATE ORDER
         # =========================================================
         order = Order.objects.create(
             user=request.user,
@@ -988,10 +979,10 @@ class OrderCreateView(APIView):
             note=note,
             total_amount=total,
             status="pending",
-            delivery_zone=delivery.zone,      # NEW
-            delivery_fee=delivery_fee,        # NEW
-            delivery_latitude=latitude,       # NEW (optional, for audit)
-            delivery_longitude=longitude,     # NEW (optional, for audit)
+            delivery_zone=delivery.zone,
+            delivery_fee=delivery_fee,
+            delivery_latitude=latitude,
+            delivery_longitude=longitude,
         )
 
         # =========================================================
@@ -999,38 +990,18 @@ class OrderCreateView(APIView):
         # =========================================================
         for item in items:
             image = item.image
+            final_price = item_final_prices[item.id]
 
             OrderItem.objects.create(
                 order=order,
                 product=item.product,
                 image=image,
-
-                product_image_url=(
-                    image.image.url
-                    if image and image.image
-                    else ""
-                ),
-
-                color=(
-                    image.color
-                    if image
-                    else ""
-                ),
-
-                color_hex=(
-                    image.color_hex
-                    if image
-                    else ""
-                ),
-
-                size=(
-                    image.size
-                    if image
-                    else ""
-                ),
-
+                product_image_url=(image.image.url if image and image.image else ""),
+                color=(image.color if image else ""),
+                color_hex=(image.color_hex if image else ""),
+                size=(image.size if image else ""),
                 product_name=item.product.name,
-                unit_price=item.unit_price,
+                unit_price=final_price,  # <-- DISCOUNT APPLIED HERE
                 quantity=item.quantity,
             )
 
@@ -1048,7 +1019,6 @@ class OrderCreateView(APIView):
         # PAYMENT INITIALIZATION FAILED
         # =========================================================
         if result.get("status") != "success":
-
             from accounts.notification_service import (
                 notify_payment_failed,
             )
@@ -1056,21 +1026,13 @@ class OrderCreateView(APIView):
             notify_payment_failed(
                 user=request.user,
                 order=order,
-                failure_reason=result.get(
-                    "message",
-                    "Could not start payment.",
-                ),
+                failure_reason=result.get("message", "Could not start payment."),
             )
 
             order.delete()
 
             return Response(
-                {
-                    "error": result.get(
-                        "message",
-                        "Could not start payment.",
-                    )
-                },
+                {"error": result.get("message", "Could not start payment.")},
                 status=400,
             )
 
@@ -1093,10 +1055,7 @@ class OrderCreateView(APIView):
                     order,
                     context={"request": request},
                 ).data,
-
                 "checkout_url": result["checkout_url"],
-
-                # Let the frontend display fee breakdown:
                 "delivery": {
                     "zone": delivery.zone.name if delivery.zone else None,
                     "fee": str(delivery_fee),
@@ -3159,3 +3118,186 @@ class RefundScanProcessView(APIView):
             }, status=200)
 
         return Response({"error": "Invalid action."}, status=400)
+# ============================================================
+# PRODUCT ADVERTISEMENTS
+# ============================================================
+class ActiveAdvertisementListView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        placement = request.query_params.get("placement", "home_featured")
+        now = timezone.now()
+        qs = (
+            ProductAdvertisement.objects
+            .select_related("product")
+            .prefetch_related("product__images")
+            .filter(
+                placement=placement,
+                is_active=True,
+                starts_at__lte=now,
+                ends_at__gte=now,
+                product__is_active=True,
+            )
+            .order_by("-priority", "-created_at")
+        )
+        limit = int(request.query_params.get("limit", 10))
+        return Response(
+            ProductAdvertisementSerializer(
+                qs[:limit], many=True, context={"request": request}
+            ).data
+        )
+
+
+class AdminAdvertisementListCreateView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        qs = ProductAdvertisement.objects.select_related("product").all()
+        return Response(
+            ProductAdvertisementSerializer(
+                qs, many=True, context={"request": request}
+            ).data
+        )
+
+    def post(self, request):
+        s = ProductAdvertisementSerializer(
+            data=request.data, context={"request": request}
+        )
+        s.is_valid(raise_exception=True)
+        s.save(created_by=request.user)
+        return Response(s.data, status=201)
+
+class AdminAdvertisementDetailView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+    # THIS IS CRITICAL FOR UPDATING ADS WITH IMAGES
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def patch(self, request, pk):
+        ad = get_object_or_404(ProductAdvertisement, pk=pk)
+        s = ProductAdvertisementSerializer(
+            ad, data=request.data, partial=True, context={"request": request}
+        )
+        s.is_valid(raise_exception=True)
+        s.save()
+        return Response(s.data)
+
+    def delete(self, request, pk):
+        ad = get_object_or_404(ProductAdvertisement, pk=pk)
+        ad.delete()
+        return Response(status=204)
+
+
+class AdminTimeDiscountDetailView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+
+    def patch(self, request, pk):
+        disc = get_object_or_404(ProductTimeDiscount, pk=pk)
+        s = ProductTimeDiscountSerializer(disc, data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        s.save()
+        return Response(s.data)
+
+    def delete(self, request, pk):
+        disc = get_object_or_404(ProductTimeDiscount, pk=pk)
+        disc.delete()
+        return Response(status=204)
+# ============================================================
+# TIME-LIMITED % DISCOUNTS
+# ============================================================
+class ActiveTimeDiscountListView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        now = timezone.now()
+        qs = (
+            ProductTimeDiscount.objects
+            .select_related("product")
+            .filter(
+                is_active=True,
+                starts_at__lte=now,
+                ends_at__gte=now,
+                product__is_active=True,
+            )
+        )
+        return Response(
+            ProductTimeDiscountSerializer(
+                qs, many=True, context={"request": request}
+            ).data
+        )
+
+
+class AdminTimeDiscountListCreateView(APIView):
+    permission_classes = [IsAuthenticated, HasPermCode]
+    required_permission = "manage_products"
+
+    def get(self, request):
+        qs = ProductTimeDiscount.objects.select_related("product").all()
+        product_id = request.query_params.get("product")
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+        return Response(
+            ProductTimeDiscountSerializer(
+                qs, many=True, context={"request": request}
+            ).data
+        )
+
+    def post(self, request):
+        data = request.data
+        product_id = data.get("product")
+        percent = data.get("percent_off")
+        starts_at = data.get("starts_at")
+        ends_at = data.get("ends_at")
+
+        try:
+            pct = Decimal(str(percent))
+        except Exception:
+            return Response({"error": "percent_off must be a number."}, status=400)
+
+        if pct <= 0 or pct > 90:
+            return Response(
+                {"error": "percent_off must be between 0 and 90."}, status=400
+            )
+
+        if not product_id or not starts_at or not ends_at:
+            return Response(
+                {"error": "product, starts_at, and ends_at are required."},
+                status=400,
+            )
+
+        from django.utils.dateparse import parse_datetime
+        s_dt = parse_datetime(starts_at) if isinstance(starts_at, str) else starts_at
+        e_dt = parse_datetime(ends_at) if isinstance(ends_at, str) else ends_at
+        if not s_dt or not e_dt or e_dt <= s_dt:
+            return Response({"error": "ends_at must be after starts_at."}, status=400)
+
+        product = get_object_or_404(Product, pk=product_id)
+
+        overlap = ProductTimeDiscount.objects.filter(
+            product=product,
+            is_active=True,
+            starts_at__lt=e_dt,
+            ends_at__gt=s_dt,
+        ).exists()
+        if overlap:
+            return Response(
+                {"error": "This product already has an overlapping discount window."},
+                status=400,
+            )
+
+        disc = ProductTimeDiscount.objects.create(
+            product=product,
+            percent_off=pct,
+            starts_at=s_dt,
+            ends_at=e_dt,
+            created_by=request.user,
+        )
+        return Response(
+            ProductTimeDiscountSerializer(
+                disc, context={"request": request}
+            ).data,
+            status=201,
+        )

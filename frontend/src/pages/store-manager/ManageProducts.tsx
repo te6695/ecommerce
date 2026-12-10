@@ -1,48 +1,73 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import api from "../../api/axios";
-import { Plus, Search, X, Trash2, Video, Edit3, Image as ImageIcon, Star } from "lucide-react";
+import {
+  Plus, Search, X, Trash2, Video, Image as ImageIcon, Star, Percent, Megaphone, CheckCircle2, XCircle
+} from "lucide-react";
 
 // ============================================================
-// INLINE NUMBER COMPONENT (Fixes the typing lag)
+// HELPERS
 // ============================================================
-function InlineNumber({ 
-  value, 
-  onCommit, 
-  className, 
-  min = 0 
-}: { 
-  value: number; 
-  onCommit: (v: number) => void; 
-  className?: string; 
-  min?: number 
+const formatDate = (dateStr: string) => {
+  if (!dateStr) return dateStr;
+  try {
+    return new Date(dateStr).toISOString();
+  } catch {
+    return dateStr;
+  }
+};
+
+const getCurrentDateTimeLocal = () => {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  return now.toISOString().slice(0, 16);
+};
+
+// Helper to clean ISO strings for datetime-local inputs
+const formatForInput = (isoString: string | null | undefined) => {
+  if (!isoString) return "";
+  try {
+    // Converts "2026-12-10T01:34:00Z" to "2026-12-10T01:34"
+    return new Date(isoString).toISOString().slice(0, 16);
+  } catch {
+    return "";
+  }
+};
+
+// ============================================================
+// INLINE NUMBER COMPONENT
+// ============================================================
+function InlineNumber({
+  value, onCommit, className, min = 0, placeholder,
+}: {
+  value: number; onCommit: (v: number) => void; className?: string; min?: number; placeholder?: string;
 }) {
-  const [localVal, setLocalVal] = useState(value.toString());
-
-  // Keep local state synced if external value changes
-  useEffect(() => {
-    setLocalVal(value.toString());
+  const [localVal, setLocalVal] = useState(value?.toString() || "");
+  
+  useEffect(() => { 
+    setLocalVal(value?.toString() || ""); 
   }, [value]);
 
-  // Debounce the API call
   useEffect(() => {
     const handler = setTimeout(() => {
-      const num = parseInt(localVal, 10);
-      if (!isNaN(num) && num >= min && num !== value) {
-        onCommit(num);
+      if (localVal === "") {
+        onCommit(0); // Default to 0 if cleared
+        return;
       }
-    }, 600); // Wait 600ms after user stops typing
-
+      const num = parseInt(localVal, 10);
+      if (!isNaN(num) && num >= min && num !== value) onCommit(num);
+    }, 600);
     return () => clearTimeout(handler);
   }, [localVal, min, value, onCommit]);
 
   return (
-    <input
-      type="number"
-      min={min}
+    <input 
+      type="number" 
+      min={min} 
       value={localVal}
-      onChange={(e) => setLocalVal(e.target.value)}
-      className={className}
+      placeholder={placeholder || "0"}
+      onChange={(e) => setLocalVal(e.target.value)} 
+      className={className} 
     />
   );
 }
@@ -53,55 +78,28 @@ function InlineNumber({
 type Category = { id: string; name: string; slug: string };
 
 type Product = {
-  id: string;
-  name: string;
-  slug: string;
-  description: string;
-  price: string;
-  discount_price: string | null;
-  brand: string;
-  tags: string;
-  category_slug: string | null;
-  primary_image: string | null;
-  stock: number;
-  is_active: boolean;
+  id: string; name: string; slug: string; description: string;
+  price: string; discount_price: string | null; brand: string; tags: string;
+  category_slug: string | null; primary_image: string | null;
+  stock: number; is_active: boolean;
 };
 
 type ProductImage = {
-  id: string;
-  image: string;
-  url: string;
-  alt_text: string;
-  is_primary: boolean;
-  order: number;
-  color: string;
-  size: string;
-  sku: string;
-  stock: number;
-  reorder_level: number;
-  is_low: boolean;
+  id: string; image: string; url: string; alt_text: string;
+  is_primary: boolean; order: number; color: string; size: string; sku: string;
+  stock: number; reorder_level: number; is_low: boolean;
   availability: "in" | "low" | "out";
 };
 
 type MediaItem = {
-  id: string;
-  media_type: "image" | "video";
-  url: string;
-  alt_text: string;
-  is_overlay: boolean;
-  overlay_x: number;
-  overlay_y: number;
-  overlay_width: number;
-  is_primary: boolean;
-  order: number;
+  id: string; media_type: "image" | "video"; url: string; alt_text: string;
+  is_overlay: boolean; overlay_x: number; overlay_y: number;
+  overlay_width: number; is_primary: boolean; order: number;
 };
 
 type ProductDetail = Product & {
-  images: ProductImage[];
-  media: MediaItem[];
-  category?: string | null;
-  name_am?: string;
-  description_am?: string;
+  images: ProductImage[]; media: MediaItem[];
+  category?: string | null; name_am?: string; description_am?: string;
 };
 
 const SIZE_OPTIONS = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "One Size"];
@@ -115,22 +113,332 @@ function Field({
   return (
     <label className="block">
       <span className="text-xs font-medium text-gray-600 dark:text-gray-400">{label}</span>
-      <input
-        type={type}
-        value={value}
-        required={required}
-        placeholder={placeholder}
+      <input type={type} value={value} required={required} placeholder={placeholder}
         step={type === "number" ? "0.01" : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none"
-      />
+        className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none" />
     </label>
   );
 }
 
+// ============================================================
+// TIME DISCOUNT EDITOR
+// ============================================================
+function TimeDiscountEditor({ productId }: { productId: string }) {
+  const [discounts, setDiscounts] = useState<any[]>([]);
+  const [percent, setPercent] = useState("");
+  const [startsAt, setStartsAt] = useState(getCurrentDateTimeLocal());
+  const [endsAt, setEndsAt] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ type: "error" | "success", text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    api.get("/store/discounts/", { params: { product: productId } })
+      .then(({ data }) => setDiscounts(data))
+      .catch(() => { });
+
+  useEffect(() => { load(); }, [productId]);
+
+  const handleSave = async () => {
+    setMsg(null); setBusy(true);
+    try {
+      const payload = {
+        product: productId,
+        percent_off: percent || "0",
+        starts_at: formatDate(startsAt),
+        ends_at: formatDate(endsAt)
+      };
+      if (editingId) {
+        await api.patch(`/store/discounts/${editingId}/`, payload);
+        setMsg({ type: "success", text: "Discount updated successfully!" });
+      } else {
+        await api.post("/store/discounts/", payload);
+        setMsg({ type: "success", text: "Discount added successfully!" });
+      }
+      cancelEdit();
+      load();
+    } catch (e: any) {
+      console.error("Save Discount Error:", e.response?.data);
+      const errorMsg = e.response?.data?.error || e.response?.data?.detail || e.response?.data?.non_field_errors?.[0] || "Failed to save discount.";
+      setMsg({ type: "error", text: errorMsg });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEdit = (d: any) => {
+    setEditingId(d.id);
+    setPercent(d.percent_off);
+    setStartsAt(formatForInput(d.starts_at));
+    setEndsAt(formatForInput(d.ends_at));
+    setMsg(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setPercent("");
+    setStartsAt(getCurrentDateTimeLocal()); // Defaults to NOW
+    setEndsAt("");
+    setMsg(null);
+  };
+
+  const remove = async (id: string) => {
+    if (!confirm("Remove this discount window?")) return;
+    setMsg(null);
+    try {
+      await api.delete(`/store/discounts/${id}/`);
+      load();
+      setMsg({ type: "success", text: "Discount deleted." });
+    } catch (e: any) {
+      setMsg({ type: "error", text: e.response?.data?.error || "Could not delete." });
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      {msg && (
+        <div className={`flex items-center gap-1.5 text-[11px] p-2 rounded border ${msg.type === "success" ? "bg-green-50 text-green-700 border-green-200 dark:bg-green-900/20" : "bg-red-50 text-red-700 border-red-200 dark:bg-red-900/20"}`}>
+           {msg.type === "success" ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+           {msg.text}
+        </div>
+      )}
+
+      {discounts.map((d) => (
+        <div key={d.id} className="flex items-center justify-between gap-2 border rounded p-2 text-[11px] bg-gray-50 dark:bg-gray-800/40">
+          <div className="min-w-0">
+            <div className="font-medium text-gray-900 dark:text-white">
+              {Number(d.percent_off)}% off
+              {d.is_live && <span className="ml-2 text-green-600 font-semibold animate-pulse">● live</span>}
+            </div>
+            <div className="text-gray-500 truncate">
+              {new Date(d.starts_at).toLocaleString()} → {new Date(d.ends_at).toLocaleString()}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => startEdit(d)} className="text-blue-600 hover:underline">Edit</button>
+            <button type="button" onClick={() => remove(d.id)} className="text-red-600"><Trash2 size={12} /></button>
+          </div>
+        </div>
+      ))}
+
+      <div className="grid grid-cols-3 gap-2 mt-2">
+        <input type="number" min={1} max={90} placeholder="% off" value={percent}
+          onChange={(e) => setPercent(e.target.value)}
+          className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800" />
+        <input type="datetime-local" value={startsAt}
+          onChange={(e) => setStartsAt(e.target.value)}
+          className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800" />
+        <input type="datetime-local" value={endsAt}
+          onChange={(e) => setEndsAt(e.target.value)}
+          className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800" />
+      </div>
+      <div className="flex gap-2">
+        <button type="button" onClick={handleSave}
+          disabled={busy || !percent || !startsAt || !endsAt}
+          className="flex-1 bg-emerald-600 text-white text-[11px] rounded py-1.5 px-3 hover:bg-emerald-700 disabled:opacity-50">
+          {busy ? "Saving…" : editingId ? "Update Discount" : "+ Add discount window"}
+        </button>
+        {editingId && (
+          <button type="button" onClick={cancelEdit} className="bg-gray-200 text-gray-700 text-[11px] rounded py-1.5 px-3">
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// ADVERTISEMENT EDITOR
+// ============================================================
+function AdvertisementEditor({ productId }: { productId: string }) {
+  const [ads, setAds] = useState<any[]>([]);
+  const [availableDiscounts, setAvailableDiscounts] = useState<any[]>([]);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [placement, setPlacement] = useState("home_featured");
+  const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
+  const [priority, setPriority] = useState("0");
+  const [startsAt, setStartsAt] = useState(getCurrentDateTimeLocal());
+  const [endsAt, setEndsAt] = useState("");
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [discountId, setDiscountId] = useState("");
+  const [msg, setMsg] = useState<{ type: "error" | "success", text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      const [adsRes, discRes] = await Promise.all([
+        api.get("/store/ads/"),
+        api.get("/store/discounts/", { params: { product: productId } })
+      ]);
+      setAds(adsRes.data.filter((a: any) => a.product === productId));
+      setAvailableDiscounts(discRes.data);
+    } catch (e) {
+      console.error("Failed to load ads or discounts", e);
+    }
+  };
+
+  useEffect(() => { load(); }, [productId]);
+
+  const handleSave = async () => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("product", productId);
+      fd.append("placement", placement);
+      fd.append("title", title);
+      fd.append("subtitle", subtitle);
+      fd.append("priority", priority);
+      fd.append("starts_at", formatDate(startsAt));
+      fd.append("ends_at", formatDate(endsAt));
+      fd.append("is_active", "true");
+      
+      if (discountId) {
+        fd.append("discount", discountId);
+      } else {
+        fd.append("discount", ""); 
+      }
+      
+      if (bannerFile) fd.append("banner_image", bannerFile);
+
+      if (editingId) {
+        await api.patch(`/store/ads/${editingId}/`, fd, { headers: { "Content-Type": "multipart/form-data" } });
+        setMsg({ type: "success", text: "Ad updated successfully!" });
+      } else {
+        await api.post("/store/ads/", fd, { headers: { "Content-Type": "multipart/form-data" } });
+        setMsg({ type: "success", text: "Ad created successfully!" });
+      }
+
+      cancelEdit();
+      load();
+    } catch (e: any) {
+      console.error("Save Ad Error:", e.response?.data);
+      const errorMsg = e.response?.data?.error || e.response?.data?.detail || e.response?.data?.discount?.[0] || "Failed to save ad.";
+      setMsg({ type: "error", text: errorMsg });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEdit = (a: any) => {
+    setEditingId(a.id);
+    setPlacement(a.placement);
+    setTitle(a.title || "");
+    setSubtitle(a.subtitle || "");
+    setPriority(a.priority?.toString() || "0");
+    setStartsAt(formatForInput(a.starts_at));
+    setEndsAt(formatForInput(a.ends_at));
+    setDiscountId(a.discount ? String(a.discount) : "");
+    setBannerFile(null);
+    setMsg(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setTitle(""); 
+    setSubtitle(""); 
+    setStartsAt(getCurrentDateTimeLocal()); // Defaults to NOW
+    setEndsAt(""); 
+    setBannerFile(null); 
+    setDiscountId(""); 
+    setPriority("0");
+    setMsg(null);
+  };
+
+  const remove = async (id: string) => {
+    if (!confirm("Delete this ad?")) return;
+    setMsg(null);
+    try {
+      await api.delete(`/store/ads/${id}/`);
+      load();
+      setMsg({ type: "success", text: "Ad deleted." });
+    } catch (e: any) {
+      setMsg({ type: "error", text: e.response?.data?.error || "Could not delete." });
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      {msg && (
+        <div className={`flex items-center gap-1.5 text-[11px] p-2 rounded border ${msg.type === "success" ? "bg-green-50 text-green-700 border-green-200 dark:bg-green-900/20" : "bg-red-50 text-red-700 border-red-200 dark:bg-red-900/20"}`}>
+           {msg.type === "success" ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+           {msg.text}
+        </div>
+      )}
+
+      {ads.map((a) => (
+        <div key={a.id} className="flex items-center justify-between gap-2 border rounded p-2 text-[11px] bg-gray-50 dark:bg-gray-800/40">
+          <div className="min-w-0">
+            <div className="font-medium text-gray-900 dark:text-white">
+              {a.placement} {a.is_live && <span className="ml-1 text-green-600">● live</span>}
+              {a.discount_percent ? (
+                <span className="ml-2 text-red-600 font-bold bg-red-100 px-1 rounded">-{a.discount_percent}%</span>
+              ) : (
+                <span className="ml-2 text-gray-400 italic">(No discount)</span>
+              )}
+            </div>
+            <div className="text-gray-500 truncate">
+              {a.title || a.product_name} — {new Date(a.starts_at).toLocaleDateString()} → {new Date(a.ends_at).toLocaleDateString()}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => startEdit(a)} className="text-blue-600 hover:underline">Edit</button>
+            <button type="button" onClick={() => remove(a.id)} className="text-red-600"><Trash2 size={12} /></button>
+          </div>
+        </div>
+      ))}
+
+      <div className="grid grid-cols-2 gap-2 mt-2">
+        <select value={placement} onChange={(e) => setPlacement(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800 col-span-2">
+          <option value="home_featured">Home Featured Row</option>
+          <option value="home_banner">Home Banner</option>
+        </select>
+
+        <input placeholder="Ad title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800 col-span-2" />
+        <input placeholder="Subtitle (optional)" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800 col-span-2" />
+
+        <select 
+          value={discountId} 
+          onChange={(e) => setDiscountId(e.target.value)} 
+          className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800 col-span-2"
+        >
+          <option value="">-- No specific discount --</option>
+          {availableDiscounts.map(d => (
+            <option key={d.id} value={d.id}>
+              {Number(d.percent_off)}% off ({new Date(d.starts_at).toLocaleDateString()} - {new Date(d.ends_at).toLocaleDateString()})
+            </option>
+          ))}
+        </select>
+
+        <input type="number" placeholder="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800 col-span-2" />
+        <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800" />
+        <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className="border rounded px-2 py-1 text-[11px] bg-white dark:bg-gray-800" />
+        <input type="file" accept="image/*" onChange={(e) => setBannerFile(e.target.files?.[0] || null)} className="text-[11px] col-span-2" />
+      </div>
+
+      <div className="flex gap-2 mt-1">
+        <button type="button" onClick={handleSave} disabled={busy || !startsAt || !endsAt} className="flex-1 bg-indigo-600 text-white text-[11px] rounded py-1.5 px-3 hover:bg-indigo-700 disabled:opacity-50">
+          {busy ? "Saving…" : editingId ? "Update Advertisement" : "+ Create advertisement"}
+        </button>
+        {editingId && (
+          <button type="button" onClick={cancelEdit} className="bg-gray-200 text-gray-700 text-[11px] rounded py-1.5 px-3">
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// MAIN COMPONENT
+// ============================================================
 export default function ManageProducts() {
   const [params, setParams] = useSearchParams();
-
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,14 +461,10 @@ export default function ManageProducts() {
   });
   const [saving, setSaving] = useState(false);
 
+  // Defaults changed to "" so placeholders show up
   const [imgDraft, setImgDraft] = useState({
-    file: null as File | null,
-    color: "", 
-    size: "M",
-    sku: "", 
-    stock: "0", 
-    reorder_level: "5",
-    is_primary: false,
+    file: null as File | null, color: "", size: "M", sku: "",
+    stock: "", reorder_level: "", is_primary: false,
   });
   const [imgBusy, setImgBusy] = useState(false);
   const [pendingImages, setPendingImages] = useState<any[]>([]);
@@ -195,10 +499,7 @@ export default function ManageProducts() {
     }
   };
 
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, categoryFilter, searchFilter, sizeFilter]);
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [page, categoryFilter, searchFilter, sizeFilter]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -215,32 +516,21 @@ export default function ManageProducts() {
       category: "", is_active: true,
     });
     setPendingImages([]);
-    setImgDraft({
-      file: null, color: "", size: "M", sku: "", stock: "0", reorder_level: "5", is_primary: false,
-    });
-    setMediaFile(null);
-    setMediaType("image");
-    setMediaIsOverlay(false);
-    setShowForm(false);
-    setErr("");
+    setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "", reorder_level: "", is_primary: false });
+    setMediaFile(null); setMediaType("image"); setMediaIsOverlay(false);
+    setShowForm(false); setErr("");
   };
 
   const startEdit = async (p: Product) => {
     try {
       setErr("");
-      const { data } = await api.get(`/store/products/${p.slug}/`, {
-        headers: { "Accept-Language": "en" },
-      });
+      const { data } = await api.get(`/store/products/${p.slug}/`, { headers: { "Accept-Language": "en" } });
       setEditing(data);
       setForm({
-        name_am: data.name_am ?? "",
-        description_am: data.description_am ?? "",
-        name: data.name,
-        description: data.description || "",
-        price: data.price,
-        discount_price: data.discount_price || "",
-        brand: data.brand || "",
-        tags: data.tags || "",
+        name_am: data.name_am ?? "", description_am: data.description_am ?? "",
+        name: data.name, description: data.description || "",
+        price: data.price, discount_price: data.discount_price || "",
+        brand: data.brand || "", tags: data.tags || "",
         category: categories.find((c) => c.slug === data.category_slug)?.id || "",
         is_active: data.is_active ?? true,
       });
@@ -253,7 +543,6 @@ export default function ManageProducts() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
-
     if (form.discount_price) {
       const price = parseFloat(form.price);
       const discount = parseFloat(form.discount_price);
@@ -261,7 +550,6 @@ export default function ManageProducts() {
       if (discount > price) { setErr("Discount price cannot be greater than the regular price."); return; }
       if (discount < 0) { setErr("Discount price cannot be negative."); return; }
     }
-
     setSaving(true);
     try {
       const fd = new FormData();
@@ -284,7 +572,6 @@ export default function ManageProducts() {
         const { data } = await api.post("/store/products/create/", fd, { headers: { "Content-Type": "multipart/form-data" } });
         saved = data;
       }
-
       if (!editing && pendingImages.length > 0) {
         for (const entry of pendingImages) {
           const ifd = new FormData();
@@ -299,10 +586,7 @@ export default function ManageProducts() {
         }
         setPendingImages([]);
       }
-
-      const { data: fresh } = await api.get(`/store/products/${saved.slug}/`, {
-        headers: { "Accept-Language": "en" },
-      });
+      const { data: fresh } = await api.get(`/store/products/${saved.slug}/`, { headers: { "Accept-Language": "en" } });
       setEditing(fresh);
       setShowForm(true);
       load();
@@ -316,19 +600,17 @@ export default function ManageProducts() {
 
   const remove = async (p: Product) => {
     if (!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
-    try { await api.delete(`/store/products/manage/${p.id}/`); load(); } 
+    try { await api.delete(`/store/products/manage/${p.id}/`); load(); }
     catch { setErr("Could not delete product."); }
   };
 
   const addImageRow = async () => {
     if (!imgDraft.file) { setErr("Choose an image file."); return; }
-
     if (!editing) {
       setPendingImages([...pendingImages, { ...imgDraft }]);
-      setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "0", reorder_level: "5", is_primary: false });
+      setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "", reorder_level: "", is_primary: false });
       return;
     }
-
     setImgBusy(true); setErr("");
     try {
       const fd = new FormData();
@@ -339,18 +621,11 @@ export default function ManageProducts() {
       fd.append("stock", imgDraft.stock || "0");
       fd.append("reorder_level", imgDraft.reorder_level || "5");
       fd.append("is_primary", imgDraft.is_primary ? "true" : "false");
-
       await api.post(`/store/products/manage/${editing.id}/images/`, fd, { headers: { "Content-Type": "multipart/form-data" } });
-
       const { data } = await api.get(`/store/products/${editing.slug}/`, { headers: { "Accept-Language": "en" } });
       setEditing(data);
-      setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "0", reorder_level: "5", is_primary: false });
-    } catch (e: any) {
-      const d = e?.response?.data;
-      
-    } finally {
-      setImgBusy(false);
-    }
+      setImgDraft({ file: null, color: "", size: "M", sku: "", stock: "", reorder_level: "", is_primary: false });
+    } catch { /* no-op */ } finally { setImgBusy(false); }
   };
 
   const patchImage = async (imgId: string, patch: Partial<ProductImage>) => {
@@ -377,34 +652,25 @@ export default function ManageProducts() {
   };
 
   const uploadMedia = async () => {
-    if (!mediaFile || !editing) {
-      if (!editing) setErr("Save the product first.");
-      return;
-    }
+    if (!mediaFile || !editing) { if (!editing) setErr("Save the product first."); return; }
     setMediaBusy(true); setErr("");
     try {
       const fd = new FormData();
       fd.append("file", mediaFile);
       fd.append("media_type", mediaType);
       fd.append("is_overlay", mediaIsOverlay ? "true" : "false");
-      if (mediaIsOverlay && mediaImageId) {
-        fd.append("image", mediaImageId);
-      }
+      if (mediaIsOverlay && mediaImageId) fd.append("image", mediaImageId);
       if (mediaType === "image" && mediaIsOverlay) {
         fd.append("overlay_x", mediaOverlayX);
         fd.append("overlay_y", mediaOverlayY);
         fd.append("overlay_width", mediaOverlayW);
       }
-      
       await api.post(`/store/products/manage/${editing.id}/media/`, fd, { headers: { "Content-Type": "multipart/form-data" } });
       const { data } = await api.get(`/store/products/${editing.slug}/`, { headers: { "Accept-Language": "en" } });
       setEditing(data);
       setMediaFile(null); setMediaIsOverlay(false);
-    } catch (e: any) {
-      const d = e?.response?.data;
-      const msg = (typeof d === "string" && d) || d?.file?.[0] || d?.detail || d?.error || JSON.stringify(d) || "Could not upload media.";
-      setErr(`Upload failed check connection`);
-    } finally { setMediaBusy(false); }
+    } catch { setErr("Upload failed — check connection."); }
+    finally { setMediaBusy(false); }
   };
 
   const deleteMedia = async (m: MediaItem) => {
@@ -513,7 +779,6 @@ export default function ManageProducts() {
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </label>
-                
                 <label className="block">
                   <span className="text-xs font-medium text-gray-600 dark:text-gray-400">Description</span>
                   <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none" />
@@ -522,80 +787,43 @@ export default function ManageProducts() {
                   <span className="text-xs font-medium text-gray-600 dark:text-gray-400">መግለጫ (አማርኛ)</span>
                   <textarea rows={2} value={form.description_am} onChange={(e) => setForm({ ...form, description_am: e.target.value })} className="mt-1 w-full border rounded px-2 py-1.5 text-sm dark:bg-gray-800 dark:border-gray-700 focus:ring-1 focus:ring-blue-500 outline-none resize-none" />
                 </label>
-
                 <div className="flex items-center gap-2 text-xs">
                   <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
                   <span>Product is active (visible to customers)</span>
                 </div>
-
                 <button disabled={saving} className="w-full bg-blue-600 text-white py-1.5 rounded text-sm hover:bg-blue-700 disabled:opacity-50">
                   {saving ? "Saving…" : editing ? "Save Product Fields" : "Create Product"}
                 </button>
               </form>
 
+              {/* ---- IMAGES & STOCK ---- */}
               <section className="mt-6 border-t border-gray-200 dark:border-gray-800 pt-4">
-                <h3 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                  
-                  Images &amp; Stock
-                </h3>
-
+                <h3 className="text-sm font-semibold mb-2">Images &amp; Stock</h3>
                 {editing && editing.images.length > 0 && (
                   <div className="space-y-1.5 mb-3">
                     {editing.images.map((img) => (
                       <div key={img.id} className="flex flex-wrap items-center gap-2 border rounded p-2 bg-gray-50 dark:bg-gray-800/40">
                         <img src={img.url} className="w-10 h-10 object-cover rounded border" />
-                        
-                        <input
-                          className="w-24 border rounded px-2 text-[11px] bg-white dark:bg-gray-800"
-                          placeholder="Color name"
-                          value={img.color}
-                          onChange={(e) => patchImage(img.id, { color: e.target.value })}
-                        />
-                        <select
-                          className="w-16 border rounded text-[11px] bg-white dark:bg-gray-800"
-                          value={img.size}
-                          onChange={(e) => patchImage(img.id, { size: e.target.value })}
-                        >
+                        <input className="w-24 border rounded px-2 text-[11px] bg-white dark:bg-gray-800" placeholder="Color name" value={img.color} onChange={(e) => patchImage(img.id, { color: e.target.value })} />
+                        <select className="w-16 border rounded text-[11px] bg-white dark:bg-gray-800" value={img.size} onChange={(e) => patchImage(img.id, { size: e.target.value })}>
                           <option value="">Size</option>
                           {SIZE_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
                         </select>
-                        
                         <div className="flex items-center gap-1 text-[10px]">
                           <span>Stock:</span>
-                          {/* REPLACED INPUT WITH InlineNumber */}
-                          <InlineNumber 
-                            value={img.stock} 
-                            onCommit={(v) => patchImage(img.id, { stock: v })} 
-                            className="w-14 border rounded px-1 text-[11px] bg-white dark:bg-gray-800" 
-                          />
+                          <InlineNumber value={img.stock} onCommit={(v) => patchImage(img.id, { stock: v })} className="w-14 border rounded px-1 text-[11px] bg-white dark:bg-gray-800" />
                         </div>
-                        
                         <div className="flex items-center gap-1 text-[10px]">
                           <span>Reorder:</span>
-                          {/* REPLACED INPUT WITH InlineNumber */}
-                          <InlineNumber 
-                            value={img.reorder_level} 
-                            onCommit={(v) => patchImage(img.id, { reorder_level: v })} 
-                            className="w-14 border rounded px-1 text-[11px] bg-white dark:bg-gray-800" 
-                          />
+                          <InlineNumber value={img.reorder_level} onCommit={(v) => patchImage(img.id, { reorder_level: v })} className="w-14 border rounded px-1 text-[11px] bg-white dark:bg-gray-800" />
                         </div>
-
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                          img.availability === "out" ? "bg-red-100 text-red-700" :
-                          img.availability === "low" ? "bg-yellow-100 text-yellow-700" :
-                          "bg-green-100 text-green-700"
-                        }`}>
-                          {img.availability}
-                        </span>
-
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${img.availability === "out" ? "bg-red-100 text-red-700" : img.availability === "low" ? "bg-yellow-100 text-yellow-700" : "bg-green-100 text-green-700"}`}>{img.availability}</span>
                         <div className="ml-auto flex items-center gap-2">
                           <label className="flex items-center gap-0.5 text-[10px]" title="Set as Primary">
                             <Star size={11} className={img.is_primary ? "fill-yellow-500 text-yellow-500" : "text-gray-400"} />
                             <input type="checkbox" className="hidden" checked={img.is_primary} onChange={(e) => patchImage(img.id, { is_primary: e.target.checked })} />
                           </label>
-                          <button type="button" onClick={() => deleteImage(img.id)} className="text-red-600">
-                            <Trash2 size={12} />
-                          </button>
+                          <button type="button" onClick={() => deleteImage(img.id)} className="text-red-600"><Trash2 size={12} /></button>
                         </div>
                       </div>
                     ))}
@@ -609,7 +837,7 @@ export default function ManageProducts() {
                         <div className="w-8 h-8 bg-gray-200 dark:bg-gray-700 rounded border flex items-center justify-center text-[10px]">IMG</div>
                         <span className="text-[11px] w-20 truncate">{v.color || "(no color)"}</span>
                         <span className="text-[11px] w-8">{v.size}</span>
-                        <span className="text-[11px] w-14 text-right">Stock: {v.stock}</span>
+                        <span className="text-[11px] w-14 text-right">Stock: {v.stock || "0"}</span>
                         <button type="button" onClick={() => removePendingImage(i)} className="text-red-600 ml-auto"><Trash2 size={12} /></button>
                       </div>
                     ))}
@@ -617,66 +845,27 @@ export default function ManageProducts() {
                 )}
 
                 <div className="grid grid-cols-2 gap-2 bg-gray-50 dark:bg-gray-800/30 p-3 rounded border dark:border-gray-800">
-                  <div className="col-span-2 text-xs font-medium mb-1">Add  image</div>
-                  
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setImgDraft({ ...imgDraft, file: e.target.files?.[0] || null })}
-                    className="col-span-2 text-[11px]"
-                  />
-                  
-                  <input
-                    className="border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800"
-                    placeholder="Color name (e.g. Black, Red)"
-                    value={imgDraft.color}
-                    onChange={(e) => setImgDraft({ ...imgDraft, color: e.target.value })}
-                  />
-                  
-                  <select
-                    className="border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800"
-                    value={imgDraft.size}
-                    onChange={(e) => setImgDraft({ ...imgDraft, size: e.target.value })}
-                  >
+                  <div className="col-span-2 text-xs font-medium mb-1">Add image</div>
+                  <input type="file" accept="image/*" onChange={(e) => setImgDraft({ ...imgDraft, file: e.target.files?.[0] || null })} className="col-span-2 text-[11px]" />
+                  <input className="border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800" placeholder="Color name (e.g. Black, Red)" value={imgDraft.color} onChange={(e) => setImgDraft({ ...imgDraft, color: e.target.value })} />
+                  <select className="border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800" value={imgDraft.size} onChange={(e) => setImgDraft({ ...imgDraft, size: e.target.value })}>
                     <option value="">Select Size</option>
                     {SIZE_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
-
                   <div className="flex gap-2">
-                     <input
-                      type="number"
-                      className="w-full border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800"
-                      placeholder="Stock"
-                      value={imgDraft.stock}
-                      onChange={(e) => setImgDraft({ ...imgDraft, stock: e.target.value })}
-                    />
-                     <input
-                      type="number"
-                      className="w-full border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800"
-                      placeholder="low stock treshold"
-                      value={imgDraft.reorder_level}
-                      onChange={(e) => setImgDraft({ ...imgDraft, reorder_level: e.target.value })}
-                    />
+                    <input type="number" className="w-full border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800" placeholder="Stock" value={imgDraft.stock} onChange={(e) => setImgDraft({ ...imgDraft, stock: e.target.value })} />
+                    <input type="number" className="w-full border rounded px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800" placeholder="low stock treshold" value={imgDraft.reorder_level} onChange={(e) => setImgDraft({ ...imgDraft, reorder_level: e.target.value })} />
                   </div>
-
-                  <button
-                    type="button"
-                    disabled={imgBusy || !imgDraft.file}
-                    onClick={addImageRow}
-                    className="bg-emerald-600 text-white rounded text-[11px] py-1.5 hover:bg-emerald-700 disabled:opacity-50"
-                  >
+                  <button type="button" disabled={imgBusy || !imgDraft.file} onClick={addImageRow} className="bg-emerald-600 text-white rounded text-[11px] py-1.5 hover:bg-emerald-700 disabled:opacity-50">
                     {imgBusy ? "Uploading…" : "+ save/ Upload product"}
                   </button>
                 </div>
               </section>
 
+              {/* ---- MEDIA ---- */}
               {editing && (
                 <section className="mt-6 border-t border-gray-200 dark:border-gray-800 pt-4 pb-4">
-                  <h3 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                    <Video size={14} />
-                    Gallery Media (overlay / video)
-                  </h3>
-
+                  <h3 className="text-sm font-semibold mb-2 flex items-center gap-1"><Video size={14} />Gallery Media (overlay / video)</h3>
                   {editing.media && editing.media.length > 0 && (
                     <div className="grid grid-cols-4 gap-1.5 mb-3">
                       {editing.media.map((m) => (
@@ -688,14 +877,12 @@ export default function ManageProducts() {
                       ))}
                     </div>
                   )}
-
                   <div className="space-y-1.5">
                     <select value={mediaType} onChange={(e) => setMediaType(e.target.value as "image" | "video")} className="w-full border rounded px-1.5 py-1 text-[11px] bg-white dark:bg-gray-800">
                       <option value="image">Image</option>
                       <option value="video">Video</option>
                     </select>
                     <input type="file" accept={mediaType === "image" ? "image/*" : "video/*"} onChange={(e) => setMediaFile(e.target.files?.[0] || null)} className="w-full text-[11px] text-gray-500" />
-
                     {mediaType === "image" && (
                       <div className="flex items-center gap-1.5 text-[11px]">
                         <input type="checkbox" checked={mediaIsOverlay} onChange={(e) => setMediaIsOverlay(e.target.checked)} />
@@ -703,29 +890,34 @@ export default function ManageProducts() {
                       </div>
                     )}
                     {mediaIsOverlay && mediaType === "image" && (
-                      <>
-                        <label className="block text-[11px] mt-2">
-                          <span className="text-gray-500">Attach overlay to specific color:</span>
-                          <select 
-                            value={mediaImageId} 
-                            onChange={(e) => setMediaImageId(e.target.value)}
-                            className="w-full border rounded px-1.5 py-1 mt-1 bg-white dark:bg-gray-800"
-                          >
-                            <option value="">-- All Colors (Global) --</option>
-                            {editing?.images.map(img => (
-                              <option key={img.id} value={img.id}>
-                                {img.color || "Unnamed Color"} (Stock: {img.stock})
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </>
+                      <label className="block text-[11px] mt-2">
+                        <span className="text-gray-500">Attach overlay to specific color:</span>
+                        <select value={mediaImageId} onChange={(e) => setMediaImageId(e.target.value)} className="w-full border rounded px-1.5 py-1 mt-1 bg-white dark:bg-gray-800">
+                          <option value="">-- All Colors (Global) --</option>
+                          {editing?.images.map(img => <option key={img.id} value={img.id}>{img.color || "Unnamed Color"} (Stock: {img.stock})</option>)}
+                        </select>
+                      </label>
                     )}
-
                     <button type="button" disabled={mediaBusy || !mediaFile} onClick={uploadMedia} className="w-full bg-purple-600 text-white py-1.5 rounded text-xs font-medium hover:bg-purple-700 disabled:opacity-50">
                       {mediaBusy ? "Uploading…" : `Upload ${mediaType}`}
                     </button>
                   </div>
+                </section>
+              )}
+
+              {/* ---- TIME-LIMITED % DISCOUNT ---- */}
+              {editing && (
+                <section className="mt-4 border-t border-gray-200 dark:border-gray-800 pt-4">
+                  <h3 className="text-sm font-semibold mb-2 flex items-center gap-1"><Percent size={14} />Time-Limited % Discount</h3>
+                  <TimeDiscountEditor productId={editing.id} />
+                </section>
+              )}
+
+              {/* ---- ADVERTISEMENT ---- */}
+              {editing && (
+                <section className="mt-4 border-t border-gray-200 dark:border-gray-800 pt-4 pb-2">
+                  <h3 className="text-sm font-semibold mb-2 flex items-center gap-1"><Megaphone size={14} />Advertise this product</h3>
+                  <AdvertisementEditor productId={editing.id} />
                 </section>
               )}
             </div>

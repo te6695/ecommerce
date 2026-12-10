@@ -15,7 +15,10 @@ import requests
 from .email_utils import OTPDeliveryError, send_otp_email
 from datetime import timedelta
 import json
-
+import re
+from accounts.telegram_utils import (
+    send_message, tg_call, is_admin_chat, forward_message,
+)
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.shortcuts import get_object_or_404
@@ -1153,83 +1156,224 @@ class GenerateTelegramLinkView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        code = secrets.token_hex(8)
-        user.telegram_link_code = code
-        user.save(update_fields=["telegram_link_code"])
+        # ✅ FIX: Don't overwrite an existing code
+        if not user.telegram_link_code:
+            user.telegram_link_code = secrets.token_hex(8)
+            user.save(update_fields=["telegram_link_code"])
 
         bot_username = "dbuis_bot"
-        link = f"https://t.me/{bot_username}?start={code}"
+        link = f"https://t.me/{bot_username}?start={user.telegram_link_code}"
         return Response({"link": link})
-
 class TelegramWebhookView(APIView):
-    permission_classes = [] 
+    permission_classes = []
+    authentication_classes = []
 
+    # ---------- entry ----------
     def post(self, request):
+        secret = getattr(settings, "TELEGRAM_WEBHOOK_SECRET", "")
+        if secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token") != secret:
+            return Response({"ok": False}, status=403)
+
         data = request.data
-        token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
-
-        if not token:
-            print("ERROR: TELEGRAM_BOT_TOKEN is missing from settings.")
-            return Response({"ok": False}, status=500)
-
-        if "message" not in data:
-            return Response({"ok": True})
-
-        message = data["message"]
-        chat_id = message["chat"]["id"]
-        text = message.get("text", "").strip()
-
-        print(f" [Telegram Webhook] Received: '{text}' from chat {chat_id}")
-
-        if text == "/start":
-            self.send_telegram_message(token, chat_id, 
-                "Welcome to  our Store Bot!\n\n")
-
-        elif text.startswith("/start "):
-            try:
-                code = text.split(" ")[1]
-                user = User.objects.get(telegram_link_code=code)
-                user.telegram_chat_id = str(chat_id)
-                user.telegram_link_code = None 
-                user.save()
-                
-                self.send_telegram_message(token, chat_id, 
-                    f" Success! Your Telegram is now linked to {user.email}.\n\n"
-                    f"Type /orders to see your recent purchases.")
-            except User.DoesNotExist:
-                self.send_telegram_message(token, chat_id, " Invalid or expired link code.")
-
-        elif text == "/orders":
-            user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
-            if not user:
-                self.send_telegram_message(token, chat_id, "Please link your account on the website first.")
-            else:
-                orders = user.orders.all().order_by("created_at")[:3]
-                if not orders:
-                    self.send_telegram_message(token, chat_id, "You have no recent orders.")
-                else:
-                    msg = " *Your Recent Orders:*\n\n"
-                    for o in orders:
-                        msg += f"#{str(o.id)[:8].upper()} - {o.status.upper()} - {o.total_amount} ETB\n"
-                    self.send_telegram_message(token, chat_id, msg)
-        else:
-            self.send_telegram_message(token, chat_id, "Unknown command. Try /orders")
-
+        if "callback_query" in data:
+            return self._on_callback(data["callback_query"])
+        if "message" in data:
+            return self._on_message(data["message"])
         return Response({"ok": True})
 
-    def send_telegram_message(self, token, chat_id, text):
-        url = f"https://api.telegram.org/bot{token}/sendMessage"
-        try:
-            response = requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=10)
-            print(f"🤖 [Telegram Send] Status: {response.status_code} | Response: {response.text}")
-        except Exception as e:
-            print(f" [Telegram Send] Failed: {e}")
+    # ---------- message handler ----------
+    def _on_message(self, message):
+        chat_id = message["chat"]["id"]
+        text = (message.get("text") or "").strip()
+        from accounts.models import User
 
+        # Admin replying to a forwarded support message → route back to customer
+        if is_admin_chat(chat_id) and message.get("reply_to_message"):
+            return self._admin_reply_to_customer(message)
+
+        # /start <code> — link account (customers only)
+        if text.startswith("/start"):
+            return self._handle_start(chat_id, text)
+
+        user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
+
+        # Admin commands
+        if is_admin_chat(chat_id) and text.startswith("/"):
+            return self._handle_admin_command(chat_id, text)
+
+        # Customer commands
+        if text == "/status" and user:
+            return self._customer_order_status(chat_id, user)
+        if text == "/help":
+            send_message(
+                chat_id,
+                "*Commands*\n"
+                "/status – recent orders\n"
+                "/help – this menu\n"
+                "/support <message> – contact a human",
+            )
+            return Response({"ok": True})
+        if text.startswith("/support") and user:
+            return self._forward_support(chat_id, user, text)
+
+        # Free text → AI (fallback to human support)
+        if user and text:
+            return self._ai_then_maybe_support(chat_id, user, text)
+
+        send_message(chat_id, "Link your account on the website first, or type /help.")
+        return Response({"ok": True})
+
+    # ---------- commands ----------
+    def _handle_start(self, chat_id, text):
+        from accounts.models import User
+        parts = text.split(" ", 1)
+        if len(parts) == 1:
+            send_message(chat_id, "Welcome! To link your account, go to the website → Settings → Connect Telegram.")
+            return Response({"ok": True})
+
+        code = parts[1].strip()
+        user = User.objects.filter(telegram_link_code=code).first()
+        if not user:
+            send_message(chat_id, "❌ Invalid or expired code. Generate a new one on the website.")
+            return Response({"ok": True})
+
+        # --- Customers only ---
+        if not user.role or user.role.name != "customer":
+            send_message(chat_id, "⛔ Telegram is only available to customer accounts.")
+            return Response({"ok": True})
+
+        # Un-link any OTHER account previously pointing at this chat_id
+        User.objects.filter(telegram_chat_id=str(chat_id)).exclude(pk=user.pk).update(
+            telegram_chat_id=None
+        )
+
+        user.telegram_chat_id = str(chat_id)
+        user.telegram_link_code = None
+        user.save(update_fields=["telegram_chat_id", "telegram_link_code"])
+        send_message(chat_id, f"✅ Linked to *{user.email}*.\nUse /status or /help.")
+        return Response({"ok": True})
+
+    def _customer_order_status(self, chat_id, user):
+        orders = user.orders.order_by("-created_at")[:3]
+        if not orders:
+            send_message(chat_id, "You have no orders yet.")
+            return Response({"ok": True})
+        lines = [
+            f"#{str(o.id)[:8].upper()} — *{o.status}* — {o.total_amount} ETB"
+            for o in orders
+        ]
+        send_message(chat_id, "*Recent orders*\n\n" + "\n".join(lines))
+        return Response({"ok": True})
+
+    def _forward_support(self, chat_id, user, text):
+        from accounts.models import TelegramSettings
+
+        if not user.role or user.role.name != "customer":
+            send_message(chat_id, "⛔ Telegram support is for customer accounts only.")
+            return Response({"ok": True})
+
+        if not TelegramSettings.load().support_enabled:
+            send_message(chat_id, "⚠️ Support is temporarily disabled. Please email us instead.")
+            return Response({"ok": True})
+
+        body = text.replace("/support", "", 1).strip() or "(no message)"
+        send_message(
+            settings.TELEGRAM_SUPPORT_GROUP_ID,
+            f"🆘 *Support request*\n"
+            f"Customer: {user.email}\n"
+            f"Chat ID: `{chat_id}`\n\n{body}",
+        )
+        send_message(chat_id, "📨 Sent to support. A manager will reply here shortly.")
+        return Response({"ok": True})
+
+    def _ai_then_maybe_support(self, chat_id, user, text):
+        import os, requests as rq
+        from accounts.models import TelegramSettings
+
+        if not TelegramSettings.load().ai_assist_enabled:
+            return self._forward_support(chat_id, user, f"/support {text}")
+
+        url = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
+        try:
+            r = rq.post(f"{url}/api/v1/chat", json={
+                "message": text,
+                "user_id": str(user.id),
+                "recent_orders": [],
+            }, timeout=15)
+            reply = r.json().get("reply", "") if r.ok else ""
+        except rq.RequestException:
+            reply = ""
+
+        if not reply:
+            return self._forward_support(chat_id, user, f"/support {text}")
+        send_message(chat_id, reply)
+        return Response({"ok": True})
+
+    # ---------- admin ----------
+    def _handle_admin_command(self, chat_id, text):
+        from accounts.models import TelegramSettings
+        cfg = TelegramSettings.load()
+        cmd = text.split()[0].lower()
+
+        if cmd == "/features":
+            send_message(chat_id, (
+                "*Feature toggles*\n"
+                f"support: {'on' if cfg.support_enabled else 'off'}\n"
+                f"notifications: {'on' if cfg.order_notifications_enabled else 'off'}\n"
+                f"login: {'on' if cfg.login_enabled else 'off'}\n"
+                f"ai: {'on' if cfg.ai_assist_enabled else 'off'}\n"
+                f"broadcast: {'on' if cfg.broadcast_enabled else 'off'}"
+            ))
+            return Response({"ok": True})
+
+        if cmd == "/toggle":
+            parts = text.split()
+            if len(parts) < 2:
+                send_message(chat_id, "Usage: /toggle <support|notifications|login|ai|broadcast>")
+                return Response({"ok": True})
+            mapping = {
+                "support": "support_enabled",
+                "notifications": "order_notifications_enabled",
+                "login": "login_enabled",
+                "ai": "ai_assist_enabled",
+                "broadcast": "broadcast_enabled",
+            }
+            attr = mapping.get(parts[1].lower())
+            if not attr:
+                send_message(chat_id, "Unknown feature.")
+                return Response({"ok": True})
+            setattr(cfg, attr, not getattr(cfg, attr))
+            cfg.save()
+            send_message(chat_id, f"🔁 *{parts[1].lower()}* → *{'on' if getattr(cfg, attr) else 'off'}*")
+            return Response({"ok": True})
+
+        send_message(chat_id, "Admin commands:\n/features\n/toggle <name>")
+        return Response({"ok": True})
+
+    def _admin_reply_to_customer(self, message):
+        """Admin replies to a forwarded support message → route back to customer."""
+        reply_to = message["reply_to_message"]
+        m = re.search(r"`(-?\d+)`", reply_to.get("text", "") or "")
+        if not m:
+            send_message(message["chat"]["id"], "❌ Cannot determine customer chat ID.")
+            return Response({"ok": True})
+
+        customer_chat_id = m.group(1)
+        reply_body = message.get("text", "").strip()
+        if reply_body:
+            send_message(customer_chat_id, f"💬 *Support reply:*\n{reply_body}")
+            send_message(message["chat"]["id"], "✅ Delivered to customer.")
+        return Response({"ok": True})
+
+    # ---------- callback queries ----------
+    def _on_callback(self, cb):
+        tg_call("answerCallbackQuery", {"callback_query_id": cb["id"]})
+        return Response({"ok": True})
 class TelegramLoginWidgetView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        data = request.data
+        data = request.data.copy()
         bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
 
         if not bot_token:
@@ -1256,11 +1400,26 @@ class TelegramLoginWidgetView(APIView):
 
         user = User.objects.filter(telegram_chat_id=telegram_id).first()
 
+        # ---------- SECURITY: existing non-customer accounts are blocked ----------
+        if user and (not user.role or user.role.name != "customer"):
+            return Response(
+                {"error": "Admins and managers cannot log in via Telegram."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # ---------- Create on first sight (always customer role) ----------
         if not user:
             email_placeholder = f"tg_{telegram_id}@telegram.local"
-            if User.objects.filter(email=email_placeholder).exists():
-                user = User.objects.get(email=email_placeholder)
-            else:
+            user = User.objects.filter(email=email_placeholder).first()
+
+            if user and (not user.role or user.role.name != "customer"):
+                # Email collision with a staff account — refuse.
+                return Response(
+                    {"error": "This Telegram account is already linked to a staff account."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if not user:
                 customer_role, _ = Role.objects.get_or_create(name="customer")
                 user = User.objects.create_user(
                     email=email_placeholder,
@@ -1279,6 +1438,20 @@ class TelegramLoginWidgetView(APIView):
                 user.phone = phone_number
                 user.save(update_fields=["phone"])
 
+        # ---------- Common guards (same as password login) ----------
+        if user.is_blocked:
+            return Response(
+                {
+                    "error": "Your account has been blocked.",
+                    "blocked": True,
+                    "block_reason": user.block_reason or "",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not user.is_active:
+            return Response({"error": "Account deactivated."}, status=403)
+
+        # ---------- 2FA ----------
         if user.two_factor_enabled:
             return Response({"requires_2fa": True, "email": user.email})
 
@@ -1292,7 +1465,154 @@ class TelegramLoginWidgetView(APIView):
             "is_new": not user.is_profile_complete,
             "must_change_password": user.must_change_password,
         })
+class TelegramRequestLoginCodeView(APIView):
+    permission_classes = [AllowAny]
 
+    def post(self, request):
+        from accounts.models import TelegramSettings
+
+        if not TelegramSettings.load().login_enabled:
+            return Response(
+                {"error": "Telegram login is temporarily disabled."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        email = (request.data.get("email") or "").lower().strip()
+        if not email:
+            return Response({"error": "Email is required."}, status=400)
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+
+        # Generic response — don't leak whether the email exists
+        generic = {"message": "If this customer account is linked to Telegram, a code has been sent."}
+
+        if not user:
+            return Response(generic)
+
+        # ---------- SECURITY: customers only ----------
+        if not user.role or user.role.name != "customer":
+            return Response(
+                {"error": "Admins and managers cannot log in via Telegram."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not user.telegram_chat_id:
+            return Response(
+                {"error": "This account is not linked to Telegram yet. Link it from Settings."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.is_blocked:
+            return Response(
+                {
+                    "error": "Your account has been blocked.",
+                    "blocked": True,
+                    "block_reason": user.block_reason or "",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        PasswordResetOTP.objects.filter(
+            user=user, purpose="telegram_login", is_used=False
+        ).update(is_used=True)
+
+        code = f"{random.randint(0, 999999):06d}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            code=code,
+            purpose="telegram_login",
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+
+        send_message(user.telegram_chat_id, f"🔐 Login code: *{code}*\nExpires in 5 minutes.")
+        return Response(generic)
+class TelegramVerifyLoginCodeView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = (request.data.get("email") or "").lower().strip()
+        code = (request.data.get("code") or "").strip()
+
+        if not email or not code:
+            return Response({"error": "Email and code are required."}, status=400)
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if not user:
+            return Response({"error": "Invalid or expired code."}, status=400)
+
+        # ---------- SECURITY: customers only ----------
+        if not user.role or user.role.name != "customer":
+            return Response(
+                {"error": "Admins and managers cannot log in via Telegram."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if user.is_blocked:
+            return Response(
+                {
+                    "error": "Your account has been blocked.",
+                    "blocked": True,
+                    "block_reason": user.block_reason or "",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        otp = PasswordResetOTP.objects.filter(
+            user=user, code=code, purpose="telegram_login", is_used=False
+        ).order_by("-created_at").first()
+
+        if not otp or not otp.is_valid():
+            return Response({"error": "Invalid or expired code."}, status=400)
+
+        otp.is_used = True
+        otp.save(update_fields=["is_used"])
+
+        user.last_login = timezone.now()
+        user.failed_login_attempts = 0
+        user.save(update_fields=["last_login", "failed_login_attempts"])
+
+        if user.two_factor_enabled:
+            # Reuse the same 2FA step as password login
+            return Response({"requires_2fa": True, "email": user.email})
+
+        return Response({
+            "user": UserSerializer(user).data,
+            "tokens": issue_tokens(user),
+            "must_change_password": user.must_change_password,
+        })
+class TelegramFeatureToggleView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+    FIELDS = (
+        "support_enabled",
+        "order_notifications_enabled",
+        "login_enabled",
+        "ai_assist_enabled",
+        "broadcast_enabled",
+    )
+
+    def get(self, request):
+        from accounts.models import TelegramSettings
+        cfg = TelegramSettings.load()
+        return Response({f: getattr(cfg, f) for f in self.FIELDS})
+
+    def patch(self, request):
+        from accounts.models import TelegramSettings
+        cfg = TelegramSettings.load()
+        for k, v in request.data.items():
+            if k in self.FIELDS and isinstance(v, bool):
+                setattr(cfg, k, v)
+        cfg.save()
+        return self.get(request)
+class UnlinkTelegramView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        user.telegram_chat_id = None
+        user.telegram_link_code = None
+        user.save(update_fields=["telegram_chat_id", "telegram_link_code"])
+        return Response({"message": "Telegram disconnected."})
 class VerifySignupOTPView(APIView):
     permission_classes = [AllowAny]
 

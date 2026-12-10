@@ -7,6 +7,17 @@ urlpatterns = [
     path("products/", views.ProductListView.as_view()),
     path("products/search-by-image/", views.SearchByImageAPIView.as_view(), name="search-by-image"),
 
+    # ── Ads & Discounts ──────────────────────────────────────
+    path("ads/active/", views.ActiveAdvertisementListView.as_view(), name="ads-active"),
+    path("ads/", views.AdminAdvertisementListCreateView.as_view(), name="admin-ads"),
+    # CHANGED <uuid:pk> TO <str:pk>
+    path("ads/<str:pk>/", views.AdminAdvertisementDetailView.as_view(), name="admin-ad-detail"),
+
+    path("discounts/active/", views.ActiveTimeDiscountListView.as_view(), name="discounts-active"),
+    path("discounts/", views.AdminTimeDiscountListCreateView.as_view(), name="admin-discounts"),
+    # CHANGED <uuid:pk> TO <str:pk>
+    path("discounts/<str:pk>/", views.AdminTimeDiscountDetailView.as_view(), name="admin-discount-detail"),
+
     # ── admin: categories (write) ────────────────────────────
     path("categories/create/", views.CategoryCreateView.as_view()),
     path("categories/<uuid:pk>/", views.CategoryDetailView.as_view()),
@@ -32,19 +43,19 @@ urlpatterns = [
 
     # ── public product detail ────────────────────────────────
     path("products/<slug:slug>/", views.ProductDetailView.as_view()),
-
+    
     # ── cart ─────────────────────────────────────────────────
     path("cart/", views.CartView.as_view()),
     path("cart/add/", views.CartItemAddView.as_view()),
     path("cart/item/<uuid:pk>/", views.CartItemUpdateView.as_view()),
     
-    
     # ── customer: orders ─────────────────────────────────────
     path("orders/create/", views.OrderCreateView.as_view()),
     path("orders/my/", views.MyOrdersView.as_view()),
-    path("orders/<uuid:pk>/", views.OrderDetailView.as_view()),            # GET + DELETE
+    path("orders/<uuid:pk>/", views.OrderDetailView.as_view()),
     path("orders/<uuid:pk>/refund/", views.OrderRefundRequestView.as_view()),
     path("orders/<uuid:pk>/confirm-delivery/", views.OrderConfirmDeliveryView.as_view()),
+    path("orders/by-user/", views.OrdersByUserView.as_view()),
 
     # ── payments ─────────────────────────────────────────────
     path("payments/verify/", views.ChapaVerifyView.as_view()),
@@ -56,7 +67,6 @@ urlpatterns = [
     # ── order manager: shipping monitoring (read-only) ───────
     path("manage/shipping/review/", views.AdminShippingReviewView.as_view()),
     
-
     # ── order manager: refunds ───────────────────────────────
     path("manage/refunds/", views.AdminRefundListView.as_view()),
     path("manage/refunds/<uuid:pk>/review/", views.AdminRefundReviewView.as_view()),
@@ -74,13 +84,12 @@ urlpatterns = [
 
     # ── AI / recommendation ──────────────────────────────────
     path("recommendations/", views.RecommendationProxyView.as_view()),
-    path("orders/by-user/", views.OrdersByUserView.as_view()),
     path("ai/user-data/", views.AIUserDataView.as_view()),
     path("dashboard/stats/", views.DashboardStatsView.as_view(), name="dashboard-stats"),
-        # ── Fulfillment ──────────────────────────────────────────
+    
+    # ── Fulfillment ──────────────────────────────────────────
     path("manage/orders/<uuid:pk>/pack/", views.StorePackOrderView.as_view()),
     path("manage/orders/scan/", views.ShipperScanOrderView.as_view()),
     path("orders/verify-delivery-scan/", views.CustomerVerifyDeliveryScanView.as_view()),
     path("manage/orders/refund-scan/", views.RefundScanProcessView.as_view()),
-    
 ]

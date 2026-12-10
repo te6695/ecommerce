@@ -130,7 +130,11 @@
     "could_not_buy": "አሁን መግዛት አልተቻለም",     
     "left": "ቀርቷል",
     "buy_now": "አሁን ይግዙ",
-    "view_alternate": "አማራጭ እይታ ይመልከቱ"
+    "view_alternate": "አማራጭ እይታ ይመልከቱ",
+    "all":"ሁሉም ምድብ",
+    "featured":"ማስታወቂያዎች",
+    "Category":"በምድቦች ፈልግ"
+    
   },
   "receipt": {
     "loading": "ደረሰኝ በመጫን ላይ...",
@@ -182,7 +186,7 @@
   },
   "common": {
     "filters": "ማጣሪያዎች",
-    "all_products": "ይፈልጉ...",
+    
     "price_etb": "ዋጋ (ብር)",
     "min": "ዝቅተኛ",
     "max": "ከፍተኛ",

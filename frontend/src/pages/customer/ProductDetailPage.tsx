@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useCart } from "../../hooks/useCart";
 import { useAuth } from "../../context/AuthContext";
-import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight, Zap } from "lucide-react";
+import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight, Zap, Clock } from "lucide-react";
 
 // ============================================================
 // TYPES
@@ -64,6 +64,11 @@ type ProductDetail = {
   average_rating: { average: number; count: number };
   availability: { state: "in" | "low" | "out"; stock: number; reorder_level: number; can_buy: boolean; };
   reviews?: Review[];
+  live_discount?: {
+    percent_off: string;
+    discounted_price: string;
+    ends_at: string;
+  } | null;
 };
 
 // ============================================================
@@ -86,6 +91,9 @@ export default function ProductDetailPage() {
   const [myComment, setMyComment] = useState("");
   const [reviewErr, setReviewErr] = useState("");
   const [addErr, setAddErr] = useState("");
+  
+  // Countdown timer
+  const [timeLeft, setTimeLeft] = useState("");
 
   // Selection state
   const [selectedImageId, setSelectedImageId] = useState<string>("");
@@ -117,8 +125,30 @@ export default function ProductDetailPage() {
       .finally(() => setLoading(false));
   };
 
-  // Re-run load whenever slug OR i18n.language changes
   useEffect(load, [slug, i18n.language]);
+
+  // ============================================================
+  // COUNTDOWN TIMER LOGIC
+  // ============================================================
+  useEffect(() => {
+    if (!product?.live_discount?.ends_at) return;
+    
+    const updateTimer = () => {
+      const ms = new Date(product.live_discount!.ends_at).getTime() - Date.now();
+      if (ms <= 0) { setTimeLeft("Expired"); return; }
+      
+      const h = Math.floor(ms / 3600000);
+      const m = Math.floor((ms % 3600000) / 60000);
+      const s = Math.floor((ms % 60000) / 1000);
+      
+      if (h >= 24) setTimeLeft(`${Math.floor(h / 24)}d ${h % 24}h`);
+      else setTimeLeft(`${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`);
+    };
+
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [product?.live_discount?.ends_at]);
 
   // ============================================================
   // DERIVED STATE
@@ -194,7 +224,21 @@ export default function ProductDetailPage() {
   const isLowStock = currentStock > 0 && currentStock <= reorderLevel;
   const canBuy = currentStock > 0;
 
-  const displayPrice = product.current_price;
+  // --- Price Logic with Time Discount ---
+  const hasLiveDiscount = !!product.live_discount;
+  const basePrice = Number(product.current_price);
+  const effectivePrice = hasLiveDiscount 
+    ? Number(product.live_discount!.discounted_price) 
+    : basePrice;
+
+  // What to strike through
+  let strikePrice = null;
+  if (hasLiveDiscount) {
+    strikePrice = basePrice;
+  } else if (product.discount_price) {
+    strikePrice = Number(product.price);
+  }
+
   const activeImg = galleryImages[activeMediaIdx];
 
   // ============================================================
@@ -239,7 +283,7 @@ export default function ProductDetailPage() {
             productId: product.id, 
             slug: product.slug,
             name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
-            price: Math.round(Number(displayPrice) * 100), 
+            price: Math.round(effectivePrice * 100), // <-- USING DISCOUNTED PRICE
             image: selectedImage?.url || product.primary_image, 
             stock: currentStock,
             imageId: selectedImage?.id
@@ -275,7 +319,7 @@ export default function ProductDetailPage() {
             productId: product.id,
             slug: product.slug,
             name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
-            price: Math.round(Number(displayPrice) * 100),
+            price: Math.round(effectivePrice * 100), // <-- USING DISCOUNTED PRICE
             image: selectedImage?.url || product.primary_image,
             stock: currentStock,
             imageId: selectedImage?.id,
@@ -313,8 +357,17 @@ export default function ProductDetailPage() {
     <div className="max-w-4xl mx-auto px-3 py-4">
       <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-blue-600 mb-3 flex items-center gap-1">← {t("product.back")}</button>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white dark:bg-gray-900 rounded-xl p-4 sm:p-5 border border-gray-200 dark:border-gray-800 shadow-sm">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white dark:bg-gray-900 rounded-xl p-4 sm:p-5 border border-gray-200 dark:border-gray-800 shadow-sm relative">
         
+        {/* TIME LIMITED DISCOUNT BADGE OVERLAY */}
+        {hasLiveDiscount && (
+          <div className="absolute top-0 right-0 z-20 bg-red-600 text-white px-4 py-2 rounded-bl-xl font-bold flex flex-col items-center shadow-lg border-b border-l border-red-500">
+            <span className="text-xl">-{Math.round(Number(product.live_discount!.percent_off))}%</span>
+            <span className="text-[10px] tracking-wider uppercase animate-pulse">Sale</span>
+            {timeLeft && <span className="text-[10px] flex items-center gap-1 mt-1 bg-red-800 px-2 py-0.5 rounded-full"><Clock size={10}/> {timeLeft}</span>}
+          </div>
+        )}
+
         {/* ======================= LEFT: GALLERY ======================= */}
         <div className="flex flex-col-reverse sm:flex-row gap-3">
           <div className="flex sm:flex-col gap-2 overflow-x-auto sm:overflow-y-auto max-h-[350px] shrink-0 scrollbar-hide">
@@ -378,7 +431,7 @@ export default function ProductDetailPage() {
         </div>
 
         {/* ======================= RIGHT: DETAILS ======================= */}
-        <div className="flex flex-col">
+        <div className="flex flex-col pt-2">
           <p className="text-[10px] uppercase tracking-wider text-gray-400 mb-0.5">{product.category || t("common.general")}</p>
           <h4 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">{product.name}</h4>
           
@@ -387,10 +440,21 @@ export default function ProductDetailPage() {
             <span>{product.average_rating.average} ({product.average_rating.count})</span>
           </div>
           
-          <div className="text-2xl font-extrabold text-blue-600 mb-2 flex items-baseline gap-2">
-            {Number(displayPrice).toFixed(2)} {t("common.etb")}
-            {product.discount_price && (
-              <span className="text-xs font-normal line-through text-gray-400">{Number(product.price).toFixed(2)}</span>
+          {/* PRICE SECTION WITH DISCOUNT */}
+          <div className="mb-4">
+            <div className={`text-2xl font-extrabold flex items-baseline gap-2 ${hasLiveDiscount ? 'text-red-600' : 'text-blue-600'}`}>
+              {effectivePrice.toFixed(2)} {t("common.etb")}
+              {strikePrice && (
+                <span className="text-sm font-normal line-through text-gray-400">
+                  {strikePrice.toFixed(2)}
+                </span>
+              )}
+            </div>
+            {hasLiveDiscount && (
+              <p className="text-xs text-red-600 font-semibold mt-1 flex items-center gap-1">
+                <Clock size={12} className="animate-pulse" />
+                Offer ends in {timeLeft}!
+              </p>
             )}
           </div>
           

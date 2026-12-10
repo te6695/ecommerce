@@ -8,7 +8,8 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 import requests
 from io import BytesIO
-
+from decimal import Decimal, ROUND_HALF_UP
+from django.utils import timezone
 
 # ============================================================
 # CATEGORY
@@ -129,7 +130,13 @@ class Product(models.Model):
                 print(f"Hashed {self.name}: {hash_val}")
         except Exception as e:
             print(f"Failed to hash image for {self.name}: {e}")
-
+    def active_time_discount(self):
+        now = timezone.now()
+        return self.time_discounts.filter(
+            is_active=True,
+            starts_at__lte=now,
+            ends_at__gte=now,
+        ).first()
 
 # ============================================================
 # PRODUCT IMAGE — ONE IMAGE = ONE COLOR/SIZE OPTION WITH OWN STOCK
@@ -415,7 +422,7 @@ class Order(models.Model):
     def warranty_active(self):
         if not self.warranty_expires_at:
             return False
-        from django.utils import timezone
+        
         return timezone.now() <= self.warranty_expires_at
 
     @property
@@ -601,3 +608,96 @@ class ProductView(models.Model):
 
     class Meta:
         ordering = ["-viewed_at"]
+
+class ProductAdvertisement(models.Model):
+    PLACEMENT_CHOICES = [
+        ("home_banner", "Home Banner"),
+        ("home_featured", "Home Featured Row"),
+        ("category_top", "Top of Category"),
+        ("search_boost", "Search Result Boost"),
+    ]
+
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="advertisements"
+    )
+    placement = models.CharField(
+        max_length=32, choices=PLACEMENT_CHOICES, default="home_featured"
+    )
+    title = models.CharField(max_length=200, blank=True)
+    subtitle = models.CharField(max_length=300, blank=True)
+    banner_image = models.ImageField(upload_to="ads/banners/", null=True, blank=True)
+    priority = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+
+    created_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_ads",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    discount = models.ForeignKey(
+        "ProductTimeDiscount", 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True, 
+        related_name="advertisements",
+        help_text="Optional discount to apply when this ad is clicked."
+    )
+    class Meta:
+        ordering = ["-priority", "-created_at"]
+        indexes = [
+            models.Index(fields=["placement", "is_active", "starts_at", "ends_at"]),
+        ]
+
+    def __str__(self):
+        return f"Ad: {self.product.name} ({self.placement})"
+
+    @property
+    def is_live(self):
+        now = timezone.now()
+        return self.is_active and self.starts_at <= now <= self.ends_at
+
+
+class ProductTimeDiscount(models.Model):
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="time_discounts"
+    )
+    percent_off = models.DecimalField(
+        max_digits=5, decimal_places=2,
+        help_text="Percentage, e.g. 15.00 = 15% off",
+    )
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    is_active = models.BooleanField(default=True)
+
+    created_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_discounts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["product", "is_active", "starts_at", "ends_at"]),
+        ]
+
+    def __str__(self):
+        status = "Live" if self.is_live else "Scheduled/Expired"
+        return f"{self.product.name}: {self.percent_off}% off ({status})"
+
+    @property
+    def is_live(self):
+        if not self.starts_at or not self.ends_at:
+            return False
+        now = timezone.now()
+        return self.is_active and self.starts_at <= now <= self.ends_at
+
+    def discounted_price(self, base_price: Decimal) -> Decimal:
+        multiplier = (Decimal("100") - self.percent_off) / Decimal("100")
+        return (base_price * multiplier).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )

@@ -23,7 +23,7 @@ import VerifyOTP from "../pages/auth/VerifyOTP";
 import ChangePassword from "../pages/auth/ChangePassword";
 
 // ---- Customer ----
-import HomePage from "../pages/customer/HomePage";
+
 import ProductDetailPage from "../pages/customer/ProductDetailPage";
 import CustomerDashboard from "../pages/customer/Dashboard";
 import CartPage from "../pages/customer/CartPage";
@@ -64,8 +64,8 @@ export default function AppRoutes() {
           PUBLIC STOREFRONT — guests AND customers can browse
           ============================================================ */}
       <Route element={<CustomerOnly />}>
-        <Route element={<CustomerLayout />}>
-          <Route path="/" element={<HomePage />} />
+        <Route element={<CustomerLayout />}> 
+        <Route path="/" element={<CustomerDashboard />} />         
           <Route path="/product/:slug" element={<ProductDetailPage />} />
           <Route path="/cart" element={<CartPage />} />
         </Route>

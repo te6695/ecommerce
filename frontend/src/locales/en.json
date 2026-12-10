@@ -126,7 +126,11 @@
     "soon": "Soon",
     "max_stock_cart": "Max stock in cart",
     "could_not_add": "Could not add",
-    "could_not_buy": "Could not buy now"
+    "could_not_buy": "Could not buy now",
+    "all":"All categories",
+    "featured":"Sponsored Highlights",
+    "Category":"search by Category"
+  
   },
   "receipt": {
     "loading": "Loading receipt...",
@@ -178,7 +182,7 @@
   },
   "common": {
     "filters": "Filters",
-    "all_products": "search more.....",
+    
     "price_etb": "Price (ETB)",
     "min": "Min",
     "max": "Max",

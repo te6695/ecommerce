@@ -345,4 +345,9 @@ LOGGING = {
 }
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+TELEGRAM_SUPPORT_GROUP_ID = os.getenv("TELEGRAM_SUPPORT_GROUP_ID", "")
+TELEGRAM_ADMIN_IDS = [
+    int(x) for x in os.getenv("TELEGRAM_ADMIN_IDS", "").split(",") if x
+]
 TELEGRAM_API_URL = "https://api.telegram.org"

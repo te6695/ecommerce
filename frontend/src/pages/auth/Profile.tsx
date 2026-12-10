@@ -16,6 +16,7 @@ import {
   EyeOff,
   ShieldCheck,
   Send,
+  Unlink, // ✅ Added
 } from "lucide-react";
 
 export default function Profile() {
@@ -39,6 +40,10 @@ export default function Profile() {
   // --- Telegram state ---
   const [telegramLink, setTelegramLink] = useState("");
   const [telegramLoading, setTelegramLoading] = useState(false);
+  const [telegramUnlinking, setTelegramUnlinking] = useState(false);
+  
+  // Check if user is already linked
+  const isTelegramConnected = !!(user as any)?.telegram_chat_id;
 
   useEffect(() => {
     setForm({
@@ -46,7 +51,16 @@ export default function Profile() {
       phone: user?.phone || "",
       location: user?.location || "",
     });
-  }, [user]);
+    
+    // Persist the telegram link if they generated one but haven't clicked it yet
+    if (!isTelegramConnected) {
+      const savedLink = localStorage.getItem("tg_link");
+      if (savedLink) setTelegramLink(savedLink);
+    } else {
+      localStorage.removeItem("tg_link");
+      setTelegramLink("");
+    }
+  }, [user, isTelegramConnected]);
 
   // --- Password form ---
   const [pwForm, setPwForm] = useState({
@@ -141,12 +155,36 @@ export default function Profile() {
     setTelegramLoading(true);
     try {
       const { data } = await api.post("/auth/telegram/link/");
+      
+      // Safety check: Ensure the link actually has the code in it
+      if (!data.link || data.link.endsWith("?start=")) {
+        throw new Error("Invalid link received from server. Please try again.");
+      }
+
       setTelegramLink(data.link);
+      localStorage.setItem("tg_link", data.link);
       window.open(data.link, "_blank");
-    } catch (e) {
-      alert(t("profile.telegram_link_failed"));
+    } catch (e: any) {
+      alert(e.message || t("profile.telegram_link_failed"));
     } finally {
       setTelegramLoading(false);
+    }
+  };
+
+  // --- Telegram unlinking ---
+  const handleUnlinkTelegram = async () => {
+    if (!window.confirm("Are you sure you want to disconnect Telegram? You will no longer receive order updates there.")) return;
+    
+    setTelegramUnlinking(true);
+    try {
+      await api.post("/auth/telegram/unlink/");
+      await refreshMe(); // Refresh user object to remove telegram_chat_id
+      localStorage.removeItem("tg_link");
+      setTelegramLink("");
+    } catch (e) {
+      alert("Failed to unlink Telegram. Please try again.");
+    } finally {
+      setTelegramUnlinking(false);
     }
   };
 
@@ -296,13 +334,31 @@ export default function Profile() {
       {/* ---- Telegram Integration ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
         <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
-          <Send className="w-3.5 h-3.5" /> {t("profile.telegram_notifications")}
+          <Send className="w-3.5 h-3.5" /> Telegram Notifications
         </h2>
         <p className="text-[11px] text-gray-500 mb-3">
-          {t("profile.telegram_desc")}
+          Link your account to get instant order updates, OTPs, and support directly in Telegram.
         </p>
 
-        {!telegramLink ? (
+        {isTelegramConnected ? (
+          <div className="bg-green-50 dark:bg-green-950/30 text-green-800 dark:text-green-300 p-3 rounded text-[11px]">
+            <p className="flex items-center gap-2 font-medium mb-2">
+              <CheckCircle2 className="w-4 h-4" /> Successfully Connected!
+            </p>
+            <p className="mb-3 opacity-90">You will receive order updates and can use /status in the bot.</p>
+            <button
+              onClick={handleUnlinkTelegram}
+              disabled={telegramUnlinking}
+              className="border border-green-300 dark:border-green-800 text-green-700 dark:text-green-400 px-3 py-1.5 rounded hover:bg-green-100 dark:hover:bg-green-900/50 disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {telegramUnlinking ? (
+                <><Loader2 className="w-3 h-3 animate-spin" /> Disconnecting...</>
+              ) : (
+                <><Unlink className="w-3 h-3" /> Disconnect Telegram</>
+              )}
+            </button>
+          </div>
+        ) : !telegramLink ? (
           <button
             onClick={handleConnectTelegram}
             disabled={telegramLoading}
@@ -318,14 +374,14 @@ export default function Profile() {
           </button>
         ) : (
           <div className="bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 p-3 rounded text-[11px]">
-            <p>{t("profile.click_link_below")}</p>
+            <p>Click the link below to open the Telegram bot and finish linking your account.</p>
             <a
               href={telegramLink}
               target="_blank"
               rel="noreferrer"
-              className="inline-block mt-2 bg-blue-600 text-white px-3 py-1.5 rounded"
+              className="inline-block mt-2 bg-blue-600 text-white px-3 py-1.5 rounded flex items-center gap-1.5 w-fit"
             >
-              {t("profile.open_telegram_bot")}
+              <Send className="w-3 h-3" /> {t("profile.open_telegram_bot")}
             </a>
           </div>
         )}
