@@ -4,7 +4,7 @@ import { useCart } from "../hooks/useCart";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../api/axios";
-import { ImageOff, Star, Check, Loader2, Zap, Clock } from "lucide-react";
+import { ImageOff, Star, Check, Loader2, Zap, Clock, Truck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 export default function ProductCard({
@@ -36,7 +36,6 @@ export default function ProductCard({
   const isLowStock = stock > 0 && stock <= reorderLevel;
   const canBuy = stock > 0;
 
-  // ----- Time-limited % discount -----
   const live = product.live_discount ?? null;
   const hasLiveDiscount = !!live;
   const basePrice = Number(product.current_price);
@@ -48,22 +47,17 @@ export default function ProductCard({
     ? Number(product.price)
     : null;
 
-  // Live Countdown Timer
   useEffect(() => {
     if (!live?.ends_at) return;
-    
     const updateTimer = () => {
       const ms = new Date(live.ends_at).getTime() - Date.now();
       if (ms <= 0) { setTimeLeft("Expired"); return; }
-      
       const h = Math.floor(ms / 3600000);
       const m = Math.floor((ms % 3600000) / 60000);
       const s = Math.floor((ms % 60000) / 1000);
-      
       if (h >= 24) setTimeLeft(`${Math.floor(h / 24)}d ${h % 24}h`);
       else setTimeLeft(`${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`);
     };
-
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
@@ -157,7 +151,6 @@ export default function ProductCard({
 
   const rating = product.average_rating;
 
-  // DYNAMIC CLASSES for limited-time emphasis
   const cardClasses = hasLiveDiscount
     ? "border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.3)] ring-1 ring-red-500 bg-white dark:bg-gray-900"
     : "border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg";
@@ -173,7 +166,9 @@ export default function ProductCard({
           <img
             src={product.primary_image}
             alt={product.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500 ease-out"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-gray-400">
@@ -229,6 +224,10 @@ export default function ProductCard({
           <div className="min-w-0 flex flex-col">
             <span className={`font-bold text-[12px] ${hasLiveDiscount ? "text-red-600" : "text-blue-600"}`}>
               {effectivePrice.toFixed(2)} <span className="text-[9px]">{t("common.etb")}</span>
+            </span>
+            {/* Shipping Tooltip Notice */}
+            <span className="flex items-center gap-0.5 text-[8px] text-gray-400 mt-0.5" title={t("cart.shipfeedetail")}>
+              <Truck className="w-2.5 h-2.5" /> + {t("cart.shipfee")}
             </span>
             {strikePrice && strikePrice > effectivePrice && (
               <span className="text-[9px] line-through text-gray-400">

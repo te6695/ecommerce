@@ -140,7 +140,7 @@ export default function TopBar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-b border-gray-200/80 dark:border-gray-800">
+      <header className="fixed top-0 left-0 right-0 z-[100] w-full bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-b border-gray-200/80 dark:border-gray-800">
         <div className="mx-auto max-w-[1600px] px-3 sm:px-5 py-2.5 flex items-center gap-2 sm:gap-3">
           
           {/* Logo / Brand Name */}
@@ -304,7 +304,7 @@ export default function TopBar() {
           </div>
         )}
       </header>
-
+      <div className="h-[60px] w-full shrink-0" aria-hidden="true" />
       <ConfirmModal open={confirmLogout} title={t("nav.logout_confirm_title", "Log out?")} message={t("nav.logout_confirm_message", "Are you sure you want to log out of your account?")} confirmLabel={t("nav.logout", "Logout")} cancelLabel={t("nav.cancel", "Cancel")} danger onConfirm={doLogout} onCancel={() => setConfirmLogout(false)} />
     </>
   );

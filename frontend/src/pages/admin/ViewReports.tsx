@@ -3,7 +3,7 @@ import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 import {
   Users, Package, ShoppingCart, CircleDollarSign, Download,
-  FileText, Clock, AlertTriangle, TrendingUp, RefreshCcw, ShieldAlert
+  FileText, Clock, AlertTriangle, TrendingUp, RefreshCcw, ShieldAlert, Tag, Percent
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -30,6 +30,11 @@ type ReportData = {
   orders?: { total: number; pending: number; paid: number; processing: number; shipped: number; delivered: number; canceled: number; };
   returns?: { total: number; pending: number; reason_damaged: number; reason_wrong: number; };
   revenue?: number;
+  revenue_breakdown?: {
+    regular_sales: number;
+    discount_sales: number;
+    items_sold_on_discount: { product_name: string; quantity: number; price_sold: number; total: number }[];
+  };
   avgOrderValue?: number;
   recentTransactions: Transaction[];
   categoryMix?: { name: string; revenue: number; sold: number }[];
@@ -71,6 +76,7 @@ export default function ViewReports() {
             orders: data.orders,
             returns: data.returns,
             revenue: data.revenue,
+            revenue_breakdown: data.revenue_breakdown,
             avgOrderValue: data.avg_order_value,
             recentTransactions: data.recent_transactions || [],
             categoryMix: data.category_mix || [],
@@ -102,10 +108,22 @@ export default function ViewReports() {
       rows.push(["Delivered", data.orders.delivered.toString()]);
       rows.push(["Canceled", data.orders.canceled.toString()]);
       rows.push([]);
+      
       rows.push(["FINANCIALS"]);
       rows.push(["Total Revenue (ETB)", data.revenue?.toString() || "0"]);
+      rows.push(["Regular Sales", data.revenue_breakdown?.regular_sales?.toString() || "0"]);
+      rows.push(["Time-Limited Promo Sales", data.revenue_breakdown?.discount_sales?.toString() || "0"]);
       rows.push(["Avg Order Value", data.avgOrderValue?.toString() || "0"]);
       rows.push([]);
+
+      if (data.revenue_breakdown?.items_sold_on_discount && data.revenue_breakdown.items_sold_on_discount.length > 0) {
+        rows.push(["PROMO ITEMS SOLD"]);
+        rows.push(["Product Name", "Qty", "Price Sold (ETB)", "Total (ETB)"]);
+        data.revenue_breakdown.items_sold_on_discount.forEach(item => {
+          rows.push([item.product_name, item.quantity.toString(), item.price_sold.toString(), item.total.toString()]);
+        });
+        rows.push([]);
+      }
     }
 
     if (showProducts) {
@@ -162,7 +180,7 @@ export default function ViewReports() {
         </div>
       </div>
 
-      {/* TABS (Hidden on print) */}
+      {/* TABS */}
       <div className="flex border-b border-gray-200 dark:border-gray-800 print:hidden overflow-x-auto">
         <TabButton active={activeTab === "overview"} onClick={() => setActiveTab("overview")} label="Overview" />
         {showProducts && <TabButton active={activeTab === "inventory"} onClick={() => setActiveTab("inventory")} label="Inventory & Store" />}
@@ -171,7 +189,7 @@ export default function ViewReports() {
       </div>
 
       {/* ========================================================= */}
-      {/* 1. OVERVIEW TAB (High level KPIs)                         */}
+      {/* 1. OVERVIEW TAB                                           */}
       {/* ========================================================= */}
       {activeTab === "overview" && (
         <div className="space-y-6 animate-in fade-in">
@@ -181,6 +199,34 @@ export default function ViewReports() {
             {showProducts && <KpiCard title="Active Products" value={data.products?.toLocaleString() || "0"} icon={Package} color="text-purple-600" bg="bg-purple-100" />}
             {showUsers && <KpiCard title="Total Users" value={data.users?.toLocaleString() || "0"} icon={Users} color="text-emerald-600" bg="bg-emerald-100" />}
           </div>
+
+          {/* NEW: REVENUE BREAKDOWN (PROMOS VS REGULAR) */}
+          {showOrders && data.revenue_breakdown && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+              <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Regular Sales</p>
+                  <p className="text-2xl font-bold mt-1 text-gray-900 dark:text-gray-100">
+                    {data.revenue_breakdown.regular_sales.toLocaleString()} ETB
+                  </p>
+                </div>
+                <div className="p-3 bg-gray-100 dark:bg-gray-800 rounded-full">
+                  <ShoppingCart className="w-6 h-6 text-gray-600 dark:text-gray-400" />
+                </div>
+              </div>
+              <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-5 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-red-600 uppercase tracking-wider">Time-Limited Promo Sales</p>
+                  <p className="text-2xl font-bold mt-1 text-red-700 dark:text-red-400">
+                    {data.revenue_breakdown.discount_sales.toLocaleString()} ETB
+                  </p>
+                </div>
+                <div className="p-3 bg-red-100 dark:bg-red-900/40 rounded-full">
+                  <Percent className="w-6 h-6 text-red-600 dark:text-red-400" />
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Recent Transactions Table */}
           {showOrders && (
@@ -220,7 +266,7 @@ export default function ViewReports() {
       )}
 
       {/* ========================================================= */}
-      {/* 2. INVENTORY TAB (Store Manager)                          */}
+      {/* 2. INVENTORY TAB                                          */}
       {/* ========================================================= */}
       {activeTab === "inventory" && showProducts && (
         <div className="space-y-6 animate-in fade-in">
@@ -260,7 +306,7 @@ export default function ViewReports() {
       )}
 
       {/* ========================================================= */}
-      {/* 3. ORDERS & FULFILLMENT TAB (Order Manager)               */}
+      {/* 3. ORDERS & FULFILLMENT TAB                               */}
       {/* ========================================================= */}
       {activeTab === "orders" && showOrders && (
         <div className="space-y-6 animate-in fade-in">
@@ -284,11 +330,43 @@ export default function ViewReports() {
             <KpiCard title="Pending Refunds" value={data.returns?.pending?.toLocaleString() || "0"} icon={Clock} color="text-amber-600" bg="bg-amber-100" />
             <KpiCard title="Damaged Items" value={data.returns?.reason_damaged?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
           </div>
+
+          {/* NEW: PROMO ITEMS SOLD TABLE */}
+          {data.revenue_breakdown?.items_sold_on_discount && data.revenue_breakdown.items_sold_on_discount.length > 0 && (
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm overflow-hidden mt-6 print:border-gray-400 print:shadow-none">
+              <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex items-center gap-2 print:bg-gray-100">
+                <Tag className="w-4 h-4 text-red-600" />
+                <h3 className="text-sm font-semibold print:text-black">Top Promotional Sales</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase text-gray-500 print:bg-white print:text-black print:border-b">
+                    <tr>
+                      <th className="px-6 py-3 font-medium">Product</th>
+                      <th className="px-6 py-3 font-medium text-center">Qty Sold</th>
+                      <th className="px-6 py-3 font-medium text-right">Price Sold</th>
+                      <th className="px-6 py-3 font-medium text-right">Total Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800 print:divide-gray-300">
+                    {data.revenue_breakdown.items_sold_on_discount.map((item, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                        <td className="px-6 py-3 font-medium text-gray-900 dark:text-gray-100 print:text-black">{item.product_name}</td>
+                        <td className="px-6 py-3 text-center text-gray-600 dark:text-gray-300 print:text-black">{item.quantity}</td>
+                        <td className="px-6 py-3 text-right text-gray-600 dark:text-gray-300 print:text-black">{item.price_sold.toLocaleString()} ETB</td>
+                        <td className="px-6 py-3 text-right font-semibold text-[#088F61] print:text-black">{item.total.toLocaleString()} ETB</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ========================================================= */}
-      {/* 4. ADMIN TAB (System Users)                               */}
+      {/* 4. ADMIN TAB                                              */}
       {/* ========================================================= */}
       {activeTab === "admin" && showUsers && (
         <div className="space-y-6 animate-in fade-in">
@@ -298,13 +376,13 @@ export default function ViewReports() {
             <KpiCard title="Pending Appeals" value={data.appeals?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
           </div>
 
-                    <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
+          <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
             <h3 className="text-sm font-semibold text-red-800 dark:text-red-300 mb-2 flex items-center gap-2 print:text-black">
               <ShieldAlert className="w-4 h-4" /> System Security
             </h3>
             <p className="text-xs text-red-600 dark:text-red-400 print:text-black">
-             
-              You currently have <strong>{data.blocked_customers || 0}</strong> blocked users!</p>
+              You currently have <strong>{data.blocked_customers || 0}</strong> blocked users!
+            </p>
           </div>
         </div>
       )}

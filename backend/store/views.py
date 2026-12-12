@@ -2748,6 +2748,7 @@ class CustomerChatUnreadCountView(APIView):
             is_read=False
         ).exclude(sender=request.user).count()
         return Response({"unread_count": count})
+
 class DashboardStatsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2785,7 +2786,7 @@ class DashboardStatsView(APIView):
             ]
 
         # ==========================================
-        # 2. ORDER MANAGER: Fulfillment & Pipeline
+        # 2. ORDER MANAGER: Fulfillment & Pipeline & DISCOUNTS
         # ==========================================
         if can_orders:
             orders = Order.objects.all()
@@ -2809,11 +2810,61 @@ class DashboardStatsView(APIView):
                 "reason_wrong": Refund.objects.filter(reason_type="wrong_item").count(),
             }
 
-            # Financials & Basket Metrics
-            revenue_qs = orders.filter(status__in=["paid", "processing", "shipped", "delivered"])
-            revenue_agg = revenue_qs.aggregate(total=Sum('total_amount'), avg=Avg('total_amount'))
+            # --- NEW: TIME-LIMITED DISCOUNT SALES BREAKDOWN ---
             
-            data["revenue"] = float(revenue_agg['total'] or 0)
+            # 1. Get all OrderItems from successful orders
+            valid_orders = orders.filter(status__in=["paid", "processing", "shipped", "delivered"])
+            order_items = OrderItem.objects.filter(order__in=valid_orders).select_related('product')
+            
+            # 2. Separate Discounted vs Regular Sales
+            # An item is considered "discounted" if it has an active time discount OR was sold at a price lower than the product's base price.
+            discount_items = []
+            regular_items = []
+            
+            total_revenue = 0.0
+            discount_revenue = 0.0
+
+            for item in order_items:
+                item_rev = float(item.subtotal)
+                total_revenue += item_rev
+
+                # Check if this product was sold during a time-limited discount
+                # If the item's unit_price is less than the product's current_price (base price), it was discounted.
+                is_discounted = False
+                if item.product:
+                    base_price = float(item.product.discount_price or item.product.price)
+                    if float(item.unit_price) < base_price:
+                        is_discounted = True
+                
+                # Fallback check: see if the product actually has a time discount record
+                # covering the time this order was created.
+                if item.product and not is_discounted:
+                    if item.product.time_discounts.filter(
+                        starts_at__lte=item.order.created_at, 
+                        ends_at__gte=item.order.created_at
+                    ).exists():
+                        is_discounted = True
+
+                if is_discounted:
+                    discount_revenue += item_rev
+                    discount_items.append({
+                        "product_name": item.product_name,
+                        "quantity": item.quantity,
+                        "price_sold": float(item.unit_price),
+                        "total": item_rev
+                    })
+                else:
+                    regular_items.append(item_rev)
+
+            data["revenue"] = total_revenue
+            data["revenue_breakdown"] = {
+                "regular_sales": total_revenue - discount_revenue,
+                "discount_sales": discount_revenue,
+                "items_sold_on_discount": discount_items[:10], # Top 10 discounted items
+            }
+            
+            # Basket Metrics
+            revenue_agg = valid_orders.aggregate(avg=Avg('total_amount'))
             data["avg_order_value"] = float(revenue_agg['avg'] or 0)
 
             # Recent Transactions (Latest 10)
@@ -2828,6 +2879,9 @@ class DashboardStatsView(APIView):
                 } for o in recent
             ]
 
+        # ==========================================
+        # 3. ADMIN: User Management
+        # ==========================================
         if can_users:
             data["users"] = User.objects.count()
             data["appeals"] = AccountAppeal.objects.filter(status="pending").count()
@@ -2838,13 +2892,9 @@ class DashboardStatsView(APIView):
                 date_joined__gte=thirty_days_ago
             ).count()
             
-            # Calculate blocked count once
             blocked_count = User.objects.filter(is_blocked=True).count()
-            
-            # Send it under multiple names just in case the frontend expects one of them
             data["blocked_customers"] = blocked_count
             data["blocked_users"] = blocked_count
-            data["blocked_count"] = blocked_count
 
         return Response(data)
 # ============================================================

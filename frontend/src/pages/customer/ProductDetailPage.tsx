@@ -4,71 +4,33 @@ import { useTranslation } from "react-i18next";
 import api from "../../api/axios";
 import { useCart } from "../../hooks/useCart";
 import { useAuth } from "../../context/AuthContext";
-import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight, Zap, Clock } from "lucide-react";
+import { ImageOff, Loader2, Play, ChevronLeft, ChevronRight, Zap, Clock, Truck, MapPin } from "lucide-react";
 
 // ============================================================
 // TYPES
 // ============================================================
 type Review = { 
-  id: string; 
-  rating: number; 
-  comment: string; 
-  created_at: string; 
-  user_email: string; 
-  user_name: string; 
+  id: string; rating: number; comment: string; created_at: string; user_email: string; user_name: string; 
 };
 
 type ProductImage = {
-  id: string;
-  image: string;
-  url: string;
-  alt_text: string;
-  is_primary: boolean;
-  order: number;
-  color: string;
-  size: string;
-  sku: string;
-  stock: number;
-  reorder_level: number;
-  is_low: boolean;
+  id: string; image: string; url: string; alt_text: string; is_primary: boolean; order: number;
+  color: string; size: string; sku: string; stock: number; reorder_level: number; is_low: boolean;
   availability: "in" | "low" | "out";
 };
 
 type MediaItem = { 
-  id: string; 
-  media_type: "image" | "video"; 
-  url: string; 
-  alt_text: string; 
-  is_overlay: boolean; 
-  overlay_x: number; 
-  overlay_y: number; 
-  overlay_width: number; 
-  is_primary: boolean; 
-  order: number; 
-  image: string | null;
+  id: string; media_type: "image" | "video"; url: string; alt_text: string; is_overlay: boolean;
+  overlay_x: number; overlay_y: number; overlay_width: number; is_primary: boolean; order: number; image: string | null;
 };
 
 type ProductDetail = {
-  id: string; 
-  name: string; 
-  slug: string; 
-  description: string; 
-  price: string; 
-  discount_price: string | null; 
-  current_price: string;
-  brand: string; 
-  category: string | null; 
-  images: ProductImage[];
-  media: MediaItem[];
-  primary_image: string | null;
-  average_rating: { average: number; count: number };
+  id: string; name: string; slug: string; description: string; price: string; discount_price: string | null;
+  current_price: string; brand: string; category: string | null; images: ProductImage[]; media: MediaItem[];
+  primary_image: string | null; average_rating: { average: number; count: number };
   availability: { state: "in" | "low" | "out"; stock: number; reorder_level: number; can_buy: boolean; };
   reviews?: Review[];
-  live_discount?: {
-    percent_off: string;
-    discounted_price: string;
-    ends_at: string;
-  } | null;
+  live_discount?: { percent_off: string; discounted_price: string; ends_at: string; } | null;
 };
 
 // ============================================================
@@ -92,14 +54,16 @@ export default function ProductDetailPage() {
   const [reviewErr, setReviewErr] = useState("");
   const [addErr, setAddErr] = useState("");
   
-  // Countdown timer
   const [timeLeft, setTimeLeft] = useState("");
 
-  // Selection state
   const [selectedImageId, setSelectedImageId] = useState<string>("");
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
   const [showVideo, setShowVideo] = useState(false);
+  
+  // Zoom state
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomStyle, setZoomStyle] = useState({ transformOrigin: "center center", transform: "scale(1)" });
 
   // ============================================================
   // LOAD PRODUCT
@@ -108,14 +72,10 @@ export default function ProductDetailPage() {
     setLoading(true);
     const currentLang = i18n.language.startsWith("am") ? "am" : "en";
     
-    api.get(`/store/products/${slug}/`, {
-      headers: { "Accept-Language": currentLang }
-    })
+    api.get(`/store/products/${slug}/`, { headers: { "Accept-Language": currentLang } })
       .then(({ data }) => {
         setProduct(data);
         setReviews(data.reviews || []);
-        
-        // Auto-select the primary image (or the first available one)
         const primary = data.images.find((img: ProductImage) => img.is_primary) || data.images[0];
         if (primary) {
           setSelectedImageId(primary.id);
@@ -132,19 +92,15 @@ export default function ProductDetailPage() {
   // ============================================================
   useEffect(() => {
     if (!product?.live_discount?.ends_at) return;
-    
     const updateTimer = () => {
       const ms = new Date(product.live_discount!.ends_at).getTime() - Date.now();
       if (ms <= 0) { setTimeLeft("Expired"); return; }
-      
       const h = Math.floor(ms / 3600000);
       const m = Math.floor((ms % 3600000) / 60000);
       const s = Math.floor((ms % 60000) / 1000);
-      
       if (h >= 24) setTimeLeft(`${Math.floor(h / 24)}d ${h % 24}h`);
       else setTimeLeft(`${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`);
     };
-
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
@@ -166,33 +122,14 @@ export default function ProductDetailPage() {
 
   const galleryImages = useMemo(() => {
     if (!product) return [];
-    
     const fromImages = product.images.map(i => ({
-      id: i.id,
-      url: i.image,
-      alt: i.alt_text || product.name,
-      isOverlay: false,
-      overlay_x: 0, 
-      overlay_y: 0, 
-      overlay_width: 0,
-      stock: i.stock,
-      size: i.size,
-      color: i.color
+      id: i.id, url: i.image, alt: i.alt_text || product.name, isOverlay: false,
+      overlay_x: 0, overlay_y: 0, overlay_width: 0, stock: i.stock, size: i.size, color: i.color
     }));
-
     const fromMedia = (product.media || []).filter(m => m.media_type === "image").map(m => ({
-      id: m.id,
-      url: m.url,
-      alt: m.alt_text || product.name,
-      isOverlay: m.is_overlay,
-      overlay_x: m.overlay_x,
-      overlay_y: m.overlay_y,
-      overlay_width: m.overlay_width,
-      stock: 0,
-      size: "",
-      color: ""
+      id: m.id, url: m.url, alt: m.alt_text || product.name, isOverlay: m.is_overlay,
+      overlay_x: m.overlay_x, overlay_y: m.overlay_y, overlay_width: m.overlay_width, stock: 0, size: "", color: ""
     }));
-
     return [...fromImages, ...fromMedia];
   }, [product]);
 
@@ -200,46 +137,51 @@ export default function ProductDetailPage() {
 
   const activeOverlay = useMemo(() => {
     if (!product || !selectedImageId) return null;
-    
     const applicableOverlays = product.media.filter(
       m => m.media_type === "image" && m.is_overlay && (!m.image || m.image === selectedImageId)
     );
-
     return applicableOverlays.find(m => m.image === selectedImageId) || applicableOverlays[0] || null;
   }, [product, selectedImageId]);
 
-  // ============================================================
-  // EARLY RETURNS
-  // ============================================================
-  if (loading) return <p className="p-4 text-xs text-center text-gray-500">{t("product.loading")}</p>;
-  if (!product) return <p className="p-4 text-xs text-center text-gray-500">{t("product.not_found")}</p>;
-
-  // ============================================================
-  // AVAILABILITY & PRICING
-  // ============================================================
-  const currentStock = selectedImage ? selectedImage.stock : (product.availability?.stock || 0);
-  const reorderLevel = selectedImage ? selectedImage.reorder_level : (product.availability?.reorder_level || 0);
-  
+  const currentStock = selectedImage ? selectedImage.stock : (product?.availability?.stock || 0);
+  const reorderLevel = selectedImage ? selectedImage.reorder_level : (product?.availability?.reorder_level || 0);
   const isOutOfStock = currentStock === 0;
   const isLowStock = currentStock > 0 && currentStock <= reorderLevel;
   const canBuy = currentStock > 0;
 
-  // --- Price Logic with Time Discount ---
-  const hasLiveDiscount = !!product.live_discount;
-  const basePrice = Number(product.current_price);
-  const effectivePrice = hasLiveDiscount 
-    ? Number(product.live_discount!.discounted_price) 
-    : basePrice;
-
-  // What to strike through
+  const hasLiveDiscount = !!product?.live_discount;
+  const basePrice = Number(product?.current_price || 0);
+  const effectivePrice = hasLiveDiscount ? Number(product!.live_discount!.discounted_price) : basePrice;
+  
   let strikePrice = null;
-  if (hasLiveDiscount) {
-    strikePrice = basePrice;
-  } else if (product.discount_price) {
-    strikePrice = Number(product.price);
-  }
+  if (hasLiveDiscount) strikePrice = basePrice;
+  else if (product?.discount_price) strikePrice = Number(product.price);
 
   const activeImg = galleryImages[activeMediaIdx];
+
+  // ============================================================
+  // ZOOM HANDLERS
+  // ============================================================
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canBuy || showVideo) return; // Disable zoom if out of stock or video
+    const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - left) / width) * 100;
+    const y = ((e.clientY - top) / height) * 100;
+    setZoomStyle({
+      transformOrigin: `${x}% ${y}%`,
+      transform: "scale(2.5)" // Zoom level
+    });
+  };
+
+  const handleMouseEnter = () => {
+    if (!canBuy || showVideo) return;
+    setIsZoomed(true);
+  };
+
+  const handleMouseLeave = () => {
+    setIsZoomed(false);
+    setZoomStyle({ transformOrigin: "center center", transform: "scale(1)" });
+  };
 
   // ============================================================
   // ACTIONS
@@ -247,7 +189,6 @@ export default function ProductDetailPage() {
   const handleSizeSelect = (size: string) => {
     setSelectedSize(size);
     if (!product) return;
-    
     const currentIsCompatible = selectedImage?.size === size || !selectedImage?.size;
     if (!currentIsCompatible) {
       const compatibleImg = product.images.find(img => img.size === size && img.stock > 0) 
@@ -272,21 +213,15 @@ export default function ProductDetailPage() {
     try {
       if (user) {
         await api.post("/store/cart/add/", { 
-          product: product.id, 
-          image: selectedImage?.id || null, 
-          size: selectedSize || "", 
-          quantity: Math.max(1, qty) 
+          product: product!.id, image: selectedImage?.id || null, size: selectedSize || "", quantity: Math.max(1, qty) 
         });
         window.dispatchEvent(new Event("cart-updated"));
       } else {
         const addedQty = add({
-            productId: product.id, 
-            slug: product.slug,
-            name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
-            price: Math.round(effectivePrice * 100), // <-- USING DISCOUNTED PRICE
-            image: selectedImage?.url || product.primary_image, 
-            stock: currentStock,
-            imageId: selectedImage?.id
+            productId: product!.id, slug: product!.slug,
+            name: product!.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
+            price: Math.round(effectivePrice * 100), image: selectedImage?.url || product!.primary_image, 
+            stock: currentStock, imageId: selectedImage?.id
           }, Math.max(1, qty));
         if (addedQty === 0) {
           setAddErr(t("common.max_stock_cart")); setTimeout(() => setAddErr(""), 2500); return;
@@ -301,44 +236,27 @@ export default function ProductDetailPage() {
 
   const onBuyNow = async () => {
     if (!canBuy || buying || adding) return;
-
-    setBuying(true);
-    setAddErr("");
+    setBuying(true); setAddErr("");
     try {
       if (user) {
-        await api.post("/store/cart/add/", {
-          product: product.id,
-          image: selectedImage?.id || null,
-          size: selectedSize || "",
-          quantity: 1,
-        });
+        await api.post("/store/cart/add/", { product: product!.id, image: selectedImage?.id || null, size: selectedSize || "", quantity: 1 });
         window.dispatchEvent(new Event("cart-updated"));
       } else {
-        const addedQty = add(
-          {
-            productId: product.id,
-            slug: product.slug,
-            name: product.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
-            price: Math.round(effectivePrice * 100), // <-- USING DISCOUNTED PRICE
-            image: selectedImage?.url || product.primary_image,
-            stock: currentStock,
-            imageId: selectedImage?.id,
-          },
-          1
-        );
+        const addedQty = add({
+            productId: product!.id, slug: product!.slug,
+            name: product!.name + (selectedImage?.color ? ` (${selectedImage.color})` : ""),
+            price: Math.round(effectivePrice * 100), image: selectedImage?.url || product!.primary_image,
+            stock: currentStock, imageId: selectedImage?.id,
+          }, 1);
         if (addedQty === 0) {
-          setAddErr(t("common.max_stock_cart"));
-          setTimeout(() => setAddErr(""), 2500);
-          return;
+          setAddErr(t("common.max_stock_cart")); setTimeout(() => setAddErr(""), 2500); return;
         }
       }
       navigate("/checkout");
     } catch (err: any) {
       setAddErr(err?.response?.data?.error || t("common.could_not_add_cart"));
       setTimeout(() => setAddErr(""), 2500);
-    } finally {
-      setBuying(false);
-    }
+    } finally { setBuying(false); }
   };
 
   const submitReview = async (e: React.FormEvent) => {
@@ -353,13 +271,18 @@ export default function ProductDetailPage() {
     }
   };
 
+  // ============================================================
+  // EARLY RETURNS
+  // ============================================================
+  if (loading) return <p className="p-4 text-xs text-center text-gray-500">{t("product.loading")}</p>;
+  if (!product) return <p className="p-4 text-xs text-center text-gray-500">{t("product.not_found")}</p>;
+
   return (
     <div className="max-w-4xl mx-auto px-3 py-4">
       <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-blue-600 mb-3 flex items-center gap-1">← {t("product.back")}</button>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white dark:bg-gray-900 rounded-xl p-4 sm:p-5 border border-gray-200 dark:border-gray-800 shadow-sm relative">
         
-        {/* TIME LIMITED DISCOUNT BADGE OVERLAY */}
         {hasLiveDiscount && (
           <div className="absolute top-0 right-0 z-20 bg-red-600 text-white px-4 py-2 rounded-bl-xl font-bold flex flex-col items-center shadow-lg border-b border-l border-red-500">
             <span className="text-xl">-{Math.round(Number(product.live_discount!.percent_off))}%</span>
@@ -390,14 +313,25 @@ export default function ProductDetailPage() {
           </div>
 
           <div className="flex-1">
-            <div className="aspect-square rounded-lg overflow-hidden bg-gray-50 dark:bg-gray-800 relative border border-gray-100 dark:border-gray-800">
+            {/* ZOOM CONTAINER */}
+            <div 
+              className="aspect-square rounded-lg overflow-hidden bg-gray-50 dark:bg-gray-800 relative border border-gray-100 dark:border-gray-800"
+              onMouseEnter={handleMouseEnter}
+              onMouseLeave={handleMouseLeave}
+              onMouseMove={handleMouseMove}
+            >
               {showVideo && videos[0] ? (
                 <video src={videos[0].url} controls autoPlay className="w-full h-full object-contain bg-black" />
               ) : activeImg ? (
                 <>
-                  <img src={activeImg.url} alt={activeImg.alt} className="w-full h-full object-cover" />
+                  <img 
+                    src={activeImg.url} 
+                    alt={activeImg.alt} 
+                    className="w-full h-full object-cover transition-transform duration-100 ease-out cursor-zoom-in"
+                    style={isZoomed ? zoomStyle : {}}
+                  />
                   
-                  {activeOverlay && (
+                  {activeOverlay && !isZoomed && (
                     <div 
                       className="absolute border-2 border-white shadow-xl rounded-md overflow-hidden cursor-pointer z-10 hover:scale-105 transition-transform bg-white"
                       style={{
@@ -420,10 +354,10 @@ export default function ProductDetailPage() {
                 <div className="w-full h-full flex items-center justify-center text-gray-400"><ImageOff className="w-8 h-8" /></div>
               )}
               
-              {galleryImages.length > 1 && !showVideo && (
+              {galleryImages.length > 1 && !showVideo && !isZoomed && (
                 <>
-                  <button onClick={() => setActiveMediaIdx(i => (i - 1 + galleryImages.length) % galleryImages.length)} className="absolute left-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronLeft size={16} /></button>
-                  <button onClick={() => setActiveMediaIdx(i => (i + 1) % galleryImages.length)} className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronRight size={16} /></button>
+                  <button onClick={(e) => { e.stopPropagation(); setActiveMediaIdx(i => (i - 1 + galleryImages.length) % galleryImages.length); }} className="absolute left-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronLeft size={16} /></button>
+                  <button onClick={(e) => { e.stopPropagation(); setActiveMediaIdx(i => (i + 1) % galleryImages.length); }} className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-white/80 text-gray-800 rounded-full p-1 shadow-sm"><ChevronRight size={16} /></button>
                 </>
               )}
             </div>
@@ -440,7 +374,6 @@ export default function ProductDetailPage() {
             <span>{product.average_rating.average} ({product.average_rating.count})</span>
           </div>
           
-          {/* PRICE SECTION WITH DISCOUNT */}
           <div className="mb-4">
             <div className={`text-2xl font-extrabold flex items-baseline gap-2 ${hasLiveDiscount ? 'text-red-600' : 'text-blue-600'}`}>
               {effectivePrice.toFixed(2)} {t("common.etb")}
@@ -457,7 +390,20 @@ export default function ProductDetailPage() {
               </p>
             )}
           </div>
-          
+
+          {/* SHIPPING INFO */}
+          <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800 rounded-lg p-3 mb-4 flex items-start gap-3">
+            <div className="bg-blue-100 dark:bg-blue-800/50 p-1.5 rounded-full shrink-0">
+              <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-blue-800 dark:text-blue-300">{t("cart.shipfee")}</p>
+              <p className="text-[11px] text-blue-600 dark:text-blue-400 mt-0.5 flex items-center gap-1">
+                <MapPin className="w-3 h-3" /> {t("cart.shipfeedetail")}
+              </p>
+            </div>
+          </div>
+
           <p className="text-xs text-gray-600 dark:text-gray-400 mb-4 line-clamp-3">{product.description || t("product.no_description")}</p>
 
           {product.images.length > 0 && (

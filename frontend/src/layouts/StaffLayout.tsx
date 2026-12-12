@@ -376,47 +376,67 @@ export default function StaffLayout() {
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* MOBILE TOP BAR */}
-        <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-3 py-2.5 flex items-center gap-2">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300"
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+<header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-3 py-2.5 flex items-center justify-between">
+  
+  {/* LEFT: Menu Button */}
+  <button
+    onClick={() => setMobileOpen(true)}
+    className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 shrink-0"
+    aria-label="Open menu"
+  >
+    <Menu className="w-5 h-5" />
+  </button>
 
-          {/* MOBILE NOTIFICATIONS */}
-          <div className="relative" ref={mobileNotifRef}>
-            <button
-              type="button"
-              onClick={() => setNotificationsOpen((v) => !v)}
-              aria-label="Notifications"
-              aria-expanded={notificationsOpen}
-              className="relative w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-800"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
-            </button>
+  {/* RIGHT: Notifications + Theme Toggle */}
+  <div className="flex items-center gap-2">
+    
+    {/* MOBILE NOTIFICATIONS */}
+    <div className="relative shrink-0" ref={mobileNotifRef}>
+      <button
+        type="button"
+        onClick={() => setNotificationsOpen((v) => !v)}
+        aria-label="Notifications"
+        aria-expanded={notificationsOpen}
+        className="relative w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Bell className="w-4 h-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        )}
+      </button>
 
-            {notificationsOpen && (
-              <NotificationPanel
-                notifications={notifications}
-                unreadCount={unreadCount}
-                markRead={markRead}
-                markAllRead={markAllRead}
-                deleteNotification={deleteNotification}
-                navigate={navigate}
-                onClose={() => setNotificationsOpen(false)}
-                align="left"   // 👈 open to the right so it stays on-screen
-              />
-            )}
-          </div>
-        </header>
+      {notificationsOpen && (
+        <NotificationPanel
+          notifications={notifications}
+          unreadCount={unreadCount}
+          markRead={markRead}
+          markAllRead={markAllRead}
+          deleteNotification={deleteNotification}
+          navigate={navigate}
+          onClose={() => setNotificationsOpen(false)}
+          align="right" 
+        />
+      )}
+    </div>
 
+    {/* THEME TOGGLE */}
+    <button
+      onClick={toggle}
+      className="w-9 h-9 shrink-0 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+      title="Toggle theme"
+      aria-label="Toggle theme"
+    >
+      {theme === "dark" ? (
+        <Sun className="w-4 h-4 text-amber-500" />
+      ) : (
+        <Moon className="w-4 h-4" />
+      )}
+    </button>
+
+  </div>
+</header>
         {/* DESKTOP TOP BAR */}
         <header className="hidden md:flex sticky top-0 z-20 h-16 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 lg:px-6 items-center justify-end">
           <div className="flex items-center gap-2">
