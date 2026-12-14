@@ -1,0 +1,155 @@
+**No. Based on the code you shared, the supplier is not necessarily rejecting the buyer because the buyer is unverified. The immediate problem is that the buyer's API request is reaching the supplier without the authentication credentials that the supplier expects.**
+
+Your error:
+
+```
+Supplier API returned 403:
+{'detail': 'Authentication credentials were not provided.'}
+```
+
+indicates that the supplier's Django REST Framework authentication system did not receive acceptable authentication credentials.
+
+There are two separate authentication levels in your integration:
+
+1. **Buyer company authentication:** The buyer logs into their own Django application.
+2. **Supplier API authentication:** The buyer company's backend connects to the supplier's Django application using the supplier-issued API key.
+
+These are not automatically the same authentication system.
+
+## **1. Where the problem is in your buyer code**
+
+Your `store/supplier_api.py` sends:
+
+```
+self.session.headers.update({    "X-API-Key": self.api_key,    "Accept": "application/json",    "Content-Type": "application/json",})
+```
+
+This means every request to the supplier contains an `X-API-Key` header.
+
+However, in the supplier-side code you provided, the views use:
+
+```
+permission_classes = [IsAuthenticated]
+```
+
+For example, `SupplierCartView` uses `IsAuthenticated`.
+
+That permission checks whether the request has been authenticated as a Django user. It does not automatically validate an `X-API-Key` header.
+
+**This is the likely authentication mismatch.**
+
+The buyer may be verified, and the API key may be valid, but the supplier's API still needs an authentication mechanism that understands that key.
+
+## **2. How the integration should work**
+
+Your intended architecture should be:
+
+**Supplier company**
+
+Creates and manages API credentials
+
+Issues API key to approved buyer
+
+**Buyer company**
+
+Stores API key securely in backend settings
+
+Sends X-API-Key with requests
+
+**Supplier API authentication**
+
+Validates API key and buyer approval status
+
+Allows authorized operations
+
+**Supplier cart and orders**
+
+Products, cart, checkout and order tracking
+
+The supplier should not need to create a normal supplier-company user account for every buyer employee. Instead, the supplier can authenticate the buyer company as an approved API client.
+
+## **3. How to fix it on the supplier side**
+
+You need to implement API-key authentication on the supplier Django application.
+
+For example, create a custom DRF permission class.
+
+`permissions.py`
+
+```
+from rest_framework.permissions import BasePermissionfrom .models import BuyerIntegrationclass HasApprovedBuyerAPIKey(BasePermission):    def has_permission(self, request, view):        api_key = request.headers.get("X-API-Key")        if not api_key:            return False        integration = BuyerIntegration.objects.filter(            api_key=api_key,            is_active=True,            is_verified=True        ).first()        if not integration:            return False        request.buyer_integration = integration        return True
+```
+
+This is an illustrative implementation. Adapt `BuyerIntegration` and its fields to your actual supplier-side models. In production, store hashed API keys and validate them securely rather than querying plaintext keys.
+
+Then, on supplier-side buyer integration endpoints, use:
+
+```
+from .permissions import HasApprovedBuyerAPIKeyclass BuyerCartView(APIView):    permission_classes = [HasApprovedBuyerAPIKey]    def get(self, request):        # Return the authenticated buyer's cart        pass    def post(self, request):        # Add product to the authenticated buyer's cart        pass
+```
+
+You should apply this authentication to all appropriate buyer integration endpoints:
+
+- Buyer identity
+- Supplier categories
+- Supplier products
+- Buyer cart
+- Cart item updates
+- Checkout
+- Buyer orders
+- Order details
+- Order cancellation
+
+Do not simply remove authentication or make these endpoints public.
+
+## **4. Important: distinguish buyer approval from authentication**
+
+Your supplier should validate two things:
+
+| Condition             | Meaning                                               |
+| --------------------- | ----------------------------------------------------- |
+| API key is valid      | The request comes from a registered buyer integration |
+| Buyer is verified     | The supplier has approved the buyer                   |
+| Integration is active | The supplier has not disabled access                  |
+
+Only when all three conditions are satisfied should the buyer be allowed to order.
+
+Also, each buyer should have a separate cart and order history. Do not use one shared cart for all buyers.
+
+## **5. What I recommend checking first**
+
+Your buyer code already sends `X-API-Key`, so don't immediately change the buyer API client.
+
+Check these things on the supplier backend:
+
+1. Does the supplier API-key model store the issued key?
+2. Does the buyer verification process activate the API integration?
+3. Does the supplier's authentication class recognize `X-API-Key`?
+4. Do the cart and checkout endpoints use the buyer API-key authentication permission?
+5. Does the cart associate its contents with the authenticated buyer integration?
+
+The buyer-side views currently use `IsAuthenticated` for the buyer's own application, while the outgoing supplier requests use the separate API key. These are distinct security checks.&#x20;
+
+Pasted text.txt
+
+
+
+## **6. I need one important piece of information to give you the exact fix**
+
+Your GitHub repository is the supplier-side project:
+
+\*\*[Supplier Management System](https://github.com/Ad3023/Supplier_Management_System?utm_source=chatgpt.com)
+
+I want to make sure the solution matches your existing API-key generation and verification implementation rather than introducing a second authentication system.
+
+**Can you share the supplier-side&#x20;**`models.py`**&#x20;and the views responsible for buyer API-key generation and&#x20;**`buyer-integration/me/`**?**
+
+With those files, I can help you modify the existing implementation so that:
+
+- Verified buyers receive working API access.
+- The supplier validates their API keys.
+- Buyers can add supplier products to their carts.
+- Buyers can place wholesale orders.
+- Each buyer sees only their own carts and orders.
+
+The goal is to fix the authentication at its source, not bypass supplier security.

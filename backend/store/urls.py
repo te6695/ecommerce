@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import supplier_views
 
 urlpatterns = [
     # ── public read ──────────────────────────────────────────
@@ -92,4 +93,60 @@ urlpatterns = [
     path("manage/orders/scan/", views.ShipperScanOrderView.as_view()),
     path("orders/verify-delivery-scan/", views.CustomerVerifyDeliveryScanView.as_view()),
     path("manage/orders/refund-scan/", views.RefundScanProcessView.as_view()),
+    # supplier views
+    path(
+        "supplier/connection/",
+        supplier_views.SupplierConnectionView.as_view(),
+        name="supplier-connection",
+    ),
+    path(
+        "supplier/categories/",
+        supplier_views.SupplierCategoryView.as_view(),
+        name="supplier-categories",
+    ),
+    path(
+        "supplier/catalog/",
+        supplier_views.SupplierCatalogView.as_view(),
+        name="supplier-catalog",
+    ),
+    path(
+        "supplier/catalog/<str:product_id>/",
+        supplier_views.SupplierProductDetailView.as_view(),
+        name="supplier-product-detail",
+    ),
+    path(
+        "supplier/cart/",
+        supplier_views.SupplierCartView.as_view(),
+        name="supplier-cart",
+    ),
+    path(
+        "supplier/cart/items/<int:item_id>/",
+        supplier_views.SupplierCartItemView.as_view(),
+        name="supplier-cart-item",
+    ),
+    path(
+        "supplier/checkout/",
+        supplier_views.SupplierCheckoutView.as_view(),
+        name="supplier-checkout",
+    ),
+    path(
+        "supplier/orders/",
+        supplier_views.SupplierOrderListView.as_view(),
+        name="supplier-orders",
+    ),
+    path(
+        "supplier/orders/<str:order_id>/",
+        supplier_views.SupplierOrderDetailView.as_view(),
+        name="supplier-order-detail",
+    ),
+    path(
+        "supplier/local-orders/<int:order_id>/",
+        supplier_views.SupplierOrderDetailView.as_view(),
+        name="supplier-local-order-detail",
+    ),
+    path(
+        "supplier/orders/<int:order_id>/receive/",
+        supplier_views.SupplierGoodsReceiptView.as_view(),
+        name="supplier-goods-receive",
+    ),
 ]
