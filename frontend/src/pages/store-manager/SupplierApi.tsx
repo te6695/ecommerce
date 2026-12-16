@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import api from "../../api/axios";
 
-// ─── Types ──────────────────────────────────────────────────────────
+// â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 type CartItem = {
   id: number;
   quantity: number;
@@ -92,7 +92,7 @@ type SupplierProduct = {
   is_published?: boolean;
 };
 
-// ─── Helpers ────────────────────────────────────────────────────────
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const ENDPOINTS = {
   connection: "/store/supplier/connection/",
   catalog: "/store/supplier/catalog/",
@@ -111,7 +111,7 @@ const money = (value: unknown, currency = "ETB") =>
   })}`;
 
 const dateText = (value?: string) => {
-  if (!value) return "—";
+  if (!value) return "â€”";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 };
@@ -237,7 +237,7 @@ export default function SupplierApi() {
   const showMessage = (type: string, text: string) =>
     setMessage({ type, text });
 
-  // ─── Loaders ──────────────────────────────────────────────────────
+  // â”€â”€â”€ Loaders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const loadConnection = useCallback(async () => {
     try {
       const response = await api.get(ENDPOINTS.connection);
@@ -304,6 +304,10 @@ export default function SupplierApi() {
       setLoading(false);
     }
   }, [loadConnection, loadCategories, loadCatalog, loadCart, loadOrders]);
+
+  useEffect(() => {
+    loadInitial();
+  }, [loadInitial]);
   const refreshCurrentTab = async () => {
     setLoading(true);
     try {
@@ -318,7 +322,7 @@ export default function SupplierApi() {
     }
   };
 
-  // ─── Cart actions ────────────────────────────────────────────────
+  // â”€â”€â”€ Cart actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const addToCart = async (product: SupplierProduct) => {
     setActionLoading(true);
     setMessage(null);
@@ -392,7 +396,7 @@ export default function SupplierApi() {
     }
   };
 
-  // ─── Order actions ───────────────────────────────────────────────
+  // â”€â”€â”€ Order actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const loadLocalOrder = async (
     order: SupplierOrder
   ): Promise<SupplierOrder> => {
@@ -524,7 +528,7 @@ export default function SupplierApi() {
       String(order.status || "").toLowerCase()
     );
 
-  // ─── Derived values ─────────────────────────────────────────────
+  // â”€â”€â”€ Derived values â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const cartTotal = cartItems.reduce((sum, item) => {
     const price = Number(
       item.unit_price || item.product?.wholesale_price || item.wholesale_price || 0
@@ -709,7 +713,7 @@ export default function SupplierApi() {
                                   {product.name || product.product_name}
                                 </h3>
                                 <p className="mt-1 text-[11px] text-gray-500">
-                                  SKU: {product.sku || product.supplier_sku || "—"}
+                                  SKU: {product.sku || product.supplier_sku || "â€”"}
                                 </p>
                               </div>
                               <div className="flex items-center justify-between gap-2">
@@ -720,7 +724,7 @@ export default function SupplierApi() {
                                   )}
                                 </span>
                                 <span className="text-[10px] text-gray-500">
-                                  Available: {stock >= 0 ? stock : "—"}
+                                  Available: {stock >= 0 ? stock : "â€”"}
                                 </span>
                               </div>
                               <p className="text-[10px] text-gray-500">
@@ -924,7 +928,7 @@ export default function SupplierApi() {
                           <div>
                             <p className="text-gray-500">Payment</p>
                             <p className="mt-1 font-semibold capitalize">
-                              {order.payment_status || "—"}
+                              {order.payment_status || "â€”"}
                             </p>
                           </div>
                           <div>
@@ -1011,7 +1015,7 @@ export default function SupplierApi() {
                                   {row.product_name}
                                 </p>
                                 <p className="text-[10px] text-gray-500">
-                                  SKU: {row.sku || "—"}
+                                  SKU: {row.sku || "â€”"}
                                 </p>
                               </div>
                               <span className="text-xs text-gray-500">
@@ -1167,7 +1171,7 @@ export default function SupplierApi() {
                 <div>
                   <p className="text-gray-500">Payment status</p>
                   <p className="mt-1 font-semibold">
-                    {selectedOrder.payment_status || "—"}
+                    {selectedOrder.payment_status || "â€”"}
                   </p>
                 </div>
                 <div>
@@ -1179,13 +1183,13 @@ export default function SupplierApi() {
                 <div>
                   <p className="text-gray-500">Carrier</p>
                   <p className="mt-1 font-semibold">
-                    {selectedOrder.tracking_carrier || "—"}
+                    {selectedOrder.tracking_carrier || "â€”"}
                   </p>
                 </div>
                 <div>
                   <p className="text-gray-500">Tracking number</p>
                   <p className="mt-1 font-semibold">
-                    {selectedOrder.tracking_number || "—"}
+                    {selectedOrder.tracking_number || "â€”"}
                   </p>
                 </div>
               </div>
@@ -1205,7 +1209,7 @@ export default function SupplierApi() {
                           {item.product_name || item.snapshot_product_name}
                         </p>
                         <p className="mt-1 text-gray-500">
-                          SKU: {item.sku || "—"} · Qty: {item.quantity}
+                          SKU: {item.sku || "â€”"} Â· Qty: {item.quantity}
                         </p>
                         <p className="text-gray-500">
                           Delivered: {item.delivered_quantity || 0}
