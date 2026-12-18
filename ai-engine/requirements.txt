@@ -9,3 +9,4 @@ tokenizers
 huggingface-hub
 numpy
 freetrans-py
+tokenizers==0.22.2
