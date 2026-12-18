@@ -5,8 +5,7 @@ pandas
 scikit-learn
 python-dotenv
 onnxruntime
-tokenizers
+tokenizers==0.22.2
 huggingface-hub
 numpy
 freetrans-py
-tokenizers==0.22.2

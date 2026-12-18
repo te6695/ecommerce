@@ -13,7 +13,6 @@ from dotenv import load_dotenv
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from freetrans import SyncTranslator
-from tokenizers import Padding, Truncation
 
 load_dotenv()
 
@@ -262,9 +261,8 @@ class ONNXEmbedder:
         model_path = hf_hub_download(repo_id=model_id, filename="onnx/model.onnx", cache_dir=cache_dir)
 
         self.tokenizer = Tokenizer.from_file(tokenizer_path)
-        self.tokenizer.truncation = Truncation(max_length=256)
-        self.tokenizer.padding = Padding()
-        self.compiled_tokenizer = self.tokenizer.compile()
+        self.tokenizer.enable_truncation(max_length=256)
+        self.tokenizer.enable_padding()
         self.session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
         print("[AI] ONNX model loaded successfully.")
 
