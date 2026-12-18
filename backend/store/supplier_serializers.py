@@ -78,10 +78,8 @@ class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
 
 
 class SupplierPurchaseOrderSerializer(serializers.ModelSerializer):
-    items = SupplierPurchaseOrderItemSerializer(
-        many=True,
-        read_only=True,
-    )
+    items = SupplierPurchaseOrderItemSerializer(many=True, read_only=True)
+    payment_status = serializers.SerializerMethodField()
 
     class Meta:
         model = SupplierPurchaseOrder
@@ -90,6 +88,7 @@ class SupplierPurchaseOrderSerializer(serializers.ModelSerializer):
             "supplier_order_id",
             "reference_number",
             "status",
+            "payment_status",
             "total_amount",
             "currency",
             "notes",
@@ -98,6 +97,15 @@ class SupplierPurchaseOrderSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_payment_status(self, obj):
+        response = obj.supplier_response or {}
+        if isinstance(response, dict):
+            if response.get("payment_status"):
+                return response["payment_status"]
+        if hasattr(obj, "payment_status") and obj.payment_status:
+            return obj.payment_status
+        return "pending"
 
 
 class SupplierGoodsReceiptItemSerializer(serializers.ModelSerializer):

@@ -17,7 +17,6 @@ type Props = {
   onClose?: () => void;
 };
 
-// --- Helper Hook for Countdowns ---
 function useCountdown(targetDate: string | Date | number | null | undefined) {
   const [timeLeft, setTimeLeft] = useState<string>("");
 
@@ -66,14 +65,11 @@ export default function Login({ isModal, onClose }: Props) {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Attempts State
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
 
-  // Maintenance State
   const [maintenance, setMaintenance] = useState<{ reason: string; schedule: string | null } | null>(null);
   const maintenanceCountdown = useCountdown(maintenance?.schedule || null);
 
-  // 2FA state
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFACode, setTwoFACode] = useState("");
   const [isBackupMode, setIsBackupMode] = useState(false);
@@ -124,33 +120,34 @@ export default function Login({ isModal, onClose }: Props) {
 
   const handleAuthError = (e: any) => {
     const data = e.response?.data || {};
-    
-    if (data.maintenance) {
+
+    // 1. Maintenance / Signup-disabled (Case B)
+    if (data.block_type === "maintenance" || data.maintenance) {
       setMaintenance({
-        reason: data.error,
+        reason: data.block_reason || data.error,
         schedule: data.schedule || null,
       });
       return;
     }
 
-    // Redirect to Blocked page if account is blocked
-    if (data.blocked) {
-      if (isModal && onClose) onClose(); // Close modal if open
-      
+    // 2. Account-specific block (Case A)
+    if (data.block_type === "account_blocked" || data.blocked) {
+      if (isModal && onClose) onClose();
       navigate("/blocked", {
         state: {
-          reason: data.block_reason || "Your account has been temporarily suspended.",
-          support_email: data.support_email || "support@aistore.local",
-          email: email,
+          block_type: "account_blocked",
+          block_reason: data.block_reason || "Your account has been temporarily suspended.",
+          support_email: data.support_email || "",
+          email: data.email || email,
         },
       });
       return;
     }
-    
+
     if (data.attempts_left !== undefined) {
       setAttemptsLeft(data.attempts_left);
     }
-    
+
     setErr(data.error || t("auth.login_failed"));
   };
 
@@ -194,7 +191,7 @@ export default function Login({ isModal, onClose }: Props) {
       const user = await loginWith2FA(email, twoFACode, isBackupMode);
       handleUserNavigation(user);
     } catch (e: any) {
-      setErr(e.response?.data?.error || t("auth.invalid_2fa"));
+      handleAuthError(e);
     } finally {
       setLoading(false);
     }
@@ -275,7 +272,6 @@ export default function Login({ isModal, onClose }: Props) {
           {requires2FA ? t("auth.two_factor_title") : t("auth.sign_in")}
         </h3>
 
-        {/* Standard Errors & Remaining Attempts Warning */}
         {err && (
           <div className={`text-sm mb-3 font-medium p-2 rounded border ${attemptsLeft !== null ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900' : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900'}`}>
             <p>{err}</p>

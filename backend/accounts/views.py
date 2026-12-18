@@ -95,7 +95,41 @@ def get_customer_role():
     )
     return role
 
+# ============================================================
+# BLOCK / MAINTENANCE RESPONSE HELPERS
+# ============================================================
+def blocked_response(reason="", support_email="", email="", status_code=403):
+    """Case A: a specific account is blocked. User may appeal."""
+    return Response(
+        {
+            "error": "Your account has been blocked.",
+            "block_type": "account_blocked",
+            "blocked": True,
+            "block_reason": reason or "",
+            "support_email": support_email or "",
+            "email": email or "",
+        },
+        status=status_code,
+    )
 
+
+def maintenance_response(sys_settings, status_code=403):
+    """Case B: global login/signup disabled. No appeal, just wait."""
+    reason = sys_settings.block_reason or "System is under maintenance."
+    return Response(
+        {
+            "error": reason,
+            "block_type": "maintenance",
+            "maintenance": True,
+            "block_reason": reason,
+            "schedule": (
+                sys_settings.maintenance_scheduled_at.isoformat()
+                if sys_settings.maintenance_scheduled_at else None
+            ),
+            "support_email": sys_settings.support_email or "",
+        },
+        status=status_code,
+    )
 # ============================================================
 # SYSTEM SETTINGS
 # ============================================================
@@ -251,11 +285,9 @@ class CustomerSignupView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        # 1. Check System Settings
         sys_settings = SystemSettings.load()
         if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
-            reason = sys_settings.block_reason or "New registrations are temporarily disabled."
-            return Response({"error": reason}, status=status.HTTP_403_FORBIDDEN)
+            return maintenance_response(sys_settings)
 
         s = CustomerSignupSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -270,9 +302,7 @@ class CustomerSignupView(APIView):
                 "you can start shopping."
             ),
             link="/",
-            metadata={
-                "event": "customer_registered",
-            },
+            metadata={"event": "customer_registered"},
         )
 
         return Response(
@@ -283,26 +313,18 @@ class CustomerSignupView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
-
 class CompleteProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        # Check settings
         sys_settings = SystemSettings.load()
-        
-        # If signup is disabled AND this user is new (not profile complete yet)
+
         if not sys_settings.system_signup_enabled and not request.user.is_profile_complete:
-             if not (request.user.is_superuser or (request.user.role and request.user.role.name == "admin")):
-                return Response(
-                    {
-                        "error": sys_settings.block_reason or "New registrations are temporarily disabled.",
-                        "maintenance": True,
-                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
-                        "support_email": sys_settings.support_email,
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+            is_admin = request.user.is_superuser or (
+                request.user.role and request.user.role.name == "admin"
+            )
+            if not is_admin:
+                return maintenance_response(sys_settings)
 
         s = ProfileCompleteSerializer(
             request.user, data=request.data, partial=True
@@ -324,62 +346,68 @@ class LoginView(APIView):
         email = s.validated_data["email"].lower()
         password = s.validated_data["password"]
 
+        # Load settings once, up front (fixes the UnboundLocalError below)
+        sys_settings = SystemSettings.load()
+
         user = authenticate(request, email=email, password=password)
         if not user:
             try:
                 target_user = User.objects.get(email__iexact=email)
-                is_admin = target_user.is_superuser or (target_user.role and target_user.role.name == "admin")
-                
+                is_admin = target_user.is_superuser or (
+                    target_user.role and target_user.role.name == "admin"
+                )
+
                 if not is_admin:
-                    if target_user.last_failed_login and timezone.now() - target_user.last_failed_login > timedelta(hours=1):
+                    if target_user.last_failed_login and (
+                        timezone.now() - target_user.last_failed_login
+                    ) > timedelta(hours=1):
                         target_user.failed_login_attempts = 0
 
                     target_user.failed_login_attempts += 1
                     target_user.last_failed_login = timezone.now()
 
-                    # Auto-block after 5 attempts
+                    # Auto-block after 5 attempts -> Case A
                     if target_user.failed_login_attempts >= 5:
                         target_user.is_blocked = True
-                        target_user.block_reason = "Auto-blocked due to 5 consecutive failed login attempts."
+                        target_user.block_reason = (
+                            "Auto-blocked due to 5 consecutive failed login attempts."
+                        )
                         target_user.blocked_at = timezone.now()
                         target_user.save()
-                        return Response(
-                            {
-                                "error": "Account locked due to too many failed attempts.",
-                                "blocked": True,
-                                "block_reason": target_user.block_reason,
-                                "support_email": sys_settings.support_email
-                            }, 
-                            status=status.HTTP_403_FORBIDDEN
+                        return blocked_response(
+                            reason=target_user.block_reason,
+                            support_email=sys_settings.support_email,
+                            email=target_user.email,
                         )
-                    
+
                     target_user.save()
-                    
-                    # RETURN REMAINING ATTEMPTS
                     attempts_left = max(0, 5 - target_user.failed_login_attempts)
                     return Response(
-                        {"error": f"Invalid credentials. You have {attempts_left} attempts remaining.", "attempts_left": attempts_left},
-                        status=status.HTTP_401_UNAUTHORIZED
+                        {
+                            "error": (
+                                f"Invalid credentials. You have "
+                                f"{attempts_left} attempts remaining."
+                            ),
+                            "attempts_left": attempts_left,
+                        },
+                        status=status.HTTP_401_UNAUTHORIZED,
                     )
             except User.DoesNotExist:
                 pass
-            
-            return error("Invalid credentials", status.HTTP_401_UNAUTHORIZED)
-        # 3. Check System Settings (BYPASS FOR ADMINS)
-        is_admin = user.is_superuser or (user.role and user.role.name == "admin")
-        
-        if not is_admin:
-            sys_settings = SystemSettings.load()
-            if not sys_settings.system_login_enabled:
-                reason = sys_settings.block_reason or "System is under maintenance."
-                if sys_settings.maintenance_scheduled_at:
-                    reason += f" Expected back online: {sys_settings.maintenance_scheduled_at.strftime('%Y-%m-%d %H:%M')}."
-                return Response(
-                    {"error": reason, "maintenance": True},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
 
-        # 4. Standard Checks (Active, Verified, Blocked)
+            return error("Invalid credentials", status.HTTP_401_UNAUTHORIZED)
+
+        # Admin bypass
+        is_admin = user.is_superuser or (
+            user.role and user.role.name == "admin"
+        )
+
+        if not is_admin:
+            # Case B: global maintenance
+            if not sys_settings.system_login_enabled:
+                return maintenance_response(sys_settings)
+
+        # Case A: account-level guards
         if not user.is_active:
             return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
@@ -393,27 +421,18 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if user.is_blocked:
-            # Admins can never be manually blocked either (failsafe)
-            if not is_admin:
-                return Response(
-                    {
-                        "error": "Your account has been blocked.",
-                        "blocked": True,
-                        "block_reason": user.block_reason or "",
-                        "support_email": sys_settings.support_email,
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+        if user.is_blocked and not is_admin:
+            return blocked_response(
+                reason=user.block_reason or "",
+                support_email=sys_settings.support_email,
+                email=user.email,
+            )
 
-        # --- 2FA CHECK ---
+        # 2FA
         if user.two_factor_enabled:
-            return Response({
-                "requires_2fa": True,
-                "email": user.email,
-            })
+            return Response({"requires_2fa": True, "email": user.email})
 
-        # 5. Success - Reset Attempts
+        # Success
         user.last_login = timezone.now()
         user.failed_login_attempts = 0
         user.save(update_fields=["last_login", "failed_login_attempts"])
@@ -444,14 +463,10 @@ class TwoFactorLoginView(APIView):
             return Response({"error": "Account deactivated."}, status=403)
 
         if user.is_blocked:
-            return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                    "support_email": sys_settings.support_email,
-                },
-                status=403,
+            return blocked_response(
+                reason=user.block_reason or "",
+                support_email=SystemSettings.load().support_email,
+                email=user.email,
             )
 
         if not user.two_factor_enabled:
@@ -477,7 +492,7 @@ class TwoFactorLoginView(APIView):
             return Response({"error": "Invalid 2FA code."}, status=400)
 
         user.last_login = timezone.now()
-        user.failed_login_attempts = 0 # Reset failed attempts on successful 2FA
+        user.failed_login_attempts = 0
         user.save(update_fields=["last_login", "failed_login_attempts"])
 
         return Response({
@@ -486,8 +501,6 @@ class TwoFactorLoginView(APIView):
             "must_change_password": user.must_change_password,
             "is_profile_complete": user.is_profile_complete,
         })
-
-
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -671,7 +684,6 @@ class GoogleAuthView(APIView):
         email = info.get("email", "").lower().strip()
         full_name = info.get("name", "").strip()
         google_id = info.get("sub")
-        email_verified = info.get("email_verified", False)
 
         if not email:
             return error("No email in Google token.")
@@ -679,37 +691,19 @@ class GoogleAuthView(APIView):
         customer_role = get_customer_role()
         user = User.objects.filter(email__iexact=email).first()
 
-        # ======================================================
-        # SYSTEM SETTINGS CHECK
-        # ======================================================
         sys_settings = SystemSettings.load()
-        is_admin = user and (user.is_superuser or (user.role and user.role.name == "admin"))
+        is_admin = user and (
+            user.is_superuser or (user.role and user.role.name == "admin")
+        )
 
-        # If creating a new user (Signup)
+        # New user -> signup gate (Case B)
         if user is None:
             if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
-                return Response(
-                    {
-                        "error": sys_settings.block_reason or "New registrations are temporarily disabled.",
-                        "maintenance": True,
-                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
-                        "support_email": sys_settings.support_email,
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-        # If existing user (Login)
+                return maintenance_response(sys_settings)
         else:
+            # Existing user -> login gate (Case B)
             if not is_admin and not sys_settings.system_login_enabled:
-                return Response(
-                    {
-                        "error": sys_settings.block_reason or "System is under maintenance.",
-                        "maintenance": True,
-                        "schedule": sys_settings.maintenance_scheduled_at.isoformat() if sys_settings.maintenance_scheduled_at else None,
-                        "support_email": sys_settings.support_email,
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+                return maintenance_response(sys_settings)
 
             if not user.is_google_user:
                 user.is_google_user = True
@@ -723,23 +717,17 @@ class GoogleAuthView(APIView):
             if not user.is_active:
                 return error("Account deactivated", status.HTTP_403_FORBIDDEN)
 
+            # Case A
             if user.is_blocked:
-                return Response(
-                    {
-                        "error": "Your account has been blocked.",
-                        "blocked": True,
-                        "block_reason": user.block_reason or "",
-                        "support_email": sys_settings.support_email,
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
+                return blocked_response(
+                    reason=user.block_reason or "",
+                    support_email=sys_settings.support_email,
+                    email=user.email,
                 )
 
-        # --- 2FA CHECK (must match password login) ---
+        # 2FA check (must match password login)
         if user and user.two_factor_enabled:
-            return Response({
-                "requires_2fa": True,
-                "email": user.email,
-            })
+            return Response({"requires_2fa": True, "email": user.email})
 
         if user is None:
             try:
@@ -751,8 +739,8 @@ class GoogleAuthView(APIView):
                     is_google_user=True,
                     google_id=google_id,
                     is_profile_complete=False,
-                    is_email_verified=True, 
-                ) 
+                    is_email_verified=True,
+                )
             except Exception as e:
                 logger.exception("[Google] failed to create user")
                 return error(f"Could not create account: {e}", 500)
@@ -906,19 +894,33 @@ class AccountAppealView(APIView):
             return error("All fields are required.")
 
         user = User.objects.filter(email__iexact=email).first()
-
-        if user and user.is_blocked:
-            AccountAppeal.objects.create(
-                user=user,
-                message=message,
-                document=document,
+        if not user:
+            return Response(
+                {"message": "Appeal submitted. Our admin will review it shortly."},
+                status=201,
             )
 
+        # Only accounts that are actually blocked may appeal.
+        if not user.is_blocked:
+            return Response(
+                {
+                    "error": (
+                        "This account is not blocked. Appeals are only for "
+                        "blocked accounts."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        AccountAppeal.objects.create(
+            user=user,
+            message=message,
+            document=document,
+        )
         return Response(
             {"message": "Appeal submitted. Our admin will review it shortly."},
             status=201,
         )
-
 
 # ============================================================
 # APPEALS (admin)
@@ -1398,22 +1400,26 @@ class TelegramLoginWidgetView(APIView):
         first_name = data.get("first_name", "")
         phone_number = data.get("phone_number", "")
 
+        sys_settings = SystemSettings.load()
         user = User.objects.filter(telegram_chat_id=telegram_id).first()
 
-        # ---------- SECURITY: existing non-customer accounts are blocked ----------
+        # SECURITY: existing non-customer accounts are blocked
         if user and (not user.role or user.role.name != "customer"):
             return Response(
                 {"error": "Admins and managers cannot log in via Telegram."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        # ---------- Create on first sight (always customer role) ----------
+        # Create on first sight (always customer role)
         if not user:
+            # Signup gate (Case B)
+            if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
+                return maintenance_response(sys_settings)
+
             email_placeholder = f"tg_{telegram_id}@telegram.local"
             user = User.objects.filter(email=email_placeholder).first()
 
             if user and (not user.role or user.role.name != "customer"):
-                # Email collision with a staff account — refuse.
                 return Response(
                     {"error": "This Telegram account is already linked to a staff account."},
                     status=status.HTTP_403_FORBIDDEN,
@@ -1434,24 +1440,25 @@ class TelegramLoginWidgetView(APIView):
                 user.set_unusable_password()
                 user.save()
         else:
+            # Login gate (Case B)
+            if not sys_settings.system_login_enabled:
+                return maintenance_response(sys_settings)
+
             if phone_number and not user.phone:
                 user.phone = phone_number
                 user.save(update_fields=["phone"])
 
-        # ---------- Common guards (same as password login) ----------
+        # Common guards (Case A)
         if user.is_blocked:
-            return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return blocked_response(
+                reason=user.block_reason or "",
+                support_email=sys_settings.support_email,
+                email=user.email,
             )
         if not user.is_active:
             return Response({"error": "Account deactivated."}, status=403)
 
-        # ---------- 2FA ----------
+        # 2FA
         if user.two_factor_enabled:
             return Response({"requires_2fa": True, "email": user.email})
 
@@ -1482,14 +1489,16 @@ class TelegramRequestLoginCodeView(APIView):
             return Response({"error": "Email is required."}, status=400)
 
         user = User.objects.filter(email__iexact=email, is_active=True).first()
-
-        # Generic response — don't leak whether the email exists
-        generic = {"message": "If this customer account is linked to Telegram, a code has been sent."}
+        generic = {
+            "message": (
+                "If this customer account is linked to Telegram, a code has been sent."
+            )
+        }
 
         if not user:
             return Response(generic)
 
-        # ---------- SECURITY: customers only ----------
+        # SECURITY: customers only
         if not user.role or user.role.name != "customer":
             return Response(
                 {"error": "Admins and managers cannot log in via Telegram."},
@@ -1498,18 +1507,20 @@ class TelegramRequestLoginCodeView(APIView):
 
         if not user.telegram_chat_id:
             return Response(
-                {"error": "This account is not linked to Telegram yet. Link it from Settings."},
+                {
+                    "error": (
+                        "This account is not linked to Telegram yet. "
+                        "Link it from Settings."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if user.is_blocked:
-            return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return blocked_response(
+                reason=user.block_reason or "",
+                support_email=SystemSettings.load().support_email,
+                email=user.email,
             )
 
         PasswordResetOTP.objects.filter(
@@ -1524,7 +1535,10 @@ class TelegramRequestLoginCodeView(APIView):
             expires_at=timezone.now() + timedelta(minutes=5),
         )
 
-        send_message(user.telegram_chat_id, f"🔐 Login code: *{code}*\nExpires in 5 minutes.")
+        send_message(
+            user.telegram_chat_id,
+            f"🔐 Login code: *{code}*\nExpires in 5 minutes.",
+        )
         return Response(generic)
 class TelegramVerifyLoginCodeView(APIView):
     permission_classes = [AllowAny]
@@ -1540,7 +1554,7 @@ class TelegramVerifyLoginCodeView(APIView):
         if not user:
             return Response({"error": "Invalid or expired code."}, status=400)
 
-        # ---------- SECURITY: customers only ----------
+        # SECURITY: customers only
         if not user.role or user.role.name != "customer":
             return Response(
                 {"error": "Admins and managers cannot log in via Telegram."},
@@ -1548,13 +1562,10 @@ class TelegramVerifyLoginCodeView(APIView):
             )
 
         if user.is_blocked:
-            return Response(
-                {
-                    "error": "Your account has been blocked.",
-                    "blocked": True,
-                    "block_reason": user.block_reason or "",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return blocked_response(
+                reason=user.block_reason or "",
+                support_email=SystemSettings.load().support_email,
+                email=user.email,
             )
 
         otp = PasswordResetOTP.objects.filter(
@@ -1572,7 +1583,6 @@ class TelegramVerifyLoginCodeView(APIView):
         user.save(update_fields=["last_login", "failed_login_attempts"])
 
         if user.two_factor_enabled:
-            # Reuse the same 2FA step as password login
             return Response({"requires_2fa": True, "email": user.email})
 
         return Response({
@@ -1916,7 +1926,6 @@ def _mask_email(email: str) -> str:
         return f"{masked}@{domain}"
     except Exception:
         return email
-
 class AIChatbotView(APIView):
     permission_classes = [AllowAny]
 
@@ -1926,16 +1935,26 @@ class AIChatbotView(APIView):
             return Response({"error": "Message is required."}, status=400)
 
         user = request.user if request.user.is_authenticated else None
-        
+
         recent_orders = []
+        is_blocked = False
+        block_reason = ""
+        blocked_at = None
+
         if user:
             orders = Order.objects.filter(user=user).order_by("-created_at")[:3]
             recent_orders = [{"id": str(o.id), "status": o.status} for o in orders]
+            is_blocked = getattr(user, "is_blocked", False)
+            block_reason = getattr(user, "block_reason", "") or ""
+            blocked_at = user.blocked_at.isoformat() if getattr(user, "blocked_at", None) else None
 
         payload = {
             "message": user_message,
             "user_id": str(user.id) if user else None,
-            "recent_orders": recent_orders
+            "recent_orders": recent_orders,
+            "is_blocked": is_blocked,
+            "block_reason": block_reason,
+            "blocked_at": blocked_at,
         }
 
         ai_engine_url = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
@@ -1950,12 +1969,11 @@ class AIChatbotView(APIView):
 
         if ai_reply.startswith("[SEARCH:"):
             raw_command = ai_reply.replace("[SEARCH:", "").replace("]", "")
-            
             is_amharic_request = raw_command.endswith("|AM")
             if is_amharic_request:
                 raw_command = raw_command.replace("|AM", "")
-            
-            parts = raw_command.split(":", 1) 
+
+            parts = raw_command.split(":", 1)
             intent = parts[0]
             query = parts[1] if len(parts) > 1 else ""
 
@@ -1963,15 +1981,15 @@ class AIChatbotView(APIView):
                 return Response({"reply": "Which specific product are you asking about?"})
 
             products = Product.objects.filter(name__icontains=query, is_active=True)[:3]
-            
+
             if not products:
                 final_reply = f"Sorry, I couldn't find any products matching '{query}'."
             else:
                 if intent == "check_stock_price":
                     final_reply = f"Here is the availability for '{query}':\n"
                     for p in products:
-                        total_stock = p.images.aggregate(total=Sum('stock'))['total'] or 0
-                        if hasattr(p, 'inventory') and p.inventory:
+                        total_stock = p.images.aggregate(total=Sum("stock"))["total"] or 0
+                        if hasattr(p, "inventory") and p.inventory:
                             total_stock += p.inventory.stock
                         status = "In Stock" if total_stock > 0 else "Out of Stock"
                         final_reply += f"- **{p.name}**: {p.current_price} ETB ({status})\n"
@@ -1979,8 +1997,8 @@ class AIChatbotView(APIView):
                 elif intent == "check_quantity":
                     final_reply = f"Here is the quantity for '{query}':\n"
                     for p in products:
-                        total_stock = p.images.aggregate(total=Sum('stock'))['total'] or 0
-                        if hasattr(p, 'inventory') and p.inventory:
+                        total_stock = p.images.aggregate(total=Sum("stock"))["total"] or 0
+                        if hasattr(p, "inventory") and p.inventory:
                             total_stock += p.inventory.stock
                         final_reply += f"- **{p.name}**: We currently have {total_stock} units available.\n"
 
@@ -1997,9 +2015,9 @@ class AIChatbotView(APIView):
             if is_amharic_request:
                 try:
                     trans_res = requests.post(
-                        f"{ai_engine_url}/api/v1/translate", 
-                        json={"text": final_reply, "target": "am"}, 
-                        timeout=10
+                        f"{ai_engine_url}/api/v1/translate",
+                        json={"text": final_reply, "target": "am"},
+                        timeout=10,
                     )
                     if trans_res.ok:
                         final_reply = trans_res.json().get("translated_text", final_reply)

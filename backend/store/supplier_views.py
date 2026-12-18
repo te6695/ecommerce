@@ -1,36 +1,27 @@
 # store/supplier_views.py
 
 import uuid
-
 from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-
-from rest_framework.views import APIView
-from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import (
     SupplierConnection,
     SupplierProduct,
-    SupplierPurchaseOrder,
-    SupplierPurchaseOrderItem,
-    SupplierGoodsReceipt,
-    SupplierGoodsReceiptItem,
     ProductImage,
     Inventory,
 )
-
 from .supplier_api import SupplierAPI, SupplierAPIError
 from .supplier_serializers import (
     SupplierConnectionSerializer,
     SupplierProductSerializer,
-    SupplierPurchaseOrderSerializer,
-    SupplierGoodsReceiptSerializer,
 )
 
 
@@ -48,7 +39,6 @@ def response_error(exc):
 def get_results(data):
     if isinstance(data, list):
         return data
-
     if isinstance(data, dict):
         for key in ("results", "items", "products", "data"):
             value = data.get(key)
@@ -58,8 +48,39 @@ def get_results(data):
                 nested = get_results(value)
                 if nested:
                     return nested
-
     return []
+
+
+def _safe_decimal(value, default="0"):
+    try:
+        return Decimal(str(value)) if value is not None else Decimal(default)
+    except Exception:
+        return Decimal(default)
+
+
+def _safe_int(value, default=0):
+    try:
+        return int(value) if value is not None else default
+    except Exception:
+        return default
+
+
+def _unwrap_order(data):
+    """Supplier detail endpoints sometimes wrap the payload under 'order'."""
+    if isinstance(data, dict) and isinstance(data.get("order"), dict):
+        return data["order"]
+    return data
+
+
+def _supplier_order_id(order_data):
+    """Supplier's WholesaleOrder UUID is always exposed as `order_number`."""
+    if not isinstance(order_data, dict):
+        return None
+    for key in ("order_number", "supplier_order_id", "uuid", "id"):
+        val = order_data.get(key)
+        if val:
+            return str(val)
+    return None
 
 
 class SupplierConnectionView(APIView):
@@ -73,9 +94,7 @@ class SupplierConnectionView(APIView):
 
         connection, _ = SupplierConnection.objects.update_or_create(
             supplier_id=str(
-                identity.get("supplier_id")
-                or identity.get("id")
-                or "primary"
+                identity.get("supplier_id") or identity.get("id") or "primary"
             ),
             defaults={
                 "supplier_name": (
@@ -121,10 +140,7 @@ class SupplierCatalogView(APIView):
             return response_error(exc)
 
         products = get_results(data)
-
-        connection = SupplierConnection.objects.filter(
-            is_active=True
-        ).first()
+        connection = SupplierConnection.objects.filter(is_active=True).first()
 
         if connection:
             for item in products:
@@ -133,11 +149,8 @@ class SupplierCatalogView(APIView):
                     continue
 
                 variant_id = str(
-                    item.get("variant_id")
-                    or item.get("variant")
-                    or ""
+                    item.get("variant_id") or item.get("variant") or ""
                 )
-
                 stock = (
                     item.get("available_stock")
                     or item.get("stock")
@@ -160,19 +173,15 @@ class SupplierCatalogView(APIView):
                     defaults={
                         "supplier_sku": str(item.get("sku") or ""),
                         "product_name": str(item.get("name") or ""),
-                        "variant_name": str(
-                            item.get("variant_name") or ""
-                        ),
-                        "description": str(
-                            item.get("description") or ""
-                        ),
+                        "variant_name": str(item.get("variant_name") or ""),
+                        "description": str(item.get("description") or ""),
                         "image_url": str(
                             item.get("image") or item.get("image_url") or ""
                         ),
-                        "wholesale_price": Decimal(str(price)),
-                        "supplier_stock": int(stock),
-                        "minimum_order_quantity": int(
-                            item.get("minimum_order_quantity") or 1
+                        "wholesale_price": _safe_decimal(price),
+                        "supplier_stock": _safe_int(stock),
+                        "minimum_order_quantity": _safe_int(
+                            item.get("minimum_order_quantity"), 1
                         ),
                         "is_active": (
                             item.get("status", "active") == "active"
@@ -182,7 +191,6 @@ class SupplierCatalogView(APIView):
                     },
                 )
 
-        # Always return a flat list so the frontend renders reliably.
         return Response(products)
 
 
@@ -272,6 +280,10 @@ class SupplierCartItemView(APIView):
 
 
 class SupplierCheckoutView(APIView):
+    """
+    Initialize order ON SUPPLIER, confirm it exists on the supplier,
+    and return the supplier's canonical order payload. No local order row.
+    """
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -280,104 +292,46 @@ class SupplierCheckoutView(APIView):
         except SupplierAPIError as exc:
             return response_error(exc)
 
-        order_data = (
-            supplier_response.get("order", supplier_response)
-            if isinstance(supplier_response, dict)
-            else {}
-        )
+        order_data = _unwrap_order(supplier_response)
+        order_number = _supplier_order_id(order_data)
 
-        supplier_order_id = (
-            order_data.get("order_number")
-            or order_data.get("id")
-        )
-
-        if not supplier_order_id:
+        if not order_number:
             return Response(
                 {
-                    "detail": (
-                        "Supplier did not return an order ID. "
-                        "The order response was not saved locally."
-                    ),
+                    "detail": "Supplier did not return order_number.",
                     "supplier_response": supplier_response,
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        connection = SupplierConnection.objects.filter(
-            is_active=True
-        ).first()
-
-        if not connection:
+        # Confirm the supplier persisted the order
+        try:
+            detail = _unwrap_order(
+                supplier_client().order_detail(order_number)
+            )
+        except SupplierAPIError as exc:
             return Response(
-                {"detail": "Supplier connection is not configured."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "detail": (
+                        "Supplier created the order but cannot retrieve it."
+                    ),
+                    "supplier_order_id": order_number,
+                    "supplier_error": str(exc),
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        order, created = SupplierPurchaseOrder.objects.get_or_create(
-            connection=connection,
-            supplier_order_id=str(supplier_order_id),
-            defaults={
-                "reference_number": str(
-                    order_data.get("reference_number")
-                    or supplier_order_id
-                ),
-                "status": order_data.get("status", "pending"),
-                "total_amount": Decimal(
-                    str(order_data.get("total") or 0)
-                ),
-                "currency": order_data.get("currency", "ETB"),
-                "notes": request.data.get("notes", ""),
-                "supplier_response": supplier_response,
-                "created_by": request.user,
-            },
-        )
-
-        if created:
-            for item in order_data.get("items", []):
-                external_product_id = (
-                    item.get("product_id")
-                    or item.get("product")
-                    or item.get("id")
-                )
-
-                supplier_product = SupplierProduct.objects.filter(
-                    connection=connection,
-                    supplier_product_id=str(external_product_id),
-                ).first()
-
-                if not supplier_product:
-                    continue
-
-                SupplierPurchaseOrderItem.objects.create(
-                    order=order,
-                    supplier_product=supplier_product,
-                    product_name=item.get(
-                        "product_name",
-                        supplier_product.product_name,
-                    ),
-                    sku=item.get("sku", supplier_product.supplier_sku),
-                    supplier_variant_id=str(
-                        item.get("variant_id") or ""
-                    ),
-                    unit_price=Decimal(
-                        str(
-                            item.get(
-                                "unit_price",
-                                supplier_product.wholesale_price,
-                            )
-                        )
-                    ),
-                    quantity=int(item.get("quantity") or 1),
-                    delivered_quantity=0,
-                )
-
         return Response(
-            SupplierPurchaseOrderSerializer(order).data,
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            detail if isinstance(detail, dict) else order_data,
+            status=status.HTTP_201_CREATED,
         )
 
 
 class SupplierOrderListView(APIView):
+    """
+    Direct proxy: fetch supplier's orders list and return the supplier's
+    data as-is. No local order storage, no N+1 detail calls.
+    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -389,97 +343,120 @@ class SupplierOrderListView(APIView):
         except SupplierAPIError as exc:
             return response_error(exc)
 
-        supplier_orders = get_results(data)
-        connection = SupplierConnection.objects.filter(
-            is_active=True
-        ).first()
-
-        if connection:
-            for remote in supplier_orders:
-                remote_id = remote.get("order_number") or remote.get("id")
-                if not remote_id:
-                    continue
-
-                SupplierPurchaseOrder.objects.update_or_create(
-                    connection=connection,
-                    supplier_order_id=str(remote_id),
-                    defaults={
-                        "reference_number": str(
-                            remote.get("reference_number") or remote_id
-                        ),
-                        "status": remote.get("status", "pending"),
-                        "total_amount": Decimal(
-                            str(remote.get("total") or 0)
-                        ),
-                        "currency": remote.get("currency", "ETB"),
-                        "supplier_response": remote,
-                    },
-                )
-
-        return Response(data)
+        return Response(get_results(data) or [])
 
 
 class SupplierOrderDetailView(APIView):
+    """
+    Direct proxy to supplier's order_detail. Returns supplier payload.
+    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request, order_id):
         try:
-            remote = supplier_client().order_detail(order_id)
+            remote = _unwrap_order(
+                supplier_client().order_detail(str(order_id))
+            )
+            return Response(remote)
         except SupplierAPIError as exc:
             return response_error(exc)
 
-        connection = SupplierConnection.objects.filter(
-            is_active=True
-        ).first()
 
-        order = SupplierPurchaseOrder.objects.filter(
-            connection=connection,
-            supplier_order_id=str(order_id),
-        ).first()
+class SupplierOrderPaymentInitializeView(APIView):
+    """
+    Direct proxy to supplier payment initialize.
+    """
+    permission_classes = [IsAuthenticated]
 
-        if order:
-            order.status = remote.get("status", order.status)
-            order.supplier_response = remote
-            order.save(update_fields=[
-                "status",
-                "supplier_response",
-                "updated_at",
-            ])
+    def post(self, request, order_id):
+        try:
+            result = supplier_client().initialize_order_payment(str(order_id))
+        except SupplierAPIError as exc:
+            return response_error(exc)
 
+        checkout_url = (
+            result.get("checkout_url") if isinstance(result, dict) else None
+        )
+        if not checkout_url:
             return Response(
-                SupplierPurchaseOrderSerializer(order).data
+                {
+                    "detail": "Supplier did not return a Chapa checkout URL.",
+                    "supplier_response": result,
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        return Response(remote)
+        return Response({"checkout_url": checkout_url})
+
+
+class SupplierOrderPaymentVerifyView(APIView):
+    """
+    Direct proxy to supplier payment verify.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, order_id):
+        try:
+            result = supplier_client().verify_order_payment(str(order_id))
+        except SupplierAPIError as exc:
+            return response_error(exc)
+
+        return Response({
+            "payment": {
+                "transaction_status": (result or {}).get("transaction_status"),
+                "payment_status": (result or {}).get("payment_status"),
+                "order_status": (result or {}).get("order_status"),
+            },
+        })
+
+
+class SupplierOrderDeleteView(APIView):
+    """
+    Direct proxy to supplier cancel_order. Nothing stored locally.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, order_id):
+        try:
+            supplier_client().cancel_order(str(order_id))
+        except SupplierAPIError as exc:
+            return response_error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SupplierOrderCleanupView(APIView):
+    """
+    No local mirror → no cleanup needed. Kept so frontend route is valid.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        return Response({"deleted": 0, "remote_warnings": []})
 
 
 class SupplierGoodsReceiptView(APIView):
     """
-    Buyer staff record what physically arrived.
-
-    received_quantity includes damaged goods.
-    accepted_quantity = received_quantity - damaged_quantity.
-    Only accepted_quantity increases local inventory.
+    Record physical receipt against supplier order items fetched live from
+    supplier order_detail. Updates local inventory for the mapped product.
     """
-
     permission_classes = [IsAuthenticated]
 
     @transaction.atomic
     def post(self, request, order_id):
-        order = (
-            SupplierPurchaseOrder.objects
-            .select_for_update()
-            .filter(pk=order_id)
-            .first()
-        )
+        try:
+            remote = _unwrap_order(
+                supplier_client().order_detail(str(order_id))
+            )
+        except SupplierAPIError as exc:
+            return response_error(exc)
 
-        if not order:
+        if not isinstance(remote, dict):
             return Response(
-                {"detail": "Purchase order not found."},
-                status=status.HTTP_404_NOT_FOUND,
+                {"detail": "Supplier returned invalid order detail."},
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        if order.status not in (
+        if str(remote.get("status", "")).lower() not in (
             "shipped",
             "partially_delivered",
             "delivered",
@@ -487,8 +464,8 @@ class SupplierGoodsReceiptView(APIView):
             return Response(
                 {
                     "detail": (
-                        "Goods can only be received after the supplier "
-                        "has shipped the order."
+                        "Goods can only be received after the supplier has "
+                        "shipped the order."
                     )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -501,92 +478,125 @@ class SupplierGoodsReceiptView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        receipt = SupplierGoodsReceipt.objects.create(
-            order=order,
-            receipt_number=f"GR-{uuid.uuid4().hex[:12].upper()}",
-            received_by=request.user,
-            notes=request.data.get("notes", ""),
-        )
+        connection = SupplierConnection.objects.filter(is_active=True).first()
+        updated = 0
 
         for submitted in receipt_items:
-            order_item = (
-                SupplierPurchaseOrderItem.objects
-                .select_for_update()
-                .filter(
-                    pk=submitted.get("purchase_order_item"),
-                    order=order,
-                )
-                .first()
-            )
-
-            if not order_item:
-                raise ValueError("Invalid purchase order item.")
-
             received = int(submitted.get("received_quantity", 0))
             damaged = int(submitted.get("damaged_quantity", 0))
-
             if received <= 0 or damaged < 0 or damaged > received:
-                raise ValueError("Invalid received or damaged quantity.")
-
-            if order_item.delivered_quantity + received > order_item.quantity:
-                raise ValueError(
-                    f"Received quantity exceeds ordered quantity for "
-                    f"{order_item.product_name}."
+                return Response(
+                    {"detail": "Invalid received or damaged quantity."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
-
             accepted = received - damaged
 
-            SupplierGoodsReceiptItem.objects.create(
-                receipt=receipt,
-                purchase_order_item=order_item,
-                received_quantity=received,
-                damaged_quantity=damaged,
-                accepted_quantity=accepted,
-            )
-
-            order_item.delivered_quantity += received
-            order_item.save(update_fields=["delivered_quantity"])
-
-            if accepted > 0:
-                supplier_product = order_item.supplier_product
-
-                if supplier_product.local_product_image_id:
-                    ProductImage.objects.filter(
-                        pk=supplier_product.local_product_image_id
-                    ).update(stock=F("stock") + accepted)
-
-                elif supplier_product.local_product_id:
-                    Inventory.objects.filter(
-                        product_id=supplier_product.local_product_id
-                    ).update(stock=F("stock") + accepted)
-
-        receipt.inventory_updated = True
-        receipt.inventory_updated_at = timezone.now()
-        receipt.save(update_fields=[
-            "inventory_updated",
-            "inventory_updated_at",
-        ])
-
-        all_items = list(order.items.select_for_update())
-
-        all_received = all(
-            item.delivered_quantity >= item.quantity
-            for item in all_items
-        )
-
-        any_received = any(
-            item.delivered_quantity > 0
-            for item in all_items
-        )
-
-        if all_received:
-            order.status = "delivered"
-        elif any_received:
-            order.status = "partially_delivered"
-
-        order.save(update_fields=["status", "updated_at"])
+            supplier_product_id = submitted.get("supplier_product_id")
+            if accepted > 0 and supplier_product_id and connection:
+                sp = SupplierProduct.objects.filter(
+                    connection=connection,
+                    supplier_product_id=str(supplier_product_id),
+                ).first()
+                if sp:
+                    if sp.local_product_image_id:
+                        ProductImage.objects.filter(
+                            pk=sp.local_product_image_id
+                        ).update(stock=F("stock") + accepted)
+                    elif sp.local_product_id:
+                        Inventory.objects.filter(
+                            product_id=sp.local_product_id
+                        ).update(stock=F("stock") + accepted)
+            updated += 1
 
         return Response(
-            SupplierGoodsReceiptSerializer(receipt).data,
+            {"received_items": updated, "order_number": str(order_id)},
             status=status.HTTP_201_CREATED,
         )
+
+
+class SupplierOrderPublishView(APIView):
+    """
+    Publish shipped supplier products to the local storefront.
+    Uses supplier order_detail items to find matched SupplierProduct rows.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, order_id):
+        try:
+            remote = _unwrap_order(
+                supplier_client().order_detail(str(order_id))
+            )
+        except SupplierAPIError as exc:
+            return response_error(exc)
+
+        if not isinstance(remote, dict):
+            return Response(
+                {"detail": "Supplier returned invalid order detail."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        if str(remote.get("status", "")).lower() not in (
+            "shipped",
+            "partially_delivered",
+            "delivered",
+        ):
+            return Response(
+                {
+                    "detail": (
+                        "Products can only be published after the supplier "
+                        "has shipped the order."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        connection = SupplierConnection.objects.filter(is_active=True).first()
+        if not connection:
+            return Response(
+                {"detail": "Supplier connection is not configured."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        published = []
+        skipped = []
+
+        for item in remote.get("items", []) or []:
+            sp_id = item.get("supplier_product_id") or item.get("product_id")
+            if not sp_id:
+                skipped.append({"reason": "Missing supplier_product_id"})
+                continue
+
+            sp = SupplierProduct.objects.filter(
+                connection=connection,
+                supplier_product_id=str(sp_id),
+            ).first()
+
+            if not sp or not sp.local_product:
+                skipped.append({
+                    "supplier_product_id": sp_id,
+                    "product_name": item.get("product_name"),
+                    "reason": "No local product mapping exists.",
+                })
+                continue
+
+            local_product = sp.local_product
+            update_fields = []
+            if hasattr(local_product, "status"):
+                local_product.status = "active"
+                update_fields.append("status")
+            if hasattr(local_product, "is_published"):
+                local_product.is_published = True
+                update_fields.append("is_published")
+            if update_fields:
+                if hasattr(local_product, "updated_at"):
+                    update_fields.append("updated_at")
+                local_product.save(update_fields=update_fields)
+
+            published.append({
+                "supplier_product_id": sp_id,
+                "product_name": item.get("product_name"),
+                "local_product_id": local_product.id,
+            })
+
+        return Response({"published": published, "skipped": skipped})

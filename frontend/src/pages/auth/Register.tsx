@@ -64,7 +64,6 @@ export default function Register({ isModal, onClose }: Props) {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Maintenance State
   const [maintenance, setMaintenance] = useState<{ reason: string; schedule: string | null } | null>(null);
   const maintenanceCountdown = useCountdown(maintenance?.schedule || null);
 
@@ -75,9 +74,7 @@ export default function Register({ isModal, onClose }: Props) {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", {
-          id_token: user.id_token
-        });
+        const { data } = await api.post("/auth/telegram/login/", user);
 
         localStorage.setItem("access_token", data.tokens.access);
         localStorage.setItem("refresh_token", data.tokens.refresh);
@@ -87,8 +84,19 @@ export default function Register({ isModal, onClose }: Props) {
         navigate(data.is_new ? "/complete-profile" : "/dashboard");
       } catch (e: any) {
         const data = e.response?.data || {};
-        if (data.maintenance) {
-          setMaintenance({ reason: data.error, schedule: data.schedule || null });
+        if (data.block_type === "maintenance" || data.maintenance) {
+          setMaintenance({ reason: data.block_reason || data.error, schedule: data.schedule || null });
+          return;
+        }
+        if (data.block_type === "account_blocked" || data.blocked) {
+          navigate("/blocked", {
+            state: {
+              block_type: "account_blocked",
+              block_reason: data.block_reason || "Your account has been temporarily suspended.",
+              support_email: data.support_email || "",
+              email: data.email || email,
+            },
+          });
           return;
         }
         setErr(data.error || t("auth.telegram_signup_failed"));
@@ -125,8 +133,8 @@ export default function Register({ isModal, onClose }: Props) {
       });
     } catch (e: any) {
       const data = e.response?.data || {};
-      if (data.maintenance) {
-        setMaintenance({ reason: data.error, schedule: data.schedule || null });
+      if (data.block_type === "maintenance" || data.maintenance) {
+        setMaintenance({ reason: data.block_reason || data.error, schedule: data.schedule || null });
         return;
       }
       const msg =
@@ -158,8 +166,19 @@ export default function Register({ isModal, onClose }: Props) {
       navigate(data.is_new ? "/complete-profile" : "/dashboard");
     } catch (e: any) {
       const data = e.response?.data || {};
-      if (data.maintenance) {
-        setMaintenance({ reason: data.error, schedule: data.schedule || null });
+      if (data.block_type === "maintenance" || data.maintenance) {
+        setMaintenance({ reason: data.block_reason || data.error, schedule: data.schedule || null });
+        return;
+      }
+      if (data.block_type === "account_blocked" || data.blocked) {
+        navigate("/blocked", {
+          state: {
+            block_type: "account_blocked",
+            block_reason: data.block_reason || "Your account has been temporarily suspended.",
+            support_email: data.support_email || "",
+            email: data.email || email,
+          },
+        });
         return;
       }
       const msg =

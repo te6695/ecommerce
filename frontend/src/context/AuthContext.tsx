@@ -18,16 +18,16 @@ export type User = {
   role: string | null;
   is_profile_complete: boolean;
   is_blocked: boolean;
-  block_reason?: string;            
+  block_reason?: string;
   must_change_password: boolean;
   effective_permissions: string[];
   role_default_permissions?: string[];
   explicit_grants?: string[];
   locked_fields?: string[];
   is_google_user?: boolean;
-  two_factor_enabled: boolean;      
+  two_factor_enabled: boolean;
   has_usable_password?: boolean;
-  is_superuser:any;
+  is_superuser: any;
 };
 
 type AuthContextType = {
@@ -47,7 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
-  
+
   // Prevents redirect loops
   const isHandlingRestriction = useRef(false);
 
@@ -96,28 +96,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   // --- LISTEN FOR SYSTEM RESTRICTIONS (Blocked / Maintenance) ---
+  // Only fires for mid-session restrictions (e.g. user blocked while shopping).
+  // Login/Register handle their own auth errors inline.
   useEffect(() => {
     const handleRestricted = (e: Event) => {
       if (isHandlingRestriction.current) return;
       isHandlingRestriction.current = true;
 
       const customEvent = e as CustomEvent;
-      const data = customEvent.detail;
-      
+      const data = customEvent.detail || {};
+
       // Clear the user session
       setUser(null);
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
 
-      // Redirect to the Blocked page
+      // Determine block type
+      const isMaintenance =
+        data.block_type === "maintenance" || data.maintenance === true;
+      const blockType = isMaintenance ? "maintenance" : "account_blocked";
+
       navigate("/blocked", {
         replace: true,
         state: {
-          maintenance: data.maintenance || false,
-          reason: data.error || data.block_reason || "Access denied.",
+          block_type: blockType,
+          reason: data.block_reason || data.error || "Access denied.",
+          block_reason: data.block_reason || data.error || "Access denied.",
           schedule: data.schedule || null,
-          support_email: data.support_email || "support@aistore.local",
-          email: user?.email || "",
+          support_email: data.support_email || "",
+          email: data.email || user?.email || "",
         },
       });
 
@@ -128,9 +135,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener("system-restricted", handleRestricted);
-    return () => window.removeEventListener("system-restricted", handleRestricted);
+    return () =>
+      window.removeEventListener("system-restricted", handleRestricted);
   }, [navigate, user?.email]);
-
 
   useEffect(() => {
     const token = localStorage.getItem("access_token");
