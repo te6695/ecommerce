@@ -8,7 +8,6 @@ from django.conf import settings
 class SupplierAPIError(Exception):
     pass
 
-
 def _summarize_error_body(response):
     try:
         data = response.json()
@@ -140,5 +139,15 @@ class SupplierAPI:
         return self.request(
             "POST",
             f"buyer-api/v1/orders/{order_number}/payment/verify/",
+            data={},
+        )
+        # ── Delivery QR (supplier's per-unit token endpoints) ─────────────
+    def delivery_qr_preview(self, token):
+        return self.request("GET", f"buyer-api/v1/delivery/{token}/")
+
+    def delivery_qr_confirm(self, token):
+        return self.request(
+            "POST",
+            f"buyer-api/v1/delivery/{token}/confirm/",
             data={},
         )

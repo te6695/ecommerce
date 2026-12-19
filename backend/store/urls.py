@@ -82,7 +82,7 @@ urlpatterns = [
     path("orders/verify-delivery-scan/", views.CustomerVerifyDeliveryScanView.as_view()),
     path("manage/orders/refund-scan/", views.RefundScanProcessView.as_view()),
 
-    # ── Supplier views ───────────────────────────────────────
+        # ── Supplier views ───────────────────────────────────────
     path("supplier/connection/", supplier_views.SupplierConnectionView.as_view(), name="supplier-connection"),
     path("supplier/categories/", supplier_views.SupplierCategoryView.as_view(), name="supplier-categories"),
     path("supplier/catalog/", supplier_views.SupplierCatalogView.as_view(), name="supplier-catalog"),
@@ -100,4 +100,16 @@ urlpatterns = [
     path("supplier/orders/<str:order_id>/receive/", supplier_views.SupplierGoodsReceiptView.as_view(), name="supplier-goods-receive"),
     path("supplier/orders/<str:order_id>/publish/", supplier_views.SupplierOrderPublishView.as_view(), name="supplier-order-publish"),
     path("supplier/orders/<str:order_id>/", supplier_views.SupplierOrderDetailView.as_view(), name="supplier-order-detail"),
+
+    # Supplier delivery QR proxy
+    path(
+        "supplier/delivery-qr/preview/",
+        supplier_views.SupplierDeliveryQRPreviewView.as_view(),
+        name="supplier-delivery-qr-preview",
+    ),
+    path(
+        "supplier/delivery-qr/confirm/",
+        supplier_views.SupplierDeliveryQRConfirmView.as_view(),
+        name="supplier-delivery-qr-confirm",
+    ),
 ]

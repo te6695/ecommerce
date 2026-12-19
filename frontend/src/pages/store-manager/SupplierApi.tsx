@@ -15,6 +15,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { Scanner } from "@yudiel/react-qr-scanner";
 import api from "../../api/axios";
 
 /* ── Types ──────────────────────────────────────────────────────────── */
@@ -40,6 +41,7 @@ type OrderItem = {
   product_name?: string;
   sku?: string;
   quantity: number;
+  shipped_quantity?: number;
   delivered_quantity?: number;
   unit_price?: number | string;
   line_total?: number | string;
@@ -58,20 +60,8 @@ type SupplierOrder = {
   tracking_number?: string;
   tracking_carrier?: string;
   created_at?: string;
-  updated_at?: string;
   items?: OrderItem[];
-  buyer_company_name?: string;
   supplier_response?: Record<string, unknown>;
-};
-
-type ReceiptRow = {
-  supplier_product_id: number;
-  product_name: string;
-  sku: string;
-  ordered_quantity: number;
-  previously_delivered: number;
-  received_quantity: number;
-  damaged_quantity: number;
 };
 
 type SupplierProduct = {
@@ -106,19 +96,16 @@ const ENDPOINTS = {
   orders: "/store/supplier/orders/",
   orderDetail: (id: string) => `/store/supplier/orders/${id}/`,
   deleteOrder: (id: string) => `/store/supplier/orders/${id}/delete/`,
-  receive: (id: string) => `/store/supplier/orders/${id}/receive/`,
   payInitialize: (id: string) =>
     `/store/supplier/orders/${id}/payment/initialize/`,
   payVerify: (id: string) =>
     `/store/supplier/orders/${id}/payment/verify/`,
   publish: (id: string) => `/store/supplier/orders/${id}/publish/`,
+  qrPreview: "/store/supplier/delivery-qr/preview/",
+  qrConfirm: "/store/supplier/delivery-qr/confirm/",
 };
 
 /* ── Helpers ────────────────────────────────────────────────────────── */
-/**
- * The supplier's WholesaleOrder UUID is always `order_number`.
- * Never rely on a local `id` — buyer app does not store orders.
- */
 const orderRef = (order: SupplierOrder): string | null => {
   const ref =
     order.order_number ??
@@ -249,6 +236,149 @@ function Message({
   );
 }
 
+/* ── QR Scanner Modal ───────────────────────────────────────────────── */
+function QRScannerModal({
+  onClose,
+  onConfirmed,
+}: {
+  onClose: () => void;
+  onConfirmed: () => void;
+}) {
+  const [token, setToken] = useState<string | null>(null);
+  const [preview, setPreview] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleScan = async (detectedCodes: any[]) => {
+    const raw = detectedCodes?.[0]?.rawValue;
+    if (!raw || busy || preview) return;
+    setToken(raw);
+    setBusy(true);
+    setError(null);
+    try {
+      const resp = await api.post(ENDPOINTS.qrPreview, { token: raw });
+      setPreview(resp.data);
+    } catch (err: any) {
+      setError(getError(err));
+      setToken(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!token) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(ENDPOINTS.qrConfirm, { token });
+      onConfirmed();
+    } catch (err: any) {
+      setError(getError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md overflow-hidden rounded-xl bg-white dark:bg-gray-900"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b p-3 dark:border-gray-800">
+          <p className="font-bold text-gray-900 dark:text-white">
+            Scan delivery QR
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 hover:bg-gray-100 dark:hover:bg-gray-800"
+            aria-label="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="p-3">
+          {!preview && (
+            <>
+              <Scanner
+                onScan={handleScan}
+                onError={(err) => setError(String(err))}
+                constraints={{ facingMode: "environment" }}
+              />
+              <p className="mt-2 text-xs text-gray-500">
+                Point the camera at the QR code on the supplier's package.
+                Each unit has its own QR — scan one per unit.
+              </p>
+            </>
+          )}
+
+          {error && (
+            <p className="mt-2 rounded bg-red-50 p-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-300">
+              {error}
+            </p>
+          )}
+
+          {preview && (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-lg border p-3 dark:border-gray-700">
+                <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                  {preview.product_name}
+                </p>
+                <p className="mt-0.5 text-gray-500">
+                  SKU: {preview.sku || "—"}
+                </p>
+                <p className="text-gray-500">
+                  Color: {preview.color || "—"}
+                </p>
+                <p className="mt-2">
+                  Unit <b>{preview.unit_number}</b> of{" "}
+                  <b>{preview.shipped_quantity}</b>
+                </p>
+                <p className="text-gray-500">
+                  Delivered so far: {preview.delivered_quantity} /{" "}
+                  {preview.shipped_quantity}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={confirm}
+                className="w-full rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {busy ? "Confirming…" : "Confirm receipt of this unit"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPreview(null);
+                  setToken(null);
+                  setError(null);
+                }}
+                className="w-full rounded-lg border py-2 text-xs font-semibold text-gray-700 dark:border-gray-700 dark:text-gray-200"
+              >
+                Scan another
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const totalItemsCount = (order: SupplierOrder) =>
+  (order.items || []).reduce(
+    (sum, it) => sum + Number(it.quantity || 0),
+    0
+  );
+
 const canPay = (order: SupplierOrder) =>
   ["awaiting_payment", "pending", "pending_payment"].includes(
     String(order.status || "").toLowerCase()
@@ -262,15 +392,29 @@ const canVerifyPayment = (order: SupplierOrder) => {
   );
 };
 
-const canReceive = (order: SupplierOrder) =>
-  ["shipped", "partially_delivered", "delivered"].includes(
-    String(order.status || "").toLowerCase()
+const canScanQR = (order: SupplierOrder) => {
+  const status = String(order.status || "").toLowerCase();
+  if (!["shipped", "partially_delivered"].includes(status)) return false;
+  const items = order.items || [];
+  if (!items.length) return false;
+  return items.some(
+    (it) =>
+      Number(it.delivered_quantity || 0) <
+      Number(it.shipped_quantity ?? it.quantity ?? 0)
   );
+};
 
-const canPublish = (order: SupplierOrder) =>
-  ["shipped", "partially_delivered", "delivered"].includes(
-    String(order.status || "").toLowerCase()
+const canPublish = (order: SupplierOrder) => {
+  const status = String(order.status || "").toLowerCase();
+  if (status !== "delivered") return false;
+  const items = order.items || [];
+  if (!items.length) return false;
+  return items.every(
+    (it) =>
+      Number(it.delivered_quantity || 0) >=
+      Number(it.shipped_quantity ?? it.quantity ?? 0)
   );
+};
 
 /* ── Main component ─────────────────────────────────────────────────── */
 export default function SupplierApi() {
@@ -282,14 +426,9 @@ export default function SupplierApi() {
   const [products, setProducts] = useState<SupplierProduct[]>([]);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<SupplierOrder[]>([]);
-
   const [selectedOrder, setSelectedOrder] = useState<SupplierOrder | null>(
     null
   );
-  const [receivingOrder, setReceivingOrder] = useState<SupplierOrder | null>(
-    null
-  );
-  const [receiptRows, setReceiptRows] = useState<ReceiptRow[]>([]);
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -299,6 +438,7 @@ export default function SupplierApi() {
   const [actionLoading, setActionLoading] = useState(false);
   const [message, setMessage] = useState<MessageState>(null);
   const [notes, setNotes] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
 
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [cartLoaded, setCartLoaded] = useState(false);
@@ -469,7 +609,7 @@ export default function SupplierApi() {
     }
   };
 
-  /* ── Checkout → supplier order + Chapa ──────────────────────────── */
+  /* ── Checkout ───────────────────────────────────────────────────── */
   const checkout = async () => {
     if (!cartItems.length) {
       showMessage("error", "Your supplier cart is empty.");
@@ -507,7 +647,7 @@ export default function SupplierApi() {
       if (!checkoutUrl) {
         showMessage(
           "error",
-          "Order created, but the supplier did not return a Chapa checkout URL."
+          "Order created, but supplier did not return a Chapa checkout URL."
         );
         return;
       }
@@ -520,7 +660,7 @@ export default function SupplierApi() {
     }
   };
 
-  /* ── Payment actions ────────────────────────────────────────────── */
+  /* ── Payment ────────────────────────────────────────────────────── */
   const payOrder = async (order: SupplierOrder) => {
     const ref = orderRef(order);
     if (!ref) {
@@ -576,19 +716,16 @@ export default function SupplierApi() {
   };
 
   /* ── Detail ─────────────────────────────────────────────────────── */
-  const loadOrderDetail = async (
-    order: SupplierOrder
-  ): Promise<SupplierOrder> => {
-    const ref = orderRef(order);
-    if (!ref) throw new Error("Supplier order_number is missing.");
-    const response = await api.get(ENDPOINTS.orderDetail(ref));
-    return response.data as SupplierOrder;
-  };
-
   const openOrder = async (order: SupplierOrder) => {
+    const ref = orderRef(order);
+    if (!ref) {
+      showMessage("error", "Supplier order_number missing.");
+      return;
+    }
     setActionLoading(true);
     try {
-      setSelectedOrder(await loadOrderDetail(order));
+      const response = await api.get(ENDPOINTS.orderDetail(ref));
+      setSelectedOrder(response.data as SupplierOrder);
     } catch (error) {
       showMessage("error", getError(error));
     } finally {
@@ -596,7 +733,7 @@ export default function SupplierApi() {
     }
   };
 
-  /* ── Delete (supplier cancel only) ──────────────────────────────── */
+  /* ── Delete ─────────────────────────────────────────────────────── */
   const deleteOrder = async (order: SupplierOrder) => {
     const ref = orderRef(order);
     if (!ref) {
@@ -619,119 +756,20 @@ export default function SupplierApi() {
     }
   };
 
-  /* ── Goods receiving ────────────────────────────────────────────── */
-  const startReceiving = async (order: SupplierOrder) => {
-    setActionLoading(true);
-    setMessage(null);
-    try {
-      const fullOrder = await loadOrderDetail(order);
-      const items = Array.isArray(fullOrder.items) ? fullOrder.items : [];
-      if (!items.length) {
-        showMessage("error", "This order has no items to receive.");
-        return;
-      }
-
-      setReceiptRows(
-        items.map((item) => ({
-          supplier_product_id:
-            Number(item.supplier_product_id ?? item.id ?? 0),
-          product_name: item.product_name || "Product",
-          sku: item.sku || "",
-          ordered_quantity: Number(item.quantity || 0),
-          previously_delivered: Number(item.delivered_quantity || 0),
-          received_quantity: 0,
-          damaged_quantity: 0,
-        }))
-      );
-
-      setReceivingOrder(fullOrder);
-      setSelectedOrder(null);
-      setTab("receiving");
-    } catch (error) {
-      showMessage("error", getError(error));
-    } finally {
-      setActionLoading(false);
-    }
+  /* ── QR delivery confirm ────────────────────────────────────────── */
+  const onQRConfirmed = async () => {
+    setScanOpen(false);
+    await loadOrders();
+    showMessage("success", "Unit delivery confirmed at supplier.");
   };
 
-  const changeReceiptRow = (
-    index: number,
-    field: keyof ReceiptRow,
-    value: string
-  ) => {
-    setReceiptRows((previous) =>
-      previous.map((row, rowIndex) =>
-        rowIndex === index
-          ? { ...row, [field]: Math.max(0, Number(value || 0)) }
-          : row
-      )
-    );
-  };
-
-  const submitReceipt = async () => {
-    if (!receivingOrder) return;
-    if (!receiptRows.some((row) => row.received_quantity > 0)) {
-      showMessage("error", "Enter at least one received quantity.");
-      return;
-    }
-    for (const row of receiptRows) {
-      const remaining = row.ordered_quantity - row.previously_delivered;
-      if (row.received_quantity > remaining) {
-        showMessage(
-          "error",
-          `${row.product_name}: received quantity exceeds remaining ordered quantity.`
-        );
-        return;
-      }
-      if (row.damaged_quantity > row.received_quantity) {
-        showMessage(
-          "error",
-          `${row.product_name}: damaged quantity cannot exceed received quantity.`
-        );
-        return;
-      }
-    }
-
-    const ref = orderRef(receivingOrder);
-    if (!ref) return;
-
-    const payload = {
-      items: receiptRows
-        .filter((row) => row.received_quantity > 0)
-        .map((row) => ({
-          supplier_product_id: row.supplier_product_id,
-          received_quantity: row.received_quantity,
-          damaged_quantity: row.damaged_quantity,
-        })),
-    };
-
-    if (!window.confirm("Confirm physical receipt of these goods?")) return;
-
-    setActionLoading(true);
-    setMessage(null);
-    try {
-      await api.post(ENDPOINTS.receive(ref), payload);
-      setReceivingOrder(null);
-      setReceiptRows([]);
-      await loadOrders();
-      showMessage(
-        "success",
-        "Goods receipt recorded. Accepted quantities were added to inventory."
-      );
-    } catch (error) {
-      showMessage("error", getError(error));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  /* ── Publish to storefront ──────────────────────────────────────── */
+  /* ── Publish ────────────────────────────────────────────────────── */
   const publishOrder = async (order: SupplierOrder) => {
     const ref = orderRef(order);
     if (!ref) return;
     if (
       !window.confirm(
-        "Publish the shipped products from this order to your storefront?"
+        "Publish the delivered products from this order to your storefront?"
       )
     )
       return;
@@ -775,8 +813,8 @@ export default function SupplierApi() {
     [cartItems]
   );
 
-  const receivingQueue = useMemo(
-    () => orders.filter(canReceive),
+  const deliverableOrders = useMemo(
+    () => orders.filter(canScanQR),
     [orders]
   );
 
@@ -829,7 +867,6 @@ export default function SupplierApi() {
               onClick={() => {
                 setTab(item.id);
                 setSelectedOrder(null);
-                setReceivingOrder(null);
               }}
               className={`relative flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition ${
                 active
@@ -1134,120 +1171,134 @@ export default function SupplierApi() {
                   />
                 ) : (
                   <div className="space-y-3">
-                    {orders.map((order, index) => (
-                      <article
-                        key={orderRef(order) ?? `order-${index}`}
-                        className="rounded-xl border bg-white p-4 transition hover:shadow-sm dark:border-gray-800 dark:bg-gray-900"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-bold text-gray-900 dark:text-white">
-                              {order.order_number ||
-                                order.supplier_order_id ||
-                                order.reference_number}
-                            </p>
-                            <p className="mt-0.5 text-[11px] text-gray-500">
-                              Ordered {dateText(order.created_at)}
-                            </p>
-                          </div>
-                          <StatusBadge value={order.status} />
-                        </div>
+                    {orders.map((order, index) => {
+                      const paymentStatus = order.payment_status ?? "—";
+                      const itemUnits = totalItemsCount(order);
 
-                        <div className="mt-3 grid grid-cols-2 gap-3 text-xs md:grid-cols-4">
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                              Total
-                            </p>
-                            <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
-                              {money(
-                                order.total || order.total_amount,
-                                order.currency || "ETB"
-                              )}
-                            </p>
+                      return (
+                        <article
+                          key={orderRef(order) ?? `order-${index}`}
+                          className="rounded-xl border bg-white p-4 transition hover:shadow-sm dark:border-gray-800 dark:bg-gray-900"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-bold text-gray-900 dark:text-white">
+                                {order.order_number ||
+                                  order.supplier_order_id ||
+                                  order.reference_number}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-gray-500">
+                                Ordered {dateText(order.created_at)}
+                              </p>
+                            </div>
+                            <StatusBadge value={order.status} />
                           </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                              Payment
-                            </p>
-                            <p className="mt-0.5 font-semibold capitalize text-gray-900 dark:text-white">
-                              {String(order.payment_status || "—")}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                              Tracking
-                            </p>
-                            <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
-                              {order.tracking_number || "Not assigned"}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                              Items
-                            </p>
-                            <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
-                              {order.items?.length || 0}
-                            </p>
-                          </div>
-                        </div>
 
-                        <div className="mt-3 flex flex-wrap gap-2 border-t pt-3 dark:border-gray-800">
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => openOrder(order)}
-                            className="rounded-lg border px-3 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
-                          >
-                            View details
-                          </button>
+                          <div className="mt-3 grid grid-cols-2 gap-3 text-xs md:grid-cols-4">
+                            <div>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                                Total
+                              </p>
+                              <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
+                                {money(
+                                  order.total || order.total_amount,
+                                  order.currency || "ETB"
+                                )}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                                Payment
+                              </p>
+                              <p className="mt-0.5 font-semibold capitalize text-gray-900 dark:text-white">
+                                {String(paymentStatus)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                                Tracking
+                              </p>
+                              <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
+                                {order.tracking_number || "Not assigned"}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                                Items
+                              </p>
+                              <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
+                                {itemUnits}
+                              </p>
+                            </div>
+                          </div>
 
-                          {canPay(order) && (
+                          <div className="mt-3 flex flex-wrap gap-2 border-t pt-3 dark:border-gray-800">
                             <button
                               type="button"
                               disabled={actionLoading}
-                              onClick={() => payOrder(order)}
-                              className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
-                            >
-                              Pay with Chapa
-                            </button>
-                          )}
-
-                          {canVerifyPayment(order) && (
-                            <button
-                              type="button"
-                              disabled={actionLoading}
-                              onClick={() => verifyPayment(order)}
+                              onClick={() => openOrder(order)}
                               className="rounded-lg border px-3 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
                             >
-                              Verify payment
+                              View details
                             </button>
-                          )}
 
-                          {canReceive(order) && (
+                            {canPay(order) && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => payOrder(order)}
+                                className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
+                              >
+                                Pay with Chapa
+                              </button>
+                            )}
+
+                            {canVerifyPayment(order) && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => verifyPayment(order)}
+                                className="rounded-lg border px-3 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+                              >
+                                Verify payment
+                              </button>
+                            )}
+
+                            {canScanQR(order) && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => setScanOpen(true)}
+                                className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                              >
+                                Scan delivery QR
+                              </button>
+                            )}
+
+                            {canPublish(order) && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => publishOrder(order)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-purple-700 disabled:opacity-50"
+                              >
+                                <Upload size={12} />
+                                Publish to store
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               disabled={actionLoading}
-                              onClick={() => startReceiving(order)}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                              onClick={() => deleteOrder(order)}
+                              className="rounded-lg border border-red-200 px-3 py-1.5 text-[11px] font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-900/20"
                             >
-                              Record received goods
+                              Delete
                             </button>
-                          )}
-
-                          {canPublish(order) && (
-                            <button
-                              type="button"
-                              disabled={actionLoading}
-                              onClick={() => publishOrder(order)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-purple-700 disabled:opacity-50"
-                            >
-                              <Upload size={12} />
-                              Publish to store
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    ))}
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -1256,147 +1307,61 @@ export default function SupplierApi() {
             {/* RECEIVING */}
             {tab === "receiving" && (
               <section className="w-full">
-                {receivingOrder ? (
-                  <div className="rounded-xl border bg-white p-4 dark:border-gray-800 dark:bg-gray-900">
-                    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setReceivingOrder(null)}
-                          className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
-                        >
-                          <ArrowLeft size={13} /> Back
-                        </button>
-                        <p className="text-sm font-bold text-gray-900 dark:text-white">
-                          Record physical receipt
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-gray-500">
-                          Order {orderRef(receivingOrder)}
-                        </p>
-                      </div>
-                      <StatusBadge value={receivingOrder.status} />
-                    </div>
+                <p className="mb-3 text-xs text-gray-500">
+                  Scan each unit's QR code from the supplier package. Publish
+                  unlocks only after the supplier marks the order delivered.
+                </p>
 
-                    <div className="space-y-3">
-                      {receiptRows.map((row, index) => {
-                        const remaining =
-                          row.ordered_quantity - row.previously_delivered;
-                        const accepted = Math.max(
-                          0,
-                          row.received_quantity - row.damaged_quantity
-                        );
-                        return (
-                          <div
-                            key={row.supplier_product_id}
-                            className="rounded-xl border p-3 dark:border-gray-700"
-                          >
-                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="text-xs font-semibold text-gray-900 dark:text-white">
-                                  {row.product_name}
-                                </p>
-                                <p className="text-[10px] text-gray-500">
-                                  SKU: {row.sku || "—"}
-                                </p>
-                              </div>
-                              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                                Remaining: {remaining}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                              <label className="text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                                Received
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={remaining}
-                                  value={row.received_quantity}
-                                  onChange={(e) =>
-                                    changeReceiptRow(
-                                      index,
-                                      "received_quantity",
-                                      e.target.value
-                                    )
-                                  }
-                                  className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-sm text-gray-900 outline-none focus:border-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                                />
-                              </label>
-                              <label className="text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                                Damaged
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={row.received_quantity}
-                                  value={row.damaged_quantity}
-                                  onChange={(e) =>
-                                    changeReceiptRow(
-                                      index,
-                                      "damaged_quantity",
-                                      e.target.value
-                                    )
-                                  }
-                                  className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-sm text-gray-900 outline-none focus:border-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                                />
-                              </label>
-                              <div className="flex flex-col justify-center rounded-lg bg-emerald-50 p-2 dark:bg-emerald-900/20">
-                                <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                                  Accepted
-                                </span>
-                                <span className="text-base font-bold text-emerald-700 dark:text-emerald-300">
-                                  {accepted}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={actionLoading}
-                      onClick={submitReceipt}
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <CheckCircle2 size={15} />
-                      {actionLoading
-                        ? "Recording…"
-                        : "Confirm physical receipt"}
-                    </button>
-                  </div>
-                ) : receivingQueue.length === 0 ? (
+                {deliverableOrders.length === 0 ? (
                   <EmptyState
                     icon={Truck}
-                    title="No orders awaiting receiving"
-                    description="Shipped orders will appear here when they are ready for physical receipt."
+                    title="No orders awaiting delivery scan"
+                    description="Shipped orders awaiting QR confirmation will appear here."
                   />
                 ) : (
                   <div className="space-y-2">
-                    {receivingQueue.map((order, index) => (
-                      <div
-                        key={orderRef(order) ?? `recv-${index}`}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-3 dark:border-gray-800 dark:bg-gray-900"
-                      >
-                        <div>
-                          <p className="text-xs font-semibold text-gray-900 dark:text-white">
-                            {order.order_number ||
-                              order.supplier_order_id ||
-                              order.reference_number}
-                          </p>
-                          <p className="mt-0.5 text-[10px] text-gray-500">
-                            {dateText(order.created_at)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={actionLoading}
-                          onClick={() => startReceiving(order)}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    {deliverableOrders.map((order, index) => {
+                      const items = order.items || [];
+                      const totalUnits = items.reduce(
+                        (s, it) =>
+                          s +
+                          Number(it.shipped_quantity ?? it.quantity ?? 0),
+                        0
+                      );
+                      const deliveredUnits = items.reduce(
+                        (s, it) => s + Number(it.delivered_quantity || 0),
+                        0
+                      );
+                      return (
+                        <div
+                          key={orderRef(order) ?? `recv-${index}`}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-3 dark:border-gray-800 dark:bg-gray-900"
                         >
-                          Record receipt
-                        </button>
-                      </div>
-                    ))}
+                          <div>
+                            <p className="text-xs font-semibold text-gray-900 dark:text-white">
+                              {order.order_number ||
+                                order.supplier_order_id ||
+                                order.reference_number}
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-gray-500">
+                              {dateText(order.created_at)} ·{" "}
+                              <b>
+                                {deliveredUnits}/{totalUnits}
+                              </b>{" "}
+                              units confirmed
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => setScanOpen(true)}
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                          >
+                            Scan delivery QR
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -1464,7 +1429,8 @@ export default function SupplierApi() {
                         SKU: {item.sku || "—"} · Qty: {item.quantity}
                       </p>
                       <p className="text-gray-500">
-                        Delivered: {item.delivered_quantity || 0}
+                        Delivered: {item.delivered_quantity || 0} /{" "}
+                        {item.shipped_quantity ?? item.quantity}
                       </p>
                     </div>
                     <p className="font-semibold text-gray-900 dark:text-white">
@@ -1495,14 +1461,14 @@ export default function SupplierApi() {
                     Verify payment
                   </button>
                 )}
-                {canReceive(selectedOrder) && (
+                {canScanQR(selectedOrder) && (
                   <button
                     type="button"
                     disabled={actionLoading}
-                    onClick={() => startReceiving(selectedOrder)}
-                    className="w-full rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    onClick={() => setScanOpen(true)}
+                    className="w-full rounded-lg bg-amber-600 py-2.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
                   >
-                    Record physical receipt
+                    Scan delivery QR
                   </button>
                 )}
                 {canPublish(selectedOrder) && (
@@ -1520,6 +1486,14 @@ export default function SupplierApi() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* QR scanner */}
+      {scanOpen && (
+        <QRScannerModal
+          onClose={() => setScanOpen(false)}
+          onConfirmed={onQRConfirmed}
+        />
       )}
     </div>
   );
