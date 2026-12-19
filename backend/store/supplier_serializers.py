@@ -52,10 +52,10 @@ class SupplierProductSerializer(serializers.ModelSerializer):
 
 class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
     remaining_quantity = serializers.IntegerField(read_only=True)
+    publishable_quantity = serializers.IntegerField(read_only=True)
+    shipped_quantity = serializers.IntegerField(source="quantity", read_only=True)
     subtotal = serializers.DecimalField(
-        max_digits=14,
-        decimal_places=2,
-        read_only=True,
+        max_digits=14, decimal_places=2, read_only=True
     )
 
     class Meta:
@@ -70,12 +70,15 @@ class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
             "size",
             "unit_price",
             "quantity",
+            "shipped_quantity",
             "delivered_quantity",
             "remaining_quantity",
+            "published_quantity",
+            "publishable_quantity",
+            "published_at",
             "subtotal",
         ]
         read_only_fields = fields
-
 
 class SupplierPurchaseOrderSerializer(serializers.ModelSerializer):
     items = SupplierPurchaseOrderItemSerializer(many=True, read_only=True)

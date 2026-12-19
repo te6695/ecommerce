@@ -893,28 +893,18 @@ class SupplierPurchaseOrder(models.Model):
         return self.reference_number
 
 
-# ============================================================
-# SUPPLIER PURCHASE ORDER ITEMS
-# ============================================================
 class SupplierPurchaseOrderItem(models.Model):
     order = models.ForeignKey(
         SupplierPurchaseOrder,
         on_delete=models.CASCADE,
-        related_name="items"
+        related_name="items",
     )
-
     supplier_product = models.ForeignKey(
         SupplierProduct,
         on_delete=models.PROTECT,
-        related_name="order_items"
+        related_name="order_items",
     )
-
-    supplier_variant_id = models.CharField(
-        max_length=100,
-        blank=True,
-        default=""
-    )
-
+    supplier_variant_id = models.CharField(max_length=100, blank=True, default="")
     product_name = models.CharField(max_length=255)
     sku = models.CharField(max_length=100, blank=True, default="")
     color = models.CharField(max_length=100, blank=True, default="")
@@ -924,6 +914,10 @@ class SupplierPurchaseOrderItem(models.Model):
     quantity = models.PositiveIntegerField()
     delivered_quantity = models.PositiveIntegerField(default=0)
 
+    # NEW: how many units were actually published to the storefront
+    published_quantity = models.PositiveIntegerField(default=0)
+    published_at = models.DateTimeField(null=True, blank=True)
+
     @property
     def subtotal(self):
         return self.unit_price * self.quantity
@@ -932,6 +926,12 @@ class SupplierPurchaseOrderItem(models.Model):
     def remaining_quantity(self):
         return max(0, self.quantity - self.delivered_quantity)
 
+    @property
+    def publishable_quantity(self):
+        """Units that are delivered but not yet published."""
+        delivered = self.delivered_quantity or 0
+        published = self.published_quantity or 0
+        return max(0, delivered - published)
 # ============================================================
 # GOODS RECEIPT
 # Records actual products received from supplier

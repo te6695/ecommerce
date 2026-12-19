@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   ClipboardList,
   Package,
@@ -15,7 +14,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { Scanner } from "@yudiel/react-qr-scanner";
+import jsQR from "jsqr";
 import api from "../../api/axios";
 
 /* ── Types ──────────────────────────────────────────────────────────── */
@@ -43,6 +42,8 @@ type OrderItem = {
   quantity: number;
   shipped_quantity?: number;
   delivered_quantity?: number;
+  published_quantity?: number;
+  publishable_quantity?: number;
   unit_price?: number | string;
   line_total?: number | string;
   total?: number | string;
@@ -82,6 +83,8 @@ type SupplierProduct = {
   status?: string;
   is_published?: boolean;
 };
+
+type PublishSelection = { id: number; quantity: number };
 
 type MessagePayload = { type: "success" | "error" | "info"; text: string };
 type MessageState = MessagePayload | null;
@@ -129,15 +132,32 @@ const dateText = (value?: string) => {
 const getError = (error: any): string => {
   const data = error?.response?.data;
   if (typeof data === "string") return data.slice(0, 300);
-  if (data?.detail) return data.detail;
-  if (data?.error) return data.error;
+  if (data?.detail) return String(data.detail);
+  if (data?.error) return String(data.error);
+  if (data?.message) return String(data.message);
   if (data && typeof data === "object") {
-    return Object.entries(data)
+    const parts = Object.entries(data)
       .map(
         ([key, value]) =>
           `${key}: ${Array.isArray(value) ? value.join(", ") : String(value)}`
       )
-      .join(" | ");
+      .filter(Boolean);
+    if (parts.length) return parts.join(" | ");
+  }
+  if (error?.code === "ERR_NETWORK") {
+    return "Network error — cannot reach the server. Check your connection.";
+  }
+  if (error?.response?.status === 401) {
+    return "Session expired. Please sign in again.";
+  }
+  if (error?.response?.status === 403) {
+    return "You do not have permission to perform this action.";
+  }
+  if (error?.response?.status === 404) {
+    return "Not found — the order or QR token no longer exists.";
+  }
+  if (error?.response?.status >= 500) {
+    return "Server error. Please try again in a moment.";
   }
   return error?.message || "Something went wrong.";
 };
@@ -157,6 +177,26 @@ const unwrapList = (data: any): any[] => {
   return [];
 };
 
+const extractToken = (raw: string): string | null => {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+    const match = url.pathname.match(/\/buyer\/delivery\/([^/?#]+)/i);
+    if (match?.[1]) return decodeURIComponent(match[1]);
+  } catch {
+    /* not a URL — fall through */
+  }
+
+  const rel = value.match(/\/buyer\/delivery\/([^/?#]+)/i);
+  if (rel?.[1]) return decodeURIComponent(rel[1]);
+
+  if (/^[A-Za-z0-9._~-]{8,}$/.test(value)) return value;
+
+  return null;
+};
+
 const statusClass = (status?: string) => {
   const value = String(status || "").toLowerCase();
   if (["delivered", "approved", "paid", "succeeded", "confirmed"].includes(value))
@@ -168,6 +208,7 @@ const statusClass = (status?: string) => {
   return "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:ring-amber-800";
 };
 
+/* ── Presentational helpers ─────────────────────────────────────────── */
 function StatusBadge({ value }: { value?: string }) {
   return (
     <span
@@ -244,40 +285,206 @@ function QRScannerModal({
   onClose: () => void;
   onConfirmed: () => void;
 }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const busyRef = useRef(false);
+  const previewRef = useRef<any>(null);
+  const lastScannedRef = useRef<{ value: string; at: number } | null>(null);
+
   const [token, setToken] = useState<string | null>(null);
   const [preview, setPreview] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(true);
+  const [cameraReady, setCameraReady] = useState(false);
 
-  const handleScan = async (detectedCodes: any[]) => {
-    const raw = detectedCodes?.[0]?.rawValue;
-    if (!raw || busy || preview) return;
-    setToken(raw);
+  useEffect(() => {
+    previewRef.current = preview;
+  }, [preview]);
+
+  const handleToken = useCallback(async (raw: string) => {
+    if (busyRef.current || previewRef.current) return;
+
+    const now = Date.now();
+    if (
+      lastScannedRef.current &&
+      lastScannedRef.current.value === raw &&
+      now - lastScannedRef.current.at < 2000
+    ) {
+      return;
+    }
+    lastScannedRef.current = { value: raw, at: now };
+
+    const tokenValue = extractToken(raw);
+    if (!tokenValue) {
+      setError(
+        "This QR code is not a valid delivery label. Point the camera at the label printed on the product packaging."
+      );
+      return;
+    }
+
+    busyRef.current = true;
+    setToken(tokenValue);
     setBusy(true);
     setError(null);
+
     try {
-      const resp = await api.post(ENDPOINTS.qrPreview, { token: raw });
-      setPreview(resp.data);
+      const resp = await api.post(ENDPOINTS.qrPreview, { token: tokenValue });
+      const data = resp.data;
+
+      if (!data || typeof data !== "object") {
+        throw new Error("The server returned an empty preview for this QR code.");
+      }
+      if (!data.product_name) {
+        throw new Error(
+          data.detail ||
+            data.error ||
+            "The server did not recognise this QR code as a product delivery label."
+        );
+      }
+
+      setPreview(data);
+      previewRef.current = data;
     } catch (err: any) {
-      setError(getError(err));
+      const message = getError(err);
+      setError(`Could not verify this QR code: ${message}`);
       setToken(null);
+      busyRef.current = false;
     } finally {
       setBusy(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setError(
+            "This browser does not support camera access. Try Chrome, Firefox, or Safari on a device with a camera."
+          );
+          setStarting(false);
+          return;
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        streamRef.current = stream;
+
+        const video = videoRef.current;
+        if (!video) return;
+
+        video.srcObject = stream;
+        video.setAttribute("playsinline", "true");
+        await video.play();
+
+        setStarting(false);
+        setCameraReady(true);
+
+        const tick = () => {
+          const vid = videoRef.current;
+          if (!vid) return;
+
+          if (
+            vid.readyState >= 2 &&
+            vid.videoWidth > 0 &&
+            vid.videoHeight > 0 &&
+            !busyRef.current &&
+            !previewRef.current
+          ) {
+            const canvas = canvasRef.current;
+            if (canvas) {
+              const w = vid.videoWidth;
+              const h = vid.videoHeight;
+              canvas.width = w;
+              canvas.height = h;
+
+              const ctx = canvas.getContext("2d", { willReadFrequently: true });
+              if (ctx) {
+                ctx.drawImage(vid, 0, 0, w, h);
+                const imageData = ctx.getImageData(0, 0, w, h);
+                const result = jsQR(imageData.data, w, h, {
+                  inversionAttempts: "attemptBoth",
+                });
+                if (result?.data) {
+                  void handleToken(result.data);
+                }
+              }
+            }
+          }
+
+          rafRef.current = requestAnimationFrame(tick);
+        };
+
+        rafRef.current = requestAnimationFrame(tick);
+      } catch (err: any) {
+        console.error("camera error:", err);
+        const name = err?.name;
+        if (name === "NotAllowedError" || name === "SecurityError") {
+          setError(
+            "Camera permission denied. Allow camera access for this site in your browser settings, then reopen the scanner."
+          );
+        } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+          setError("No camera found on this device.");
+        } else if (name === "NotReadableError") {
+          setError(
+            "The camera is in use by another app. Close other camera apps and try again."
+          );
+        } else {
+          setError(
+            `Could not start the camera: ${err?.message || "unknown error"}`
+          );
+        }
+        setStarting(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, [handleToken]);
 
   const confirm = async () => {
-    if (!token) return;
+    if (!token) {
+      setError("No QR token to confirm. Scan the label again.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await api.post(ENDPOINTS.qrConfirm, { token });
       onConfirmed();
     } catch (err: any) {
-      setError(getError(err));
+      const message = getError(err);
+      setError(`Delivery confirmation failed: ${message}`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const reset = () => {
+    setPreview(null);
+    previewRef.current = null;
+    setToken(null);
+    setError(null);
+    busyRef.current = false;
+    lastScannedRef.current = null;
   };
 
   return (
@@ -291,7 +498,7 @@ function QRScannerModal({
       >
         <div className="flex items-center justify-between border-b p-3 dark:border-gray-800">
           <p className="font-bold text-gray-900 dark:text-white">
-            Scan delivery QR
+            Scan product delivery QR
           </p>
           <button
             type="button"
@@ -306,22 +513,52 @@ function QRScannerModal({
         <div className="p-3">
           {!preview && (
             <>
-              <Scanner
-                onScan={handleScan}
-                onError={(err) => setError(String(err))}
-                constraints={{ facingMode: "environment" }}
-              />
-              <p className="mt-2 text-xs text-gray-500">
-                Point the camera at the QR code on the supplier's package.
-                Each unit has its own QR — scan one per unit.
-              </p>
+              <div className="relative overflow-hidden rounded-lg bg-black">
+                <video
+                  ref={videoRef}
+                  className="w-full"
+                  muted
+                  playsInline
+                  style={{ maxHeight: 360 }}
+                />
+                <canvas ref={canvasRef} style={{ display: "none" }} />
+                <div className="pointer-events-none absolute inset-6 border-2 border-amber-400/70" />
+              </div>
+
+              {starting && (
+                <p className="mt-2 text-xs text-gray-500">Starting camera…</p>
+              )}
+              {!starting && cameraReady && !error && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Hold the QR code inside the frame. It decodes as soon as the
+                  code is clear.
+                </p>
+              )}
             </>
           )}
 
           {error && (
-            <p className="mt-2 rounded bg-red-50 p-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-300">
+            <p
+              role="alert"
+              className="mt-2 rounded bg-red-50 p-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-300"
+            >
               {error}
             </p>
+          )}
+
+          {!preview && error && cameraReady && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                busyRef.current = false;
+                lastScannedRef.current = null;
+              }}
+              className="mt-2 w-full rounded-lg border py-2 text-xs font-semibold text-gray-700 dark:border-gray-700 dark:text-gray-200"
+            >
+              Try scanning again
+            </button>
           )}
 
           {preview && (
@@ -333,17 +570,20 @@ function QRScannerModal({
                 <p className="mt-0.5 text-gray-500">
                   SKU: {preview.sku || "—"}
                 </p>
-                <p className="text-gray-500">
-                  Color: {preview.color || "—"}
-                </p>
+                <p className="text-gray-500">Color: {preview.color || "—"}</p>
                 <p className="mt-2">
-                  Unit <b>{preview.unit_number}</b> of{" "}
-                  <b>{preview.shipped_quantity}</b>
+                  This QR confirms the{" "}
+                  <b>
+                    full {preview.shipped_quantity ?? preview.quantity} units
+                  </b>{" "}
+                  shipped for this product.
                 </p>
-                <p className="text-gray-500">
-                  Delivered so far: {preview.delivered_quantity} /{" "}
-                  {preview.shipped_quantity}
-                </p>
+                {preview.delivered_quantity > 0 && (
+                  <p className="text-gray-500">
+                    Already confirmed: {preview.delivered_quantity} /{" "}
+                    {preview.shipped_quantity ?? preview.quantity}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -351,19 +591,15 @@ function QRScannerModal({
                 onClick={confirm}
                 className="w-full rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
               >
-                {busy ? "Confirming…" : "Confirm receipt of this unit"}
+                {busy ? "Confirming…" : "Confirm delivery of this product"}
               </button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  setPreview(null);
-                  setToken(null);
-                  setError(null);
-                }}
+                onClick={reset}
                 className="w-full rounded-lg border py-2 text-xs font-semibold text-gray-700 dark:border-gray-700 dark:text-gray-200"
               >
-                Scan another
+                Scan another product QR
               </button>
             </div>
           )}
@@ -373,6 +609,7 @@ function QRScannerModal({
   );
 }
 
+/* ── Predicates ─────────────────────────────────────────────────────── */
 const totalItemsCount = (order: SupplierOrder) =>
   (order.items || []).reduce(
     (sum, it) => sum + Number(it.quantity || 0),
@@ -392,28 +629,42 @@ const canVerifyPayment = (order: SupplierOrder) => {
   );
 };
 
+const isProductLineDelivered = (item: OrderItem) => {
+  const shipped = Number(item.shipped_quantity ?? item.quantity ?? 0);
+  const delivered = Number(item.delivered_quantity || 0);
+  return shipped > 0 && delivered >= shipped;
+};
+
+/** Units that are delivered but not yet published for this line. */
+const remainingPublishable = (item: OrderItem) => {
+  const delivered = Number(item.delivered_quantity ?? 0);
+  const published = Number(item.published_quantity ?? 0);
+  return Math.max(0, delivered - published);
+};
+
+const allProductLinesDelivered = (order: SupplierOrder) => {
+  const items = order.items || [];
+  if (!items.length) return false;
+  return items.every(isProductLineDelivered);
+};
+
 const canScanQR = (order: SupplierOrder) => {
   const status = String(order.status || "").toLowerCase();
   if (!["shipped", "partially_delivered"].includes(status)) return false;
   const items = order.items || [];
   if (!items.length) return false;
-  return items.some(
-    (it) =>
-      Number(it.delivered_quantity || 0) <
-      Number(it.shipped_quantity ?? it.quantity ?? 0)
-  );
+  return items.some((it) => !isProductLineDelivered(it));
 };
 
+/** Can publish only when delivered, all lines delivered, and at least one
+ *  delivered line still has unpublished units. */
 const canPublish = (order: SupplierOrder) => {
   const status = String(order.status || "").toLowerCase();
   if (status !== "delivered") return false;
   const items = order.items || [];
   if (!items.length) return false;
-  return items.every(
-    (it) =>
-      Number(it.delivered_quantity || 0) >=
-      Number(it.shipped_quantity ?? it.quantity ?? 0)
-  );
+  if (!items.every(isProductLineDelivered)) return false;
+  return items.some((it) => remainingPublishable(it) > 0);
 };
 
 /* ── Main component ─────────────────────────────────────────────────── */
@@ -429,6 +680,11 @@ export default function SupplierApi() {
   const [selectedOrder, setSelectedOrder] = useState<SupplierOrder | null>(
     null
   );
+
+  /* Per-line publish selection: {id: local order-item id, quantity} */
+  const [selectedToPublish, setSelectedToPublish] = useState<
+    PublishSelection[]
+  >([]);
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -637,7 +893,7 @@ export default function SupplierApi() {
       if (!ref) {
         showMessage(
           "error",
-          "Supplier did not return order_number. Cannot start payment."
+          "Supplier did not return an order_number. Cannot start payment."
         );
         return;
       }
@@ -647,7 +903,7 @@ export default function SupplierApi() {
       if (!checkoutUrl) {
         showMessage(
           "error",
-          "Order created, but supplier did not return a Chapa checkout URL."
+          "Order created, but the supplier did not return a Chapa checkout URL. Open the order and try 'Pay with Chapa'."
         );
         return;
       }
@@ -673,7 +929,10 @@ export default function SupplierApi() {
       const resp = await api.post(ENDPOINTS.payInitialize(ref));
       const checkoutUrl = resp.data?.checkout_url;
       if (!checkoutUrl) {
-        showMessage("error", "Supplier did not return a checkout URL.");
+        showMessage(
+          "error",
+          "The supplier did not return a checkout URL. Try again or contact support."
+        );
         return;
       }
       window.location.href = checkoutUrl;
@@ -725,7 +984,20 @@ export default function SupplierApi() {
     setActionLoading(true);
     try {
       const response = await api.get(ENDPOINTS.orderDetail(ref));
-      setSelectedOrder(response.data as SupplierOrder);
+      const detail = response.data as SupplierOrder;
+      setSelectedOrder(detail);
+
+      /* Preselect every line that still has unpublished delivered units. */
+      const eligible: PublishSelection[] = (detail.items || [])
+        .filter(isProductLineDelivered)
+        .map((it) => {
+          if (it.id == null) return null;
+          const remaining = remainingPublishable(it);
+          if (remaining <= 0) return null;
+          return { id: Number(it.id), quantity: remaining };
+        })
+        .filter((x): x is PublishSelection => x !== null);
+      setSelectedToPublish(eligible);
     } catch (error) {
       showMessage("error", getError(error));
     } finally {
@@ -748,6 +1020,7 @@ export default function SupplierApi() {
       await api.delete(ENDPOINTS.deleteOrder(ref));
       setOrders((prev) => prev.filter((o) => orderRef(o) !== ref));
       setSelectedOrder(null);
+      setSelectedToPublish([]);
       showMessage("success", "Order cancelled on supplier.");
     } catch (error) {
       showMessage("error", getError(error));
@@ -759,29 +1032,61 @@ export default function SupplierApi() {
   /* ── QR delivery confirm ────────────────────────────────────────── */
   const onQRConfirmed = async () => {
     setScanOpen(false);
-    await loadOrders();
-    showMessage("success", "Unit delivery confirmed at supplier.");
+    try {
+      await loadOrders();
+      showMessage(
+        "success",
+        "Product delivery confirmed at supplier. Order may now be delivered."
+      );
+    } catch (error) {
+      showMessage(
+        "error",
+        `Delivery was confirmed, but refreshing orders failed: ${getError(
+          error
+        )}`
+      );
+    }
   };
 
   /* ── Publish ────────────────────────────────────────────────────── */
-  const publishOrder = async (order: SupplierOrder) => {
+  const publishOrder = async (
+    order: SupplierOrder,
+    selection?: PublishSelection[]
+  ) => {
     const ref = orderRef(order);
-    if (!ref) return;
-    if (
-      !window.confirm(
-        "Publish the delivered products from this order to your storefront?"
-      )
-    )
+    if (!ref) {
+      showMessage("error", "Supplier order_number missing.");
       return;
+    }
+    if (selection && selection.length === 0) {
+      showMessage("error", "Select at least one product line to publish.");
+      return;
+    }
+    const totalUnits = selection
+      ? selection.reduce((s, x) => s + x.quantity, 0)
+      : null;
+    const msg = selection
+      ? `Publish ${selection.length} line(s), ${totalUnits} unit(s), to your storefront?`
+      : "Publish all remaining paid & delivered products from this order?";
+    if (!window.confirm(msg)) return;
+
     setActionLoading(true);
     setMessage(null);
     try {
-      const resp = await api.post(ENDPOINTS.publish(ref));
+      const resp = await api.post(ENDPOINTS.publish(ref), {
+        ...(selection ? { items: selection } : {}),
+      });
       const result = resp.data || {};
       setSelectedOrder(null);
+      setSelectedToPublish([]);
+      const publishedUnits = (result.published || []).reduce(
+        (s: number, p: any) => s + Number(p.published_quantity || 0),
+        0
+      );
       showMessage(
         "success",
-        `Published ${result.published?.length || 0} product(s)` +
+        `Published ${result.published?.length || 0} product(s) ` +
+          `(${publishedUnits} units)` +
           (result.skipped?.length
             ? `, skipped ${result.skipped.length}.`
             : ".")
@@ -867,6 +1172,7 @@ export default function SupplierApi() {
               onClick={() => {
                 setTab(item.id);
                 setSelectedOrder(null);
+                setSelectedToPublish([]);
               }}
               className={`relative flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition ${
                 active
@@ -1174,6 +1480,11 @@ export default function SupplierApi() {
                     {orders.map((order, index) => {
                       const paymentStatus = order.payment_status ?? "—";
                       const itemUnits = totalItemsCount(order);
+                      const items = order.items || [];
+                      const confirmedLines = items.filter(
+                        isProductLineDelivered
+                      ).length;
+                      const canPublishNow = canPublish(order);
 
                       return (
                         <article
@@ -1224,10 +1535,11 @@ export default function SupplierApi() {
                             </div>
                             <div>
                               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                                Items
+                                Products
                               </p>
                               <p className="mt-0.5 font-semibold text-gray-900 dark:text-white">
-                                {itemUnits}
+                                {confirmedLines}/{items.length || 0} confirmed
+                                ({itemUnits} units)
                               </p>
                             </div>
                           </div>
@@ -1271,21 +1583,32 @@ export default function SupplierApi() {
                                 onClick={() => setScanOpen(true)}
                                 className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
                               >
-                                Scan delivery QR
+                                Scan product QR
                               </button>
                             )}
 
-                            {canPublish(order) && (
+                            {canPublishNow && (
                               <button
                                 type="button"
                                 disabled={actionLoading}
-                                onClick={() => publishOrder(order)}
+                                onClick={() => openOrder(order)}
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-purple-700 disabled:opacity-50"
                               >
                                 <Upload size={12} />
-                                Publish to store
+                                Choose products to publish
                               </button>
                             )}
+
+                            {!canPublishNow &&
+                              String(order.status || "").toLowerCase() ===
+                                "delivered" &&
+                              items.length > 0 &&
+                              items.every(isProductLineDelivered) && (
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
+                                  <CheckCircle2 size={12} />
+                                  All delivered units published
+                                </span>
+                              )}
 
                             <button
                               type="button"
@@ -1308,30 +1631,24 @@ export default function SupplierApi() {
             {tab === "receiving" && (
               <section className="w-full">
                 <p className="mb-3 text-xs text-gray-500">
-                  Scan each unit's QR code from the supplier package. Publish
-                  unlocks only after the supplier marks the order delivered.
+                  Each product line in a shipment has one QR code. Scan it to
+                  confirm receipt of the full shipped quantity of that product.
+                  The order becomes delivered once every product is confirmed.
                 </p>
 
                 {deliverableOrders.length === 0 ? (
                   <EmptyState
                     icon={Truck}
-                    title="No orders awaiting delivery scan"
+                    title="No orders awaiting product QR scan"
                     description="Shipped orders awaiting QR confirmation will appear here."
                   />
                 ) : (
                   <div className="space-y-2">
                     {deliverableOrders.map((order, index) => {
                       const items = order.items || [];
-                      const totalUnits = items.reduce(
-                        (s, it) =>
-                          s +
-                          Number(it.shipped_quantity ?? it.quantity ?? 0),
-                        0
-                      );
-                      const deliveredUnits = items.reduce(
-                        (s, it) => s + Number(it.delivered_quantity || 0),
-                        0
-                      );
+                      const confirmed = items.filter(
+                        isProductLineDelivered
+                      ).length;
                       return (
                         <div
                           key={orderRef(order) ?? `recv-${index}`}
@@ -1346,9 +1663,9 @@ export default function SupplierApi() {
                             <p className="mt-0.5 text-[10px] text-gray-500">
                               {dateText(order.created_at)} ·{" "}
                               <b>
-                                {deliveredUnits}/{totalUnits}
+                                {confirmed}/{items.length}
                               </b>{" "}
-                              units confirmed
+                              products confirmed
                             </p>
                           </div>
                           <button
@@ -1357,7 +1674,7 @@ export default function SupplierApi() {
                             onClick={() => setScanOpen(true)}
                             className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
                           >
-                            Scan delivery QR
+                            Scan product QR
                           </button>
                         </div>
                       );
@@ -1374,7 +1691,10 @@ export default function SupplierApi() {
       {selectedOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3"
-          onClick={() => setSelectedOrder(null)}
+          onClick={() => {
+            setSelectedOrder(null);
+            setSelectedToPublish([]);
+          }}
         >
           <div
             className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-xl dark:bg-gray-900"
@@ -1393,7 +1713,10 @@ export default function SupplierApi() {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedOrder(null)}
+                onClick={() => {
+                  setSelectedOrder(null);
+                  setSelectedToPublish([]);
+                }}
                 className="rounded p-1 transition hover:bg-gray-100 dark:hover:bg-gray-800"
                 aria-label="Close"
               >
@@ -1416,28 +1739,135 @@ export default function SupplierApi() {
                 {(Array.isArray(selectedOrder.items)
                   ? selectedOrder.items
                   : []
-                ).map((item, index) => (
-                  <div
-                    key={item.id || `item-${index}`}
-                    className="flex items-center justify-between gap-3 rounded-lg border p-3 text-xs dark:border-gray-700"
-                  >
-                    <div>
+                ).map((item, index) => {
+                  const lineId =
+                    item.id != null ? Number(item.id) : undefined;
+                  const delivered = isProductLineDelivered(item);
+                  const deliveredQty = Number(item.delivered_quantity ?? 0);
+                  const alreadyPublished = Number(
+                    item.published_quantity ?? 0
+                  );
+                  const remaining = remainingPublishable(item);
+                  const publishable =
+                    canPublish(selectedOrder) &&
+                    delivered &&
+                    remaining > 0 &&
+                    lineId != null;
+                  const selection =
+                    lineId != null
+                      ? selectedToPublish.find((s) => s.id === lineId)
+                      : undefined;
+                  const checked = Boolean(selection);
+
+                  return (
+                    <div
+                      key={item.id || `item-${index}`}
+                      className={`flex items-start justify-between gap-3 rounded-lg border p-3 text-xs dark:border-gray-700 ${
+                        publishable && checked
+                          ? "border-purple-300 bg-purple-50/40 dark:border-purple-800 dark:bg-purple-900/10"
+                          : ""
+                      }`}
+                    >
+                      <div className="flex flex-1 items-start gap-2.5">
+                        {publishable && lineId != null && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedToPublish((prev) =>
+                                e.target.checked
+                                  ? [
+                                      ...prev,
+                                      { id: lineId, quantity: remaining },
+                                    ]
+                                  : prev.filter((s) => s.id !== lineId)
+                              );
+                            }}
+                            className="mt-0.5 h-3.5 w-3.5 accent-purple-600"
+                            aria-label={`Publish ${item.product_name}`}
+                          />
+                        )}
+                        <div className="flex-1">
+                          <p className="font-semibold text-gray-900 dark:text-white">
+                            {item.product_name}
+                          </p>
+                          <p className="mt-0.5 text-gray-500">
+                            SKU: {item.sku || "—"} · Ordered: {item.quantity}
+                          </p>
+                          <p className="text-gray-500">
+                            Delivered:{" "}
+                            {delivered ? (
+                              <span className="font-semibold text-emerald-600">
+                                {deliveredQty} /{" "}
+                                {item.shipped_quantity ?? item.quantity}{" "}
+                                (confirmed)
+                              </span>
+                            ) : (
+                              <>
+                                {deliveredQty} /{" "}
+                                {item.shipped_quantity ?? item.quantity}
+                              </>
+                            )}
+                          </p>
+                          {alreadyPublished > 0 && (
+                            <p className="text-[10px] text-purple-600 dark:text-purple-400">
+                              Already published: {alreadyPublished} unit(s)
+                            </p>
+                          )}
+                          {canPublish(selectedOrder) &&
+                            delivered &&
+                            remaining === 0 && (
+                              <p className="mt-1 text-[10px] text-emerald-600">
+                                Fully published ({alreadyPublished}/
+                                {deliveredQty}).
+                              </p>
+                            )}
+                          {canPublish(selectedOrder) && !delivered && (
+                            <p className="mt-1 text-[10px] text-amber-600">
+                              Not fully delivered — cannot be published.
+                            </p>
+                          )}
+                          {publishable && checked && lineId != null && (
+                            <div className="mt-2 flex items-center gap-2">
+                              <span className="text-[10px] uppercase tracking-wider text-gray-500">
+                                Publish qty
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={remaining}
+                                value={selection?.quantity ?? remaining}
+                                onChange={(e) => {
+                                  const v = Math.max(
+                                    1,
+                                    Math.min(
+                                      remaining,
+                                      Number(e.target.value) || 1
+                                    )
+                                  );
+                                  setSelectedToPublish((prev) =>
+                                    prev.map((s) =>
+                                      s.id === lineId
+                                        ? { ...s, quantity: v }
+                                        : s
+                                    )
+                                  );
+                                }}
+                                className="w-16 rounded border px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                              />
+                              <span className="text-[10px] text-gray-500">
+                                of {remaining} unpublished
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                       <p className="font-semibold text-gray-900 dark:text-white">
-                        {item.product_name}
-                      </p>
-                      <p className="mt-0.5 text-gray-500">
-                        SKU: {item.sku || "—"} · Qty: {item.quantity}
-                      </p>
-                      <p className="text-gray-500">
-                        Delivered: {item.delivered_quantity || 0} /{" "}
-                        {item.shipped_quantity ?? item.quantity}
+                        {money(item.line_total || item.total)}
                       </p>
                     </div>
-                    <p className="font-semibold text-gray-900 dark:text-white">
-                      {money(item.line_total || item.total)}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="flex flex-col gap-2">
@@ -1468,18 +1898,27 @@ export default function SupplierApi() {
                     onClick={() => setScanOpen(true)}
                     className="w-full rounded-lg bg-amber-600 py-2.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
                   >
-                    Scan delivery QR
+                    Scan product QR
                   </button>
                 )}
                 {canPublish(selectedOrder) && (
                   <button
                     type="button"
-                    disabled={actionLoading}
-                    onClick={() => publishOrder(selectedOrder)}
+                    disabled={
+                      actionLoading || selectedToPublish.length === 0
+                    }
+                    onClick={() =>
+                      publishOrder(selectedOrder, selectedToPublish)
+                    }
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-purple-600 py-2.5 text-xs font-semibold text-white transition hover:bg-purple-700 disabled:opacity-50"
                   >
                     <Upload size={13} />
-                    Publish to store
+                    {selectedToPublish.length > 0
+                      ? `Publish selected (${selectedToPublish.reduce(
+                          (s, x) => s + x.quantity,
+                          0
+                        )} units)`
+                      : "Nothing left to publish"}
                   </button>
                 )}
               </div>

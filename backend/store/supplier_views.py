@@ -112,10 +112,17 @@ def _item_supplier_product_id(item):
     return str(val) if val is not None else None
 
 
-def _ensure_local_product(connection, sp):
+def _ensure_local_product(connection, sp, initial_stock=None):
     """
     Ensure a buyer-side Product + ProductImage + Inventory exists and is
-    active for the given SupplierProduct. Downloads supplier image if needed.
+    active for the given SupplierProduct.
+
+    `initial_stock`:
+      - When None (catalog/sync paths), seed with supplier_stock only if
+        the local records don't exist yet.
+      - When an int (publish path), SET stock on the local Inventory and
+        primary ProductImage to that value. This is how we avoid writing
+        the supplier's remaining warehouse stock (e.g. 36) into the store.
     """
     created = False
 
@@ -154,6 +161,12 @@ def _ensure_local_product(connection, sp):
         sp.local_product = local_product
         created = True
 
+    stock_for_new = (
+        int(initial_stock)
+        if initial_stock is not None
+        else (sp.supplier_stock or 0)
+    )
+
     if not local_product.images.exists():
         if sp.image_url:
             try:
@@ -169,7 +182,7 @@ def _ensure_local_product(connection, sp):
                     product=local_product,
                     color=sp.variant_name or "",
                     sku=sp.supplier_sku or "",
-                    stock=sp.supplier_stock or 0,
+                    stock=stock_for_new,
                     is_primary=True,
                 )
                 pi.image.save(filename, ContentFile(content), save=True)
@@ -179,7 +192,7 @@ def _ensure_local_product(connection, sp):
                         product=local_product,
                         color=sp.variant_name or "",
                         sku=sp.supplier_sku or "",
-                        stock=sp.supplier_stock or 0,
+                        stock=stock_for_new,
                         is_primary=True,
                     )
         else:
@@ -187,15 +200,27 @@ def _ensure_local_product(connection, sp):
                 product=local_product,
                 color=sp.variant_name or "",
                 sku=sp.supplier_sku or "",
-                stock=sp.supplier_stock or 0,
+                stock=stock_for_new,
                 is_primary=True,
             )
         created = True
 
-    Inventory.objects.get_or_create(
+    inv, inv_created = Inventory.objects.get_or_create(
         product=local_product,
-        defaults={"stock": sp.supplier_stock or 0},
+        defaults={"stock": stock_for_new},
     )
+
+    if initial_stock is not None:
+        # Publish path: the local stock must equal what we actually received
+        # on the order line — never the supplier's remaining warehouse stock.
+        inv.stock = int(initial_stock)
+        inv.save(update_fields=["stock", "updated_at"])
+        # Keep the primary variant in sync so storefronts that read
+        # ProductImage.stock show the same number.
+        primary = local_product.images.filter(is_primary=True).first()
+        if primary:
+            primary.stock = int(initial_stock)
+            primary.save(update_fields=["stock"])
 
     if not local_product.is_active:
         local_product.is_active = True
@@ -204,7 +229,6 @@ def _ensure_local_product(connection, sp):
     sp.save(update_fields=["local_product"])
 
     return local_product, created
-
 
 # ── Connection ────────────────────────────────────────────────────────
 class SupplierConnectionView(APIView):
@@ -550,18 +574,55 @@ class SupplierOrderListView(APIView):
                         },
                     )
 
-                    if not order.items.exists():
-                        items = _extract_supplier_items(remote)
-                        for item in items:
-                            ext_id = _item_supplier_product_id(item)
-                            sp = (
-                                SupplierProduct.objects.filter(
-                                    connection=connection,
-                                    supplier_product_id=ext_id,
-                                ).first()
-                                if ext_id
-                                else None
+                    items = _extract_supplier_items(remote)
+                    for item in items:
+                        ext_id = _item_supplier_product_id(item)
+                        sp = (
+                            SupplierProduct.objects.filter(
+                                connection=connection,
+                                supplier_product_id=ext_id,
+                            ).first()
+                            if ext_id
+                            else None
+                        )
+                        variant_id = str(item.get("variant_id") or "")
+
+                        # Match existing line by (order, supplier product, variant)
+                        existing = None
+                        if sp:
+                            existing = SupplierPurchaseOrderItem.objects.filter(
+                                order=order,
+                                supplier_product=sp,
+                                supplier_variant_id=variant_id,
+                            ).first()
+                        else:
+                            existing = SupplierPurchaseOrderItem.objects.filter(
+                                order=order,
+                                supplier_product__isnull=True,
+                                supplier_variant_id=variant_id,
+                            ).first()
+
+                        if existing:
+                            existing.product_name = str(
+                                item.get("product_name")
+                                or existing.product_name
                             )
+                            existing.sku = str(
+                                item.get("sku") or existing.sku
+                            )
+                            existing.unit_price = _safe_decimal(
+                                item.get("unit_price")
+                                or existing.unit_price
+                            )
+                            existing.quantity = _safe_int(
+                                item.get("quantity"), existing.quantity
+                            )
+                            existing.delivered_quantity = _safe_int(
+                                item.get("delivered_quantity"),
+                                existing.delivered_quantity,
+                            )
+                            existing.save()
+                        else:
                             SupplierPurchaseOrderItem.objects.create(
                                 order=order,
                                 supplier_product=sp,
@@ -573,9 +634,7 @@ class SupplierOrderListView(APIView):
                                     item.get("sku")
                                     or (sp.supplier_sku if sp else "")
                                 ),
-                                supplier_variant_id=str(
-                                    item.get("variant_id") or ""
-                                ),
+                                supplier_variant_id=variant_id,
                                 unit_price=_safe_decimal(
                                     item.get("unit_price")
                                     or (sp.wholesale_price if sp else 0)
@@ -596,32 +655,19 @@ class SupplierOrderListView(APIView):
 
         return Response(supplier_orders)
 
-
 class SupplierOrderDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, order_id):
-        supplier_ref = str(order_id)
         order = SupplierPurchaseOrder.objects.filter(
             supplier_order_id=str(order_id)
         ).first()
-        if order and order.supplier_order_id:
-            supplier_ref = order.supplier_order_id
-
-        try:
-            remote = _unwrap_order(
-                supplier_client().order_detail(supplier_ref)
-            )
-        except SupplierAPIError as exc:
-            if order:
-                return Response(SupplierPurchaseOrderSerializer(order).data)
+        if not order:
             return Response(
-                {"detail": f"Purchase order '{supplier_ref}' not found."},
+                {"detail": f"Purchase order '{order_id}' not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-
-        return Response(remote)
-
+        return Response(SupplierPurchaseOrderSerializer(order).data)
 
 # ── Goods receipt (manual alternative to QR) ──────────────────────────
 class SupplierGoodsReceiptView(APIView):
@@ -852,12 +898,39 @@ class SupplierDeliveryQRConfirmView(APIView):
             return response_error(exc)
 
 
-# ── Publish to storefront (auto-create products) ──────────────────────
+def _remote_items_by_product(remote):
+    """Map supplier_product_id -> remote item dict, for delivery/status lookup."""
+    mapping = {}
+    for item in _extract_supplier_items(remote):
+        sp_id = _item_supplier_product_id(item)
+        if sp_id:
+            mapping[str(sp_id)] = item
+    return mapping
+
+
+def _is_remote_line_delivered(remote_item):
+    """A line is publishable only if it was shipped and fully delivered."""
+    shipped = _safe_int(
+        remote_item.get("shipped_quantity") or remote_item.get("quantity"), 0
+    )
+    delivered = _safe_int(remote_item.get("delivered_quantity"), 0)
+    return shipped > 0 and delivered >= shipped
+
+
 class SupplierOrderPublishView(APIView):
     permission_classes = [IsAuthenticated]
 
     @transaction.atomic
     def post(self, request, order_id):
+        order = SupplierPurchaseOrder.objects.filter(
+            supplier_order_id=str(order_id)
+        ).first()
+        if not order:
+            return Response(
+                {"detail": "Order not found locally."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         try:
             remote = _unwrap_order(
                 supplier_client().order_detail(str(order_id))
@@ -871,8 +944,7 @@ class SupplierOrderPublishView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        status_value = str(remote.get("status", "")).lower()
-        if status_value != "delivered":
+        if str(remote.get("status", "")).lower() != "delivered":
             return Response(
                 {
                     "detail": (
@@ -884,62 +956,161 @@ class SupplierOrderPublishView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        connection = SupplierConnection.objects.filter(is_active=True).first()
-        if not connection:
-            return Response(
-                {"detail": "Supplier connection is not configured."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        # ── Parse buyer selection ──────────────────────────────────────
+        # Body: {"items": [{"id": 12, "quantity": 8}, ...]}
+        # or legacy: {"items": [12, 13]}  (publish full delivered qty)
+        # or omitted -> publish every publishable line.
+        raw = request.data.get("items")
+        selection = None
+        if raw is not None:
+            if not isinstance(raw, list):
+                return Response(
+                    {"detail": "'items' must be a list."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            selection = {}
+            for entry in raw:
+                if isinstance(entry, dict):
+                    item_id = entry.get("id")
+                    qty = entry.get("quantity")
+                else:
+                    item_id = entry
+                    qty = None
+                if item_id is None:
+                    return Response(
+                        {"detail": "Each selection entry needs an 'id'."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                try:
+                    item_id = int(item_id)
+                    qty = int(qty) if qty is not None else None
+                except (TypeError, ValueError):
+                    return Response(
+                        {"detail": "Invalid item id or quantity."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                selection[item_id] = qty
 
+        connection = order.connection
         published = []
         skipped = []
 
-        for item in _extract_supplier_items(remote):
-            sp_id = _item_supplier_product_id(item)
-            if not sp_id:
-                skipped.append({"reason": "Missing supplier_product_id"})
+        for order_item in order.items.select_for_update().all():
+            # 1. Buyer selection gate
+            requested_qty = None
+            if selection is not None:
+                if order_item.id not in selection:
+                    skipped.append({
+                        "order_item_id": order_item.id,
+                        "product_name": order_item.product_name,
+                        "reason": "Not selected by buyer.",
+                    })
+                    continue
+                requested_qty = selection[order_item.id]
+
+            sp = order_item.supplier_product
+            if not sp:
+                skipped.append({
+                    "order_item_id": order_item.id,
+                    "product_name": order_item.product_name,
+                    "reason": "No linked supplier product record.",
+                })
                 continue
 
-            sp = SupplierProduct.objects.filter(
-                connection=connection,
-                supplier_product_id=sp_id,
-            ).first()
+            # 2. Must be paid & fully delivered on the supplier
+            ordered = int(order_item.quantity or 0)
+            delivered = int(order_item.delivered_quantity or 0)
 
-            if not sp:
-                sp = SupplierProduct.objects.create(
-                    connection=connection,
-                    supplier_product_id=sp_id,
-                    supplier_sku=str(item.get("sku") or ""),
-                    product_name=str(
-                        item.get("product_name") or "Supplier Product"
+            if ordered <= 0:
+                skipped.append({
+                    "order_item_id": order_item.id,
+                    "product_name": order_item.product_name,
+                    "reason": "Zero ordered quantity.",
+                })
+                continue
+            if delivered < ordered:
+                skipped.append({
+                    "order_item_id": order_item.id,
+                    "product_name": order_item.product_name,
+                    "reason": f"Only {delivered}/{ordered} units confirmed delivered.",
+                })
+                continue
+
+            # 3. Already-published gate — prevent double publishing
+            already_published = int(order_item.published_quantity or 0)
+            remaining_publishable = max(0, delivered - already_published)
+            if remaining_publishable <= 0:
+                skipped.append({
+                    "order_item_id": order_item.id,
+                    "product_name": order_item.product_name,
+                    "reason": (
+                        f"Already published {already_published}/{delivered} units."
                     ),
-                    wholesale_price=_safe_decimal(item.get("unit_price")),
-                    supplier_stock=_safe_int(item.get("quantity"), 0),
-                    is_active=True,
-                )
+                })
+                continue
 
+            # 4. Decide how many units to publish
+            if requested_qty is None:
+                publish_qty = remaining_publishable
+            else:
+                if requested_qty <= 0:
+                    skipped.append({
+                        "order_item_id": order_item.id,
+                        "product_name": order_item.product_name,
+                        "reason": "Buyer set quantity to 0.",
+                    })
+                    continue
+                if requested_qty > remaining_publishable:
+                    return Response(
+                        {
+                            "detail": (
+                                f"Cannot publish {requested_qty} units for "
+                                f"{order_item.product_name}; only "
+                                f"{remaining_publishable} remain "
+                                f"unpublished."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                publish_qty = requested_qty
+
+            # 5. Publish — stock = THIS line's published units, not supplier stock
             sp.wholesale_price = _safe_decimal(
-                item.get("unit_price") or sp.wholesale_price
+                order_item.unit_price or sp.wholesale_price
             )
             if not sp.product_name:
-                sp.product_name = str(
-                    item.get("product_name") or "Supplier Product"
-                )
+                sp.product_name = order_item.product_name or "Supplier Product"
             sp.save()
 
-            local_product, _ = _ensure_local_product(connection, sp)
+            # Stock = what we already published (if any) + what we publish now.
+            # Setting (not incrementing) is safe because `published_quantity`
+            # is the single source of truth.
+            new_total_published = already_published + publish_qty
+            local_product, _ = _ensure_local_product(
+                connection,
+                sp,
+                initial_stock=new_total_published,
+            )
             local_product.is_active = True
             local_product.save(update_fields=["is_active"])
 
+            order_item.published_quantity = new_total_published
+            order_item.published_at = timezone.now()
+            order_item.save(
+                update_fields=["published_quantity", "published_at"]
+            )
+
             published.append({
-                "supplier_product_id": sp_id,
-                "product_name": item.get("product_name") or local_product.name,
+                "order_item_id": order_item.id,
+                "supplier_product_id": str(sp.supplier_product_id),
+                "product_name": order_item.product_name or local_product.name,
+                "published_quantity": publish_qty,
+                "total_published_quantity": new_total_published,
                 "local_product_id": str(local_product.id),
                 "local_product_slug": local_product.slug,
             })
 
         return Response({"published": published, "skipped": skipped})
-
 
 # ── Delete / cleanup ──────────────────────────────────────────────────
 class SupplierOrderDeleteView(APIView):
