@@ -4,7 +4,7 @@ import re
 import traceback
 import urllib.request
 import uuid
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -37,6 +37,26 @@ from .supplier_serializers import (
 )
 
 
+
+def _apply_storefront_price(local_product, wholesale_price, markup_percent=None, explicit_price=None):
+    """
+    Set the local Product.price for the storefront.
+    - If explicit_price is provided, use it.
+    - Else apply markup_percent to wholesale_price.
+    """
+    wholesale = _safe_decimal(wholesale_price, "0")
+
+    if explicit_price is not None:
+        storefront_price = _safe_decimal(explicit_price, "0")
+    else:
+        pct = _safe_decimal(markup_percent if markup_percent is not None else 20, "20")
+        storefront_price = (
+            wholesale * (Decimal("100") + pct) / Decimal("100")
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    local_product.price = storefront_price
+    local_product.save(update_fields=["price", "updated_at"])
+    return storefront_price
 def supplier_client():
     return SupplierAPI()
 
@@ -956,10 +976,22 @@ class SupplierOrderPublishView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # ── Global markup percent from request (optional, default 20%) ──
+        try:
+            global_markup = request.data.get("markup_percent")
+            if global_markup is not None:
+                global_markup = Decimal(str(global_markup))
+                if global_markup < 0:
+                    raise ValueError
+        except Exception:
+            return Response(
+                {"detail": "markup_percent must be a non-negative number."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # ── Parse buyer selection ──────────────────────────────────────
-        # Body: {"items": [{"id": 12, "quantity": 8}, ...]}
-        # or legacy: {"items": [12, 13]}  (publish full delivered qty)
-        # or omitted -> publish every publishable line.
+        # Body: {"markup_percent": 20, "items": [{"id": 12, "quantity": 8, "markup_percent": 25}, ...]}
+        # or legacy: {"items": [12, 13]}
         raw = request.data.get("items")
         selection = None
         if raw is not None:
@@ -973,9 +1005,14 @@ class SupplierOrderPublishView(APIView):
                 if isinstance(entry, dict):
                     item_id = entry.get("id")
                     qty = entry.get("quantity")
+                    item_markup = entry.get("markup_percent")
+                    explicit_price = entry.get("price")
                 else:
                     item_id = entry
                     qty = None
+                    item_markup = None
+                    explicit_price = None
+
                 if item_id is None:
                     return Response(
                         {"detail": "Each selection entry needs an 'id'."},
@@ -984,12 +1021,30 @@ class SupplierOrderPublishView(APIView):
                 try:
                     item_id = int(item_id)
                     qty = int(qty) if qty is not None else None
-                except (TypeError, ValueError):
+                    item_markup = (
+                        Decimal(str(item_markup))
+                        if item_markup is not None
+                        else None
+                    )
+                    explicit_price = (
+                        Decimal(str(explicit_price))
+                        if explicit_price is not None
+                        else None
+                    )
+                    if item_markup is not None and item_markup < 0:
+                        raise ValueError
+                    if explicit_price is not None and explicit_price < 0:
+                        raise ValueError
+                except Exception:
                     return Response(
-                        {"detail": "Invalid item id or quantity."},
+                        {"detail": "Invalid item id, quantity, markup_percent, or price."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                selection[item_id] = qty
+                selection[item_id] = {
+                    "quantity": qty,
+                    "markup_percent": item_markup,
+                    "price": explicit_price,
+                }
 
         connection = order.connection
         published = []
@@ -997,7 +1052,6 @@ class SupplierOrderPublishView(APIView):
 
         for order_item in order.items.select_for_update().all():
             # 1. Buyer selection gate
-            requested_qty = None
             if selection is not None:
                 if order_item.id not in selection:
                     skipped.append({
@@ -1006,7 +1060,14 @@ class SupplierOrderPublishView(APIView):
                         "reason": "Not selected by buyer.",
                     })
                     continue
-                requested_qty = selection[order_item.id]
+                sel = selection[order_item.id]
+                requested_qty = sel["quantity"]
+                item_markup = sel["markup_percent"]
+                explicit_price = sel["price"]
+            else:
+                requested_qty = None
+                item_markup = None
+                explicit_price = None
 
             sp = order_item.supplier_product
             if not sp:
@@ -1082,9 +1143,6 @@ class SupplierOrderPublishView(APIView):
                 sp.product_name = order_item.product_name or "Supplier Product"
             sp.save()
 
-            # Stock = what we already published (if any) + what we publish now.
-            # Setting (not incrementing) is safe because `published_quantity`
-            # is the single source of truth.
             new_total_published = already_published + publish_qty
             local_product, _ = _ensure_local_product(
                 connection,
@@ -1092,7 +1150,21 @@ class SupplierOrderPublishView(APIView):
                 initial_stock=new_total_published,
             )
             local_product.is_active = True
-            local_product.save(update_fields=["is_active"])
+
+            # 6. Apply storefront selling price (markup or explicit)
+            effective_markup = (
+                item_markup
+                if item_markup is not None
+                else (global_markup if global_markup is not None else Decimal("20"))
+            )
+            storefront_price = _apply_storefront_price(
+                local_product,
+                sp.wholesale_price,
+                markup_percent=effective_markup,
+                explicit_price=explicit_price,
+            )
+
+            local_product.save(update_fields=["is_active", "price", "updated_at"])
 
             order_item.published_quantity = new_total_published
             order_item.published_at = timezone.now()
@@ -1106,12 +1178,14 @@ class SupplierOrderPublishView(APIView):
                 "product_name": order_item.product_name or local_product.name,
                 "published_quantity": publish_qty,
                 "total_published_quantity": new_total_published,
+                "wholesale_price": str(sp.wholesale_price),
+                "markup_percent": str(effective_markup),
+                "storefront_price": str(storefront_price),
                 "local_product_id": str(local_product.id),
                 "local_product_slug": local_product.slug,
             })
 
         return Response({"published": published, "skipped": skipped})
-
 # ── Delete / cleanup ──────────────────────────────────────────────────
 class SupplierOrderDeleteView(APIView):
     permission_classes = [IsAuthenticated]

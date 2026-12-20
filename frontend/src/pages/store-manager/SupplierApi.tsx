@@ -84,7 +84,11 @@ type SupplierProduct = {
   is_published?: boolean;
 };
 
-type PublishSelection = { id: number; quantity: number };
+type PublishSelection = {
+  id: number;
+  quantity: number;
+  markup_percent: number;
+};
 
 type MessagePayload = { type: "success" | "error" | "info"; text: string };
 type MessageState = MessagePayload | null;
@@ -255,8 +259,8 @@ function Message({
     message.type === "success"
       ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-900/20 dark:text-emerald-300"
       : message.type === "info"
-      ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-900/20 dark:text-blue-300"
-      : "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300";
+        ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-900/20 dark:text-blue-300"
+        : "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300";
   const Icon = message.type === "success" ? CheckCircle2 : AlertCircle;
   return (
     <div
@@ -340,8 +344,8 @@ function QRScannerModal({
       if (!data.product_name) {
         throw new Error(
           data.detail ||
-            data.error ||
-            "The server did not recognise this QR code as a product delivery label."
+          data.error ||
+          "The server did not recognise this QR code as a product delivery label."
         );
       }
 
@@ -672,7 +676,14 @@ export default function SupplierApi() {
   const [tab, setTab] = useState<"catalog" | "cart" | "orders" | "receiving">(
     "catalog"
   );
+  const [defaultMarkup, setDefaultMarkup] = useState<number>(20);
 
+  const calcStorefrontPrice = (
+    wholesale: number,
+    markupPercent: number
+  ): number => {
+    return Math.round(wholesale * (1 + markupPercent / 100) * 100) / 100;
+  };
   const [connection, setConnection] = useState<any>(null);
   const [products, setProducts] = useState<SupplierProduct[]>([]);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -772,12 +783,12 @@ export default function SupplierApi() {
   useEffect(() => {
     if (tab === "cart" && !cartLoaded) {
       loadCart()
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => setCartLoaded(true));
     }
     if ((tab === "orders" || tab === "receiving") && !ordersLoaded) {
       loadOrders()
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => setOrdersLoaded(true));
     }
   }, [tab, cartLoaded, ordersLoaded, loadCart, loadOrders]);
@@ -959,10 +970,10 @@ export default function SupplierApi() {
         prev.map((o) =>
           orderRef(o) === ref
             ? {
-                ...o,
-                payment_status: paymentStatus ?? o.payment_status,
-                status: orderStatus ?? o.status,
-              }
+              ...o,
+              payment_status: paymentStatus ?? o.payment_status,
+              status: orderStatus ?? o.status,
+            }
             : o
         )
       );
@@ -987,14 +998,17 @@ export default function SupplierApi() {
       const detail = response.data as SupplierOrder;
       setSelectedOrder(detail);
 
-      /* Preselect every line that still has unpublished delivered units. */
       const eligible: PublishSelection[] = (detail.items || [])
         .filter(isProductLineDelivered)
         .map((it) => {
           if (it.id == null) return null;
           const remaining = remainingPublishable(it);
           if (remaining <= 0) return null;
-          return { id: Number(it.id), quantity: remaining };
+          return {
+            id: Number(it.id),
+            quantity: remaining,
+            markup_percent: defaultMarkup,
+          };
         })
         .filter((x): x is PublishSelection => x !== null);
       setSelectedToPublish(eligible);
@@ -1004,7 +1018,6 @@ export default function SupplierApi() {
       setActionLoading(false);
     }
   };
-
   /* ── Delete ─────────────────────────────────────────────────────── */
   const deleteOrder = async (order: SupplierOrder) => {
     const ref = orderRef(order);
@@ -1066,7 +1079,7 @@ export default function SupplierApi() {
       ? selection.reduce((s, x) => s + x.quantity, 0)
       : null;
     const msg = selection
-      ? `Publish ${selection.length} line(s), ${totalUnits} unit(s), to your storefront?`
+      ? `Publish ${selection.length} line(s), ${totalUnits} unit(s), with ${defaultMarkup}% markup?`
       : "Publish all remaining paid & delivered products from this order?";
     if (!window.confirm(msg)) return;
 
@@ -1074,6 +1087,7 @@ export default function SupplierApi() {
     setMessage(null);
     try {
       const resp = await api.post(ENDPOINTS.publish(ref), {
+        markup_percent: defaultMarkup,
         ...(selection ? { items: selection } : {}),
       });
       const result = resp.data || {};
@@ -1086,10 +1100,10 @@ export default function SupplierApi() {
       showMessage(
         "success",
         `Published ${result.published?.length || 0} product(s) ` +
-          `(${publishedUnits} units)` +
-          (result.skipped?.length
-            ? `, skipped ${result.skipped.length}.`
-            : ".")
+        `(${publishedUnits} units)` +
+        (result.skipped?.length
+          ? `, skipped ${result.skipped.length}.`
+          : ".")
       );
     } catch (error) {
       showMessage("error", getError(error));
@@ -1097,16 +1111,15 @@ export default function SupplierApi() {
       setActionLoading(false);
     }
   };
-
   /* ── Derived values ─────────────────────────────────────────────── */
   const cartTotal = useMemo(
     () =>
       cartItems.reduce((sum, item) => {
         const price = Number(
           item.unit_price ||
-            item.product?.wholesale_price ||
-            item.wholesale_price ||
-            0
+          item.product?.wholesale_price ||
+          item.wholesale_price ||
+          0
         );
         return sum + price * Number(item.quantity || 0);
       }, 0),
@@ -1174,11 +1187,10 @@ export default function SupplierApi() {
                 setSelectedOrder(null);
                 setSelectedToPublish([]);
               }}
-              className={`relative flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition ${
-                active
-                  ? "text-blue-600 dark:text-blue-400"
-                  : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-              }`}
+              className={`relative flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition ${active
+                ? "text-blue-600 dark:text-blue-400"
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+                }`}
             >
               <Icon size={14} />
               {item.label}
@@ -1601,7 +1613,7 @@ export default function SupplierApi() {
 
                             {!canPublishNow &&
                               String(order.status || "").toLowerCase() ===
-                                "delivered" &&
+                              "delivered" &&
                               items.length > 0 &&
                               items.every(isProductLineDelivered) && (
                                 <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
@@ -1688,6 +1700,7 @@ export default function SupplierApi() {
       </main>
 
       {/* Order detail modal */}
+            {/* Order detail modal */}
       {selectedOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3"
@@ -1735,6 +1748,33 @@ export default function SupplierApi() {
                 </span>
               </div>
 
+              {/* Default storefront markup */}
+              {canPublish(selectedOrder) && (
+                <div className="flex items-center justify-between rounded-lg border bg-gray-50 px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800/50">
+                  <span className="font-medium text-gray-700 dark:text-gray-200">
+                    Storefront markup (%)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      step={1}
+                      value={defaultMarkup}
+                      onChange={(e) => {
+                        const v = Math.max(0, Number(e.target.value) || 0);
+                        setDefaultMarkup(v);
+                        setSelectedToPublish((prev) =>
+                          prev.map((s) => ({ ...s, markup_percent: v }))
+                        );
+                      }}
+                      className="w-20 rounded border px-2 py-1 text-right text-xs dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+                    />
+                    <span className="text-gray-500">%</span>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2">
                 {(Array.isArray(selectedOrder.items)
                   ? selectedOrder.items
@@ -1778,7 +1818,11 @@ export default function SupplierApi() {
                                 e.target.checked
                                   ? [
                                       ...prev,
-                                      { id: lineId, quantity: remaining },
+                                      {
+                                        id: lineId,
+                                        quantity: remaining,
+                                        markup_percent: defaultMarkup,
+                                      },
                                     ]
                                   : prev.filter((s) => s.id !== lineId)
                               );
@@ -1827,37 +1871,77 @@ export default function SupplierApi() {
                               Not fully delivered — cannot be published.
                             </p>
                           )}
-                          {publishable && checked && lineId != null && (
-                            <div className="mt-2 flex items-center gap-2">
-                              <span className="text-[10px] uppercase tracking-wider text-gray-500">
-                                Publish qty
-                              </span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={remaining}
-                                value={selection?.quantity ?? remaining}
-                                onChange={(e) => {
-                                  const v = Math.max(
-                                    1,
-                                    Math.min(
-                                      remaining,
-                                      Number(e.target.value) || 1
-                                    )
-                                  );
-                                  setSelectedToPublish((prev) =>
-                                    prev.map((s) =>
-                                      s.id === lineId
-                                        ? { ...s, quantity: v }
-                                        : s
-                                    )
-                                  );
-                                }}
-                                className="w-16 rounded border px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                              />
-                              <span className="text-[10px] text-gray-500">
-                                of {remaining} unpublished
-                              </span>
+                          {publishable && checked && lineId != null && selection && (
+                            <div className="mt-2 space-y-2">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] uppercase tracking-wider text-gray-500">
+                                  Publish qty
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={remaining}
+                                  value={selection.quantity}
+                                  onChange={(e) => {
+                                    const v = Math.max(
+                                      1,
+                                      Math.min(
+                                        remaining,
+                                        Number(e.target.value) || 1
+                                      )
+                                    );
+                                    setSelectedToPublish((prev) =>
+                                      prev.map((s) =>
+                                        s.id === lineId
+                                          ? { ...s, quantity: v }
+                                          : s
+                                      )
+                                    );
+                                  }}
+                                  className="w-16 rounded border px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                />
+                                <span className="text-[10px] text-gray-500">
+                                  of {remaining} unpublished
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] uppercase tracking-wider text-gray-500">
+                                  Markup %
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={500}
+                                  step={1}
+                                  value={selection.markup_percent}
+                                  onChange={(e) => {
+                                    const v = Math.max(
+                                      0,
+                                      Number(e.target.value) || 0
+                                    );
+                                    setSelectedToPublish((prev) =>
+                                      prev.map((s) =>
+                                        s.id === lineId
+                                          ? { ...s, markup_percent: v }
+                                          : s
+                                      )
+                                    );
+                                  }}
+                                  className="w-16 rounded border px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                />
+                                <span className="text-[10px] text-gray-500">
+                                  Cost {money(item.unit_price)} →{" "}
+                                  <b className="text-blue-600 dark:text-blue-400">
+                                    {money(
+                                      calcStorefrontPrice(
+                                        Number(item.unit_price || 0),
+                                        selection.markup_percent
+                                      )
+                                    )}
+                                  </b>
+                                </span>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1904,9 +1988,7 @@ export default function SupplierApi() {
                 {canPublish(selectedOrder) && (
                   <button
                     type="button"
-                    disabled={
-                      actionLoading || selectedToPublish.length === 0
-                    }
+                    disabled={actionLoading || selectedToPublish.length === 0}
                     onClick={() =>
                       publishOrder(selectedOrder, selectedToPublish)
                     }
@@ -1926,7 +2008,6 @@ export default function SupplierApi() {
           </div>
         </div>
       )}
-
       {/* QR scanner */}
       {scanOpen && (
         <QRScannerModal
