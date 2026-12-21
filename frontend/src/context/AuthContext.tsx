@@ -48,7 +48,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
-  // Prevents redirect loops
   const isHandlingRestriction = useRef(false);
 
   const isProfileReady = !!(
@@ -95,9 +94,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // --- LISTEN FOR SYSTEM RESTRICTIONS (Blocked / Maintenance) ---
-  // Only fires for mid-session restrictions (e.g. user blocked while shopping).
-  // Login/Register handle their own auth errors inline.
   useEffect(() => {
     const handleRestricted = (e: Event) => {
       if (isHandlingRestriction.current) return;
@@ -106,12 +102,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const customEvent = e as CustomEvent;
       const data = customEvent.detail || {};
 
-      // Clear the user session
       setUser(null);
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
 
-      // Determine block type
       const isMaintenance =
         data.block_type === "maintenance" || data.maintenance === true;
       const blockType = isMaintenance ? "maintenance" : "account_blocked";
@@ -128,7 +122,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         },
       });
 
-      // Reset the flag after a short delay so future blocks can be caught
       setTimeout(() => {
         isHandlingRestriction.current = false;
       }, 2000);
@@ -153,10 +146,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (email: string, password: string) => {
-    const { data } = await api.post("/auth/login/", { email, password });
+    const { data } = await api.post("/auth/login/", {
+      email,
+      password,
+      portal: "customer",
+    });
 
     if (data.requires_2fa) {
       throw { requires_2fa: true, email: data.email };
+    }
+
+    // Defense in depth: reject staff accounts on the customer portal
+    if (data.user?.role !== "customer") {
+      throw { error: "Staff accounts must sign in at the management portal." };
     }
 
     localStorage.setItem("access_token", data.tokens.access);
@@ -175,7 +177,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email,
       code,
       is_backup: isBackup,
+      portal: "customer",
     });
+
+    if (data.user?.role !== "customer") {
+      throw { error: "Staff accounts must sign in at the management portal." };
+    }
+
     localStorage.setItem("access_token", data.tokens.access);
     localStorage.setItem("refresh_token", data.tokens.refresh);
     setUser(data.user);

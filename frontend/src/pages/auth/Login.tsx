@@ -66,7 +66,6 @@ export default function Login({ isModal, onClose }: Props) {
   const [loading, setLoading] = useState(false);
 
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
-
   const [maintenance, setMaintenance] = useState<{ reason: string; schedule: string | null } | null>(null);
   const maintenanceCountdown = useCountdown(maintenance?.schedule || null);
 
@@ -81,12 +80,16 @@ export default function Login({ isModal, onClose }: Props) {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", user);
+        const { data } = await api.post("/auth/telegram/login/", { ...user, portal: "customer" });
 
         if (data.requires_2fa) {
           setEmail(data.email);
           setRequires2FA(true);
           return;
+        }
+
+        if (data.user?.role !== "customer") {
+          throw { response: { data: { error: "Staff accounts must sign in at the management portal." } } };
         }
 
         localStorage.setItem("access_token", data.tokens.access);
@@ -121,7 +124,6 @@ export default function Login({ isModal, onClose }: Props) {
   const handleAuthError = (e: any) => {
     const data = e.response?.data || {};
 
-    // 1. Maintenance / Signup-disabled (Case B)
     if (data.block_type === "maintenance" || data.maintenance) {
       setMaintenance({
         reason: data.block_reason || data.error,
@@ -130,7 +132,6 @@ export default function Login({ isModal, onClose }: Props) {
       return;
     }
 
-    // 2. Account-specific block (Case A)
     if (data.block_type === "account_blocked" || data.blocked) {
       if (isModal && onClose) onClose();
       navigate("/blocked", {
@@ -148,7 +149,7 @@ export default function Login({ isModal, onClose }: Props) {
       setAttemptsLeft(data.attempts_left);
     }
 
-    setErr(data.error || t("auth.login_failed"));
+    setErr(data.error || e?.error || e?.message || t("auth.login_failed"));
   };
 
   const handleUserNavigation = (user: any) => {
@@ -156,12 +157,9 @@ export default function Login({ isModal, onClose }: Props) {
       navigate("/change-password");
       return;
     }
-    if (user.role === "customer") {
-      if (!user.is_profile_complete) navigate("/complete-profile");
-      else navigate("/dashboard");
-      return;
-    }
-    navigate("/staff/dashboard");
+    // Customer-only redirect
+    if (!user.is_profile_complete) navigate("/complete-profile");
+    else navigate("/dashboard");
   };
 
   const onSubmit = async (e: React.FormEvent) => {
@@ -207,12 +205,17 @@ export default function Login({ isModal, onClose }: Props) {
     try {
       const { data } = await api.post("/auth/google/", {
         id_token: credentialResponse.credential,
+        portal: "customer",
       });
 
       if (data.requires_2fa) {
         setEmail(data.email);
         setRequires2FA(true);
         return;
+      }
+
+      if (data.user?.role !== "customer") {
+        throw { response: { data: { error: "Staff accounts must sign in at the management portal." } } };
       }
 
       localStorage.setItem("access_token", data.tokens.access);
@@ -227,7 +230,6 @@ export default function Login({ isModal, onClose }: Props) {
     }
   };
 
-  // --- RENDER: MAINTENANCE MODE ---
   if (maintenance) {
     return (
       <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12'}`}>
@@ -240,7 +242,7 @@ export default function Login({ isModal, onClose }: Props) {
           <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
           <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">System Under Maintenance</h3>
           <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">{maintenance.reason}</p>
-          
+
           {maintenance.schedule && maintenanceCountdown && (
             <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg flex flex-col items-center">
               <span className="text-xs text-gray-500 uppercase tracking-wide mb-1">Expected Back Online In</span>
@@ -252,11 +254,10 @@ export default function Login({ isModal, onClose }: Props) {
     );
   }
 
-  // --- RENDER: STANDARD LOGIN ---
   return (
     <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors'}`}>
       <div className={`bg-white dark:bg-gray-900 w-full transition-colors ${isModal ? 'p-6 sm:p-8' : 'border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm max-w-sm relative'}`}>
-        
+
         {!isModal && (
           <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
             <X className="w-5 h-5" />
@@ -377,10 +378,7 @@ export default function Login({ isModal, onClose }: Props) {
               </label>
 
               <div className="flex justify-end -mt-2">
-                <Link
-                  to="/forgot-password"
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
+                <Link to="/forgot-password" className="text-xs text-blue-600 dark:text-blue-400 hover:underline">
                   {t("auth.forgot_password")}
                 </Link>
               </div>

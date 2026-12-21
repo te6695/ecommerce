@@ -1830,6 +1830,51 @@ class RefundChatView(APIView):
 
         return refund, None
 
+    # ----------------------------------------------------------
+    # Thread-level guard for managers (non-admin)
+    # queued  -> claimable (allowed)
+    # active  -> only if assigned to request.user
+    # closed  -> only if assigned to request.user
+    # admin / superuser -> always allowed
+    # ----------------------------------------------------------
+    def _manager_thread_guard(self, request, thread):
+        role_name = (
+            request.user.role.name
+            if request.user.role
+            else None
+        )
+
+        if role_name not in (
+            "order_manager",
+            "admin",
+            "store_manager",
+        ):
+            return None  # customers handled in _get_refund_for_user
+
+        is_admin = bool(
+            request.user.is_superuser or role_name == "admin"
+        )
+        if is_admin:
+            return None
+
+        if thread.status == "queued":
+            return None
+
+        if (
+            thread.assigned_manager
+            and thread.assigned_manager != request.user
+        ):
+            return Response(
+                {
+                    "error": (
+                        "This chat is assigned to another manager."
+                    )
+                },
+                status=403,
+            )
+
+        return None
+
     def get(self, request, refund_id):
         refund, err = self._get_refund_for_user(
             request,
@@ -1845,6 +1890,10 @@ class RefundChatView(APIView):
                 "customer": refund.user,
             },
         )
+
+        guard = self._manager_thread_guard(request, thread)
+        if guard:
+            return guard
 
         role_name = (
             request.user.role.name
@@ -1904,6 +1953,10 @@ class RefundChatView(APIView):
             },
         )
 
+        guard = self._manager_thread_guard(request, thread)
+        if guard:
+            return guard
+
         role_name = (
             request.user.role.name
             if request.user.role
@@ -1927,22 +1980,6 @@ class RefundChatView(APIView):
                         "assigned_manager",
                         "status",
                     ]
-                )
-
-            elif (
-                thread.status == "active"
-                and thread.assigned_manager
-                and thread.assigned_manager != request.user
-                and role_name != "admin"
-            ):
-                return Response(
-                    {
-                        "error": (
-                            "You cannot reply. This chat "
-                            "is assigned to another manager."
-                        )
-                    },
-                    status=403,
                 )
 
         text = (
@@ -2134,27 +2171,48 @@ class ManagerChatQueueView(APIView):
     required_permission = "manage_refunds"
 
     def get(self, request):
+        role_name = request.user.role.name if request.user.role else None
+        is_admin = request.user.is_superuser or role_name == "admin"
+
         scope = request.query_params.get("scope", "queue")
 
-        if scope == "mine":
-            qs = ChatThread.objects.filter(assigned_manager=request.user)
-        elif scope == "active":
-            qs = ChatThread.objects.filter(status="active")
-        elif scope == "closed":
-            qs = ChatThread.objects.filter(status="closed")
-        elif scope == "all":
-            qs = ChatThread.objects.all()
-        else:
-            qs = ChatThread.objects.filter(status="queued")
-
-        qs = qs.select_related(
+        qs = ChatThread.objects.select_related(
             "customer", "refund", "refund__order", "assigned_manager"
-        ).order_by("-updated_at")
+        )
 
+        # ── Non-admin: only threads assigned to them (plus unassigned queue) ──
+        if not is_admin:
+            if scope == "queue":
+                # Unassigned queued chats are visible so they can claim them
+                qs = qs.filter(status="queued", assigned_manager__isnull=True)
+            elif scope == "mine":
+                qs = qs.filter(assigned_manager=request.user)
+            elif scope == "active":
+                qs = qs.filter(status="active", assigned_manager=request.user)
+            elif scope == "closed":
+                qs = qs.filter(status="closed", assigned_manager=request.user)
+            elif scope == "all":
+                # For managers, "all" = only their own threads
+                qs = qs.filter(assigned_manager=request.user)
+            else:
+                qs = qs.filter(status="queued", assigned_manager__isnull=True)
+        else:
+            # Admin sees everything
+            if scope == "mine":
+                qs = qs.filter(assigned_manager=request.user)
+            elif scope == "active":
+                qs = qs.filter(status="active")
+            elif scope == "closed":
+                qs = qs.filter(status="closed")
+            elif scope == "all":
+                pass
+            else:
+                qs = qs.filter(status="queued")
+
+        qs = qs.order_by("-updated_at")
         return Response(
             ChatThreadSerializer(qs, many=True, context={"request": request}).data
         )
-
 
 class ManagerChatDetailView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -2167,18 +2225,42 @@ class ManagerChatDetailView(APIView):
             pk=thread_id,
         )
 
+    def _check_access(self, request, thread):
+        role_name = request.user.role.name if request.user.role else None
+        is_admin = request.user.is_superuser or role_name == "admin"
+        if is_admin:
+            return None
+        if (
+            thread.assigned_manager_id
+            and thread.assigned_manager_id != request.user.id
+        ):
+            return Response(
+                {"error": "This chat is assigned to another manager."},
+                status=403,
+            )
+        return None
+
     def get(self, request, thread_id):
         thread = self.get_thread(thread_id)
+        err = self._check_access(request, thread)
+        if err:
+            return err
+
         if thread.status == "queued":
             thread.assigned_manager = request.user
             thread.status = "active"
             thread.save(update_fields=["assigned_manager", "status"])
+
         return Response(
             ChatThreadSerializer(thread, context={"request": request}).data
         )
 
     def post(self, request, thread_id):
         thread = self.get_thread(thread_id)
+        err = self._check_access(request, thread)
+        if err:
+            return err
+
         if thread.status == "queued":
             thread.assigned_manager = request.user
             thread.status = "active"
@@ -2199,62 +2281,66 @@ class ManagerChatDetailView(APIView):
             status=201,
         )
 
-
 class RefundChatReopenView(APIView):
     permission_classes = [IsAuthenticated]
 
-    # Changed argument from pk (thread_id) to refund_id to match frontend
     def post(self, request, refund_id):
         try:
             thread = ChatThread.objects.select_related(
                 "customer", "refund", "refund__order"
-            ).get(refund_id=refund_id) # Look up by refund_id
+            ).get(refund_id=refund_id)
         except ChatThread.DoesNotExist:
-            return Response(
-                {"error": "Chat thread not found."},
-                status=404,
-            )
+            return Response({"error": "Chat thread not found."}, status=404)
 
-        if thread.customer_id != request.user.id:
-            return Response(
-                {"error": "Only the customer can reopen this chat."},
-                status=403,
-            )
+        role_name = request.user.role.name if request.user.role else None
+        is_admin = bool(request.user.is_superuser or role_name == "admin")
+
+        # ---- Permission check ----
+        if role_name == "customer":
+            if thread.customer_id != request.user.id:
+                return Response({"error": "Not allowed."}, status=403)
+
+        elif role_name in ("order_manager", "admin", "store_manager"):
+            if not is_admin:
+                # Non-admin manager: only the assigned manager may reopen
+                if thread.assigned_manager_id != request.user.id:
+                    return Response(
+                        {"error": "Only the assigned manager can reopen this chat."},
+                        status=403,
+                    )
+        else:
+            return Response({"error": "Not allowed."}, status=403)
 
         if thread.status != "closed":
             return Response(
-                {"error": "This chat is not closed."},
-                status=400,
+                {"error": "This chat is not closed."}, status=400
             )
 
-        thread.status = "queued"
-        thread.assigned_manager = None
+        # ---- Reopen ----
+        if role_name == "customer":
+            # Customer reopens → back to queue, unassigned
+            thread.status = "queued"
+            thread.assigned_manager = None
+        else:
+            # Manager/admin reopens → stays with them, active again
+            thread.status = "active"
+            thread.assigned_manager = request.user
+
         thread.save(
-            update_fields=[
-                "status",
-                "assigned_manager",
-                "updated_at",
-            ]
+            update_fields=["status", "assigned_manager", "updated_at"]
         )
 
-        from accounts.notification_service import (
-            notify_chat_queue,
-        )
+        if role_name == "customer":
+            from accounts.notification_service import notify_chat_queue
 
-        queue_count = ChatThread.objects.filter(
-            status="queued"
-        ).count()
-
-        notify_chat_queue(
-            customer=request.user,
-            queue_count=queue_count,
-        )
+            queue_count = ChatThread.objects.filter(status="queued").count()
+            notify_chat_queue(
+                customer=request.user,
+                queue_count=queue_count,
+            )
 
         return Response(
-            ChatThreadSerializer(
-                thread,
-                context={"request": request},
-            ).data
+            ChatThreadSerializer(thread, context={"request": request}).data
         )
 # ============================================================
 # RECOMMENDATIONS (AI proxy)
@@ -2731,11 +2817,18 @@ class ManagerChatUnreadCountView(APIView):
     required_permission = "manage_refunds"
 
     def get(self, request):
-        count = ChatMessage.objects.filter(
+        role_name = request.user.role.name if request.user.role else None
+        is_admin = request.user.is_superuser or role_name == "admin"
+
+        qs = ChatMessage.objects.filter(
             thread__status="active",
-            is_read=False
-        ).exclude(sender=request.user).count()
-        return Response({"unread_count": count})
+            is_read=False,
+        ).exclude(sender=request.user)
+
+        if not is_admin:
+            qs = qs.filter(thread__assigned_manager=request.user)
+
+        return Response({"unread_count": qs.count()})
 
 # NEW VIEW: Unread Count for Customers
 class CustomerChatUnreadCountView(APIView):

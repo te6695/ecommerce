@@ -345,6 +345,10 @@ class LoginView(APIView):
 
         email = s.validated_data["email"].lower()
         password = s.validated_data["password"]
+        portal = request.data.get("portal", "customer")  # "customer" | "staff"
+
+        CUSTOMER_ROLES = {"customer"}
+        STAFF_ROLES = {"admin", "store_manager", "order_manager", "staff"}
 
         # Load settings once, up front (fixes the UnboundLocalError below)
         sys_settings = SystemSettings.load()
@@ -396,6 +400,27 @@ class LoginView(APIView):
                 pass
 
             return error("Invalid credentials", status.HTTP_401_UNAUTHORIZED)
+
+        # --- PORTAL ENFORCEMENT -------------------------------------------
+        role_name = user.role.name if user.role else None
+
+        if portal == "customer" and role_name not in CUSTOMER_ROLES:
+            return Response(
+                {
+                    "error": (
+                        "This is a staff account. "
+                        "Please use the management portal."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if portal == "staff" and role_name not in STAFF_ROLES:
+            return Response(
+                {"error": "Customers cannot access the management portal."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # ------------------------------------------------------------------
 
         # Admin bypass
         is_admin = user.is_superuser or (
@@ -450,14 +475,41 @@ class TwoFactorLoginView(APIView):
         email = (request.data.get("email") or "").lower().strip()
         code = (request.data.get("code") or "").strip()
         is_backup = bool(request.data.get("is_backup", False))
+        portal = request.data.get("portal", "customer")  # "customer" | "staff"
+
+        CUSTOMER_ROLES = {"customer"}
+        STAFF_ROLES = {"admin", "store_manager", "order_manager", "staff"}
 
         if not email or not code:
-            return Response({"error": "Email and code are required."}, status=400)
+            return Response(
+                {"error": "Email and code are required."}, status=400
+            )
 
         try:
             user = User.objects.get(email__iexact=email)
         except User.DoesNotExist:
             return Response({"error": "User not found."}, status=404)
+
+        # --- PORTAL ENFORCEMENT -------------------------------------------
+        role_name = user.role.name if user.role else None
+
+        if portal == "customer" and role_name not in CUSTOMER_ROLES:
+            return Response(
+                {
+                    "error": (
+                        "This is a staff account. "
+                        "Please use the management portal."
+                    )
+                },
+                status=403,
+            )
+
+        if portal == "staff" and role_name not in STAFF_ROLES:
+            return Response(
+                {"error": "Customers cannot access the management portal."},
+                status=403,
+            )
+        # ------------------------------------------------------------------
 
         if not user.is_active:
             return Response({"error": "Account deactivated."}, status=403)

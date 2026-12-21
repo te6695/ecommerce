@@ -190,9 +190,9 @@ export default function Profile() {
 
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-0">
-      <h3 className="text-sm md:text-base font-bold mb-3 md:mb-4">
+      <h4 className="text-sm md:text-base font-bold mb-3 md:mb-4">
         {t("profile.title")}
-      </h3>
+      </h4>
 
       {/* ---- Profile details ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
@@ -267,9 +267,9 @@ export default function Profile() {
 
       {/* ---- Change password ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+        <h4 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
           {t("profile.change_password")}
-        </h3>
+        </h4>
 
         {pwErr && (
           <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
@@ -323,9 +323,9 @@ export default function Profile() {
 
       {/* ---- Two-factor authentication ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h3 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+        <h4 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
           <ShieldCheck className="w-3.5 h-3.5" /> {t("profile.two_factor")}
-        </h3>
+        </h4>
         <div className="text-xs">
           <TwoFactorSettings />
         </div>
@@ -333,9 +333,9 @@ export default function Profile() {
 
       {/* ---- Telegram Integration ---- */}
       <section className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-lg p-3 md:p-5 mb-3 md:mb-4">
-        <h2 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
+        <h4 className="text-[11px] md:text-xs font-semibold text-gray-800 dark:text-gray-200 mb-2 md:mb-3 flex items-center gap-2">
           <Send className="w-3.5 h-3.5" /> Telegram Notifications
-        </h2>
+        </h4>
         <p className="text-[11px] text-gray-500 mb-3">
           Link your account to get instant order updates, OTPs, and support directly in Telegram.
         </p>
