@@ -1,4 +1,5 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+
 import StaffLayout from "../layouts/StaffLayout";
 import StaffOnly from "../components/StaffOnly";
 import PermGuard from "../components/PermGuard";
@@ -34,7 +35,6 @@ import StaffProfile from "../pages/staff/StaffProfile";
 export default function AppRoutes() {
   return (
     <Routes>
-      {/* Auth pages */}
       <Route path="/login" element={<Login />} />
       <Route path="/blocked" element={<Blocked />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -42,7 +42,6 @@ export default function AppRoutes() {
       <Route path="/verify-otp" element={<VerifyOTP />} />
       <Route path="/change-password" element={<ChangePassword />} />
 
-      {/* Staff/Admin */}
       <Route element={<StaffOnly />}>
         <Route path="/staff" element={<StaffLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
@@ -77,16 +76,18 @@ export default function AppRoutes() {
           </Route>
 
           <Route element={<PermGuard code="manage_orders" />}>
-            <Route path="orders" element={<ManageOrders />} /> 
+            <Route path="orders" element={<ManageOrders />} />
             <Route path="shipping/review" element={<ReviewShipping />} />
           </Route>
           <Route element={<PermGuard code="manage_refunds" />}>
-           <Route path="refunds" element={<ManageRefunds />} /> 
-            <Route path="chats" element={<ManageChats />} /> 
+            <Route path="refunds" element={<ManageRefunds />} />
+            <Route path="chats" element={<ManageChats />} />
           </Route>
+
           <Route element={<PermGuard code="manage_delivery_zones" />}>
             <Route path="delivery-zones" element={<DeliveryZonesPage />} />
           </Route>
+
           <Route element={<PermGuard code="view_reports" />}>
             <Route path="reports" element={<ViewReports />} />
           </Route>

@@ -1,5 +1,4 @@
 // src/components/CustomerOnly.tsx
-
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
@@ -9,14 +8,14 @@ export default function CustomerOnly() {
 
   if (loading) return <div className="p-8">Loading…</div>;
 
-  // Staff/admin → bounce to staff dashboard
   if (
     user &&
     (user.role === "admin" ||
       user.role === "store_manager" ||
-      user.role === "order_manager")
+      user.role === "order_manager" ||
+      user.role === "staff")
   ) {
-    return <Navigate to="/staff/dashboard" replace />;
+    return <Navigate to="/login" replace />;
   }
 
   // Guest trying to access protected pages -> send to public homepage
