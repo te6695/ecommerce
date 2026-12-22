@@ -9,7 +9,7 @@ import {
   Truck,
   Clock,
   CheckCircle2,
-  AlertCircle,
+  Eye,
 } from "lucide-react";
 import api from "../../api/axios";
 import RefundChat from "./RefundChat";
@@ -33,26 +33,40 @@ type Refund = {
   payment_proof: string | null;
   customer_confirmed: boolean;
   replacement_tracking_no: string;
-
-  // Scan flow flags
   return_pickup_verified: boolean;
   store_received: boolean;
+  dispatch_pickup_verified: boolean;
   replacement_dispatched: boolean;
   customer_confirmed_replacement: boolean;
 };
 
+type StatusFilter =
+  | "all"
+  | "requested"
+  | "approved"
+  | "money_awaiting_payment"
+  | "rejected"
+  | "paid";
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "requested", label: "Requested" },
+  { value: "approved", label: "Approved" },
+  { value: "money_awaiting_payment", label: "Money — Awaiting Payment" },
+  { value: "rejected", label: "Rejected" },
+  { value: "paid", label: "Resolved / Paid" },
+];
+
 export default function ManageRefunds() {
   const [refunds, setRefunds] = useState<Refund[]>([]);
-  const [status, setStatus] = useState<
-    "requested" | "approved" | "rejected" | "paid" | "all"
-  >("requested");
+  const [status, setStatus] = useState<StatusFilter>("requested");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState("");
   const [openRefundId, setOpenRefundId] = useState<number | null>(null);
+  const [selectedRefundId, setSelectedRefundId] = useState<number | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<number>>(new Set());
 
-  // Payment Modal State (money refunds only)
   const [paymentModalId, setPaymentModalId] = useState<number | null>(null);
   const [paymentRef, setPaymentRef] = useState("");
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
@@ -60,14 +74,23 @@ export default function ManageRefunds() {
   const load = async () => {
     setLoading(true);
     try {
+      // When the virtual "money_awaiting_payment" tab is active,
+      // fetch all approved refunds and filter client-side for store_received money refunds.
+      const backendStatus =
+        status === "money_awaiting_payment" ? "approved" : status;
+
       const { data } = await api.get("/store/manage/refunds/", {
-        params: { status },
+        params: { status: backendStatus },
       });
       setRefunds(data);
       setErr("");
       setHiddenIds(new Set());
     } catch (e: any) {
-      setErr(e.response?.data?.error || "Could not load refunds.");
+      setErr(
+        e.response?.data?.error ||
+          e.response?.data?.detail ||
+          "Could not load refunds."
+      );
     } finally {
       setLoading(false);
     }
@@ -129,28 +152,54 @@ export default function ManageRefunds() {
     load();
   };
 
-  const visibleRefunds = refunds.filter((r) => !hiddenIds.has(r.id));
+  const visibleRefunds = refunds.filter((r) => {
+    if (hiddenIds.has(r.id)) return false;
+
+    if (status === "money_awaiting_payment") {
+      return (
+        r.resolution_type === "refund_amount" &&
+        r.status === "approved" &&
+        r.store_received
+      );
+    }
+
+    return true;
+  });
+
+  const selectedRefund =
+    refunds.find((r) => r.id === selectedRefundId) || null;
+
+  const pillBase =
+    "px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
+  const pillActive = "bg-blue-600 text-white shadow-sm";
+  const pillInactive =
+    "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700";
 
   return (
     <div className="w-full">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
         <div>
-          <h5 className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">Refund Management</h5>
+          <h5 className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
+            Refund Management
+          </h5>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
             Review customer requests, track returns, and process resolutions.
           </p>
         </div>
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value as any)}
-          className="w-full sm:w-auto min-w-[160px] border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-800 dark:border-gray-700 text-gray-800 dark:text-gray-100 shadow-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-        >
-          <option value="requested">Requested</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="paid">Resolved / Paid</option>
-          <option value="all">All</option>
-        </select>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {STATUS_FILTERS.map((f) => (
+            <button
+              key={f.value}
+              onClick={() => setStatus(f.value)}
+              className={`${pillBase} ${
+                status === f.value ? pillActive : pillInactive
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {err && (
@@ -163,225 +212,338 @@ export default function ManageRefunds() {
         <p className="text-gray-500 text-sm">Loading…</p>
       ) : visibleRefunds.length === 0 ? (
         <p className="text-gray-500 text-sm">
-          {refunds.length === 0
+          {status === "money_awaiting_payment"
+            ? "No money refunds awaiting payment."
+            : refunds.length === 0
             ? `No ${status} refunds.`
-            : "All refunds in this view have been closed."}
+            : "No refunds in this view."}
         </p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4 items-stretch">
-          {visibleRefunds.map((r) => {
-            // Money refunds can only be paid once the returned item
-            // has been scanned in at the store.
-            const canPayMoney =
-              r.resolution_type === "refund_amount" && r.store_received;
-
-            const isReplacement = r.resolution_type === "replacement";
-
-            return (
-              <div
-                key={r.id}
-                className="relative flex h-full min-w-0 flex-col rounded-2xl border border-gray-200/90 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-blue-200 dark:hover:border-blue-900"
-              >
-                <button
-                  onClick={() => closeCard(r.id)}
-                  className="absolute top-3 right-3 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
-                  title="Close this card from view"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-
-                <div className="flex items-start justify-between gap-3 mb-3 pr-8 pb-3 border-b border-gray-100 dark:border-gray-800">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center shrink-0">
-                      <ReceiptText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-gray-900 dark:text-gray-100">
-                        Order #{r.order_id.slice(0, 8)}
-                      </p>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                        {r.user_email} ·{" "}
-                        {new Date(r.created_at).toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-bold text-base text-gray-900 dark:text-white tabular-nums">{r.amount} ETB</p>
-                    <p className="text-[10px] text-gray-500 uppercase tracking-wider">
-                      {r.status}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mb-3 flex items-center gap-2 flex-wrap">
-                  <span
-                    className={
-                      "inline-flex text-[10px] px-2.5 py-1 rounded-full font-semibold " +
-                      (r.reason_type === "unfunctional" ||
-                      r.reason_type === "damaged"
-                        ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
-                        : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
-                    }
+        <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50 dark:bg-gray-800/60 text-gray-600 dark:text-gray-300 uppercase text-[10px] tracking-wider">
+              <tr>
+                <th className="text-left px-3 py-3">Order</th>
+                <th className="text-left px-3 py-3">Customer</th>
+                <th className="text-left px-3 py-3">Reason</th>
+                <th className="text-left px-3 py-3">Wants</th>
+                <th className="text-left px-3 py-3">Amount</th>
+                <th className="text-left px-3 py-3">Status</th>
+                <th className="text-left px-3 py-3">Created</th>
+                <th className="text-right px-3 py-3">Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRefunds.map((r) => {
+                const isReplacement = r.resolution_type === "replacement";
+                return (
+                  <tr
+                    key={r.id}
+                    className="border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors"
                   >
-                    {r.reason_type_display}
-                  </span>
-                  <span className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
-                    Wants: {isReplacement ? "Replacement" : "Money"}
-                  </span>
-                </div>
+                    <td className="px-3 py-3 font-mono font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">
+                      #{r.order_id.slice(0, 8)}
+                    </td>
+                    <td className="px-3 py-3">
+                      <p className="font-semibold text-gray-900 dark:text-gray-100 truncate max-w-[200px]">
+                        {r.user_email}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span
+                        className={
+                          "inline-flex text-[10px] px-2.5 py-1 rounded-full font-semibold " +
+                          (r.reason_type === "unfunctional" ||
+                          r.reason_type === "damaged"
+                            ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
+                            : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
+                        }
+                      >
+                        {r.reason_type_display}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-[11px] font-bold text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {isReplacement ? "Replacement" : "Money"}
+                    </td>
+                    <td className="px-3 py-3 font-bold text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
+                      {r.amount} ETB
+                    </td>
+                    <td className="px-3 py-3">
+                      <span
+                        className={
+                          "inline-flex text-[10px] px-2.5 py-1 rounded-full font-semibold uppercase " +
+                          (r.status === "requested"
+                            ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+                            : r.status === "approved"
+                            ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+                            : r.status === "rejected"
+                            ? "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+                            : "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400")
+                        }
+                      >
+                        {r.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {new Date(r.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRefundId(r.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold py-1.5 px-3 transition-colors"
+                      >
+                        <Eye size={13} /> View
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-                <div className="mb-3 rounded-xl bg-gray-50 dark:bg-gray-800/60 border border-gray-100 dark:border-gray-800 p-3">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">
-                    Customer reason
+      {/* DETAILS MODAL */}
+      {selectedRefund && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setSelectedRefundId(null)}
+        >
+          <div
+            className="bg-white dark:bg-gray-900 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800 p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4 pr-2 pb-3 border-b border-gray-100 dark:border-gray-800">
+              <div className="flex items-start gap-2 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center shrink-0">
+                  <ReceiptText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-semibold text-base text-gray-900 dark:text-gray-100">
+                    Order #{selectedRefund.order_id.slice(0, 8)}
                   </p>
-                  <p className="text-xs leading-relaxed text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
-                    {r.reason}
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate mt-0.5">
+                    {selectedRefund.user_email} ·{" "}
+                    {new Date(selectedRefund.created_at).toLocaleString()}
                   </p>
                 </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <p className="font-bold text-base text-gray-900 dark:text-white tabular-nums">
+                  {selectedRefund.amount} ETB
+                </p>
+                <button
+                  onClick={() => setSelectedRefundId(null)}
+                  className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
 
-                <div className="mb-3">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
-                    Customer proof
-                  </p>
-                  {r.proof_image ? (
-                    <a
-                      href={r.proof_image}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-block"
-                    >
-                      <img
-                        src={r.proof_image}
-                        alt="Refund proof"
-                        className="w-28 h-28 object-cover rounded-xl border border-gray-200 dark:border-gray-700 hover:opacity-80 transition-opacity shadow-sm"
-                      />
-                    </a>
-                  ) : (
-                    <div className="w-28 h-28 flex items-center justify-center rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-gray-400 bg-gray-50 dark:bg-gray-800/50">
-                      <ImageOff className="w-6 h-6" />
-                    </div>
-                  )}
-                </div>
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={
+                    "inline-flex text-[10px] px-2.5 py-1 rounded-full font-semibold " +
+                    (selectedRefund.reason_type === "unfunctional" ||
+                    selectedRefund.reason_type === "damaged"
+                      ? "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
+                      : "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300")
+                  }
+                >
+                  {selectedRefund.reason_type_display}
+                </span>
+                <span className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
+                  Wants:{" "}
+                  {selectedRefund.resolution_type === "replacement"
+                    ? "Replacement"
+                    : "Money"}
+                </span>
+              </div>
 
-                {r.review_note && (
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 italic mb-3 rounded-lg border border-gray-100 dark:border-gray-800 p-2.5">
-                    <b className="not-italic">Manager note:</b> {r.review_note}
-                  </p>
+              <div className="rounded-xl bg-gray-50 dark:bg-gray-800/60 border border-gray-100 dark:border-gray-800 p-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">
+                  Customer reason
+                </p>
+                <p className="text-xs leading-relaxed text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
+                  {selectedRefund.reason}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
+                  Customer proof
+                </p>
+                {selectedRefund.proof_image ? (
+                  <a
+                    href={selectedRefund.proof_image}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block"
+                  >
+                    <img
+                      src={selectedRefund.proof_image}
+                      alt="Refund proof"
+                      className="w-32 h-32 object-cover rounded-xl border border-gray-200 dark:border-gray-700 hover:opacity-80 transition-opacity shadow-sm"
+                    />
+                  </a>
+                ) : (
+                  <div className="w-32 h-32 flex items-center justify-center rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-gray-400 bg-gray-50 dark:bg-gray-800/50">
+                    <ImageOff className="w-6 h-6" />
+                  </div>
                 )}
+              </div>
 
-                {/* PROGRESS TRACKER FOR APPROVED REFUNDS */}
-                {r.status === "approved" && (
-                  <div className="mb-3 mt-3 p-2 bg-blue-50 dark:bg-blue-950/20 rounded border border-blue-100 dark:border-blue-900 text-[11px]">
-                    <p className="font-semibold text-blue-800 dark:text-blue-300 mb-1">
-                      Return Progress
-                    </p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      <span
-                        className={
-                          r.return_pickup_verified
-                            ? "text-emerald-600"
-                            : "text-gray-500"
-                        }
-                      >
-                        {r.return_pickup_verified ? "✓" : "○"} Picked up by
-                        shipper
-                      </span>
-                      <span
-                        className={
-                          r.store_received
-                            ? "text-emerald-600"
-                            : "text-gray-500"
-                        }
-                      >
-                        {r.store_received ? "✓" : "○"} Received at store
-                      </span>
-                      {isReplacement && (
+              {selectedRefund.review_note && (
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 italic rounded-lg border border-gray-100 dark:border-gray-800 p-2.5">
+                  <b className="not-italic">Manager note:</b>{" "}
+                  {selectedRefund.review_note}
+                </p>
+              )}
+
+              {selectedRefund.status === "approved" && (
+                <div className="p-2 bg-blue-50 dark:bg-blue-950/20 rounded border border-blue-100 dark:border-blue-900 text-[11px]">
+                  <p className="font-semibold text-blue-800 dark:text-blue-300 mb-1">
+                    Return Progress
+                  </p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    <span
+                      className={
+                        selectedRefund.return_pickup_verified
+                          ? "text-emerald-600"
+                          : "text-gray-500"
+                      }
+                    >
+                      {selectedRefund.return_pickup_verified ? "✓" : "○"} Picked
+                      up by shipper
+                    </span>
+                    <span
+                      className={
+                        selectedRefund.store_received
+                          ? "text-emerald-600"
+                          : "text-gray-500"
+                      }
+                    >
+                      {selectedRefund.store_received ? "✓" : "○"} Received at
+                      store
+                    </span>
+                    {selectedRefund.resolution_type === "replacement" && (
+                      <>
                         <span
                           className={
-                            r.replacement_dispatched
+                            selectedRefund.dispatch_pickup_verified
                               ? "text-emerald-600"
                               : "text-gray-500"
                           }
                         >
-                          {r.replacement_dispatched ? "✓" : "○"} Replacement
-                          dispatched (automatic)
+                          {selectedRefund.dispatch_pickup_verified ? "✓" : "○"}{" "}
+                          Picked from store
                         </span>
-                      )}
-                    </div>
+                        <span
+                          className={
+                            selectedRefund.replacement_dispatched
+                              ? "text-emerald-600"
+                              : "text-gray-500"
+                          }
+                        >
+                          {selectedRefund.replacement_dispatched ? "✓" : "○"}{" "}
+                          Replacement dispatched
+                        </span>
+                      </>
+                    )}
                   </div>
+                </div>
+              )}
+
+              {/* ACTIONS */}
+              <div className="flex gap-2 flex-wrap pt-4 border-t border-gray-100 dark:border-gray-800">
+                {selectedRefund.has_chat && (
+                  <button
+                    onClick={() => {
+                      const id = selectedRefund.id;
+                      setSelectedRefundId(null);
+                      setOpenRefundId(id);
+                    }}
+                    className={
+                      "text-xs px-2.5 py-1.5 rounded flex items-center gap-1 font-medium " +
+                      (selectedRefund.chat_status === "queued"
+                        ? "bg-amber-600 text-white hover:bg-amber-700"
+                        : selectedRefund.chat_status === "closed"
+                        ? "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300"
+                        : "bg-blue-600 text-white hover:bg-blue-700")
+                    }
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    {selectedRefund.chat_status === "queued"
+                      ? "Claim chat"
+                      : selectedRefund.chat_status === "closed"
+                      ? "View closed chat"
+                      : "Open chat"}
+                  </button>
                 )}
 
-                <div className="flex gap-2 flex-wrap mt-auto pt-4 border-t border-gray-100 dark:border-gray-800">
-                  {r.has_chat && (
+                {selectedRefund.status === "requested" && (
+                  <>
                     <button
-                      onClick={() => setOpenRefundId(r.id)}
-                      className={
-                        "text-xs px-2.5 py-1 rounded flex items-center gap-1 font-medium " +
-                        (r.chat_status === "queued"
-                          ? "bg-amber-600 text-white hover:bg-amber-700"
-                          : r.chat_status === "closed"
-                          ? "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300"
-                          : "bg-blue-600 text-white hover:bg-blue-700")
-                      }
+                      disabled={busy === selectedRefund.id}
+                      onClick={() => {
+                        review(selectedRefund.id, "approve");
+                        setSelectedRefundId(null);
+                      }}
+                      className="text-xs px-3 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
                     >
-                      <MessageSquare className="w-3 h-3" />
-                      {r.chat_status === "queued"
-                        ? "Claim chat"
-                        : r.chat_status === "closed"
-                        ? "View closed chat"
-                        : "Open chat"}
+                      <Check className="w-3 h-3" /> Approve
+                    </button>
+                    <button
+                      disabled={busy === selectedRefund.id}
+                      onClick={() => {
+                        review(selectedRefund.id, "reject");
+                        setSelectedRefundId(null);
+                      }}
+                      className="text-xs px-3 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
+                    >
+                      <X className="w-3 h-3" /> Reject
+                    </button>
+                  </>
+                )}
+
+                {selectedRefund.status === "approved" &&
+                  selectedRefund.resolution_type === "refund_amount" && (
+                    <button
+                      disabled={
+                        busy === selectedRefund.id ||
+                        !selectedRefund.store_received
+                      }
+                      onClick={() => {
+                        setPaymentModalId(selectedRefund.id);
+                        setSelectedRefundId(null);
+                      }}
+                      title={
+                        !selectedRefund.store_received
+                          ? "You must scan the returned item at the store first."
+                          : ""
+                      }
+                      className="text-xs px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
+                    >
+                      <DollarSign className="w-3 h-3" />
+                      {selectedRefund.store_received
+                        ? "Upload Payment Proof"
+                        : "Awaiting Return at Store"}
                     </button>
                   )}
 
-                  {r.status === "requested" && (
-                    <>
-                      <button
-                        disabled={busy === r.id}
-                        onClick={() => review(r.id, "approve")}
-                        className="text-xs px-3 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
-                      >
-                        <Check className="w-3 h-3" /> Approve
-                      </button>
-                      <button
-                        disabled={busy === r.id}
-                        onClick={() => review(r.id, "reject")}
-                        className="text-xs px-3 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
-                      >
-                        <X className="w-3 h-3" /> Reject
-                      </button>
-                    </>
-                  )}
-
-                  {/* MONEY REFUND → manager uploads payment proof */}
-                  {r.status === "approved" &&
-                    r.resolution_type === "refund_amount" && (
-                      <button
-                        disabled={busy === r.id || !canPayMoney}
-                        onClick={() => setPaymentModalId(r.id)}
-                        title={
-                          !canPayMoney
-                            ? "You must scan the returned item at the store first."
-                            : ""
-                        }
-                        className="text-xs px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 font-semibold transition-colors"
-                      >
-                        <DollarSign className="w-3 h-3" />
-                        {canPayMoney
-                          ? "Upload Payment Proof"
-                          : "Awaiting Return at Store"}
-                      </button>
-                    )}
-
-                  {/* REPLACEMENT → no button, just a status line */}
-                  {r.status === "approved" && isReplacement && (
+                {selectedRefund.status === "approved" &&
+                  selectedRefund.resolution_type === "replacement" && (
                     <div className="mt-1 text-xs font-medium w-full text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
-                      {r.replacement_dispatched ? (
+                      {selectedRefund.replacement_dispatched ? (
                         <>
                           <Truck className="w-3.5 h-3.5" />
-                          Replacement dispatched automatically. No action
-                          needed here.
+                          Replacement dispatched automatically. No action needed
+                          here.
                         </>
-                      ) : r.store_received ? (
+                      ) : selectedRefund.store_received ? (
                         <>
                           <Truck className="w-3.5 h-3.5" />
                           Return received at store — replacement is being
@@ -391,34 +553,32 @@ export default function ManageRefunds() {
                         <>
                           <Clock className="w-3.5 h-3.5" />
                           Waiting for the return to be scanned in at the store.
-                          Dispatch will happen automatically.
                         </>
                       )}
                     </div>
                   )}
 
-                  {/* MANAGER VIEW: Money refund receipt confirmation */}
-                  {r.status === "paid" &&
-                    r.resolution_type === "refund_amount" && (
-                      <div className="mt-2 text-xs font-medium w-full">
-                        {r.customer_confirmed ? (
-                          <p className="text-green-600 flex items-center gap-1">
-                            <CheckCircle2 size={14} /> Customer confirmed
-                            receiving money.
-                          </p>
-                        ) : (
-                          <p className="text-amber-600 flex items-center gap-1">
-                            <Clock size={14} /> Waiting for customer to confirm
-                            receipt.
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                  {/* MANAGER VIEW: Replacement scan confirmation */}
-                  {r.status === "paid" && isReplacement && (
+                {selectedRefund.status === "paid" &&
+                  selectedRefund.resolution_type === "refund_amount" && (
                     <div className="mt-2 text-xs font-medium w-full">
-                      {r.customer_confirmed_replacement ? (
+                      {selectedRefund.customer_confirmed ? (
+                        <p className="text-green-600 flex items-center gap-1">
+                          <CheckCircle2 size={14} /> Customer confirmed
+                          receiving money.
+                        </p>
+                      ) : (
+                        <p className="text-amber-600 flex items-center gap-1">
+                          <Clock size={14} /> Waiting for customer to confirm
+                          receipt.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                {selectedRefund.status === "paid" &&
+                  selectedRefund.resolution_type === "replacement" && (
+                    <div className="mt-2 text-xs font-medium w-full">
+                      {selectedRefund.customer_confirmed_replacement ? (
                         <p className="text-green-600 flex items-center gap-1">
                           <CheckCircle2 size={14} /> Customer confirmed
                           receiving replacement.
@@ -431,14 +591,22 @@ export default function ManageRefunds() {
                       )}
                     </div>
                   )}
-                </div>
+
+                <button
+                  onClick={() => {
+                    closeCard(selectedRefund.id);
+                    setSelectedRefundId(null);
+                  }}
+                  className="text-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 font-medium ml-auto"
+                >
+                  Hide
+                </button>
               </div>
-            );
-          })}
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Payment Modal (money refunds only) */}
       {paymentModalId !== null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white dark:bg-gray-900 rounded-lg p-5 w-full max-w-sm">

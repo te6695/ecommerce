@@ -229,6 +229,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "primary_image", "average_rating", "availability",
             "is_active", "stock",
             "live_discount",
+            "source", 
         ]
     def get_live_discount(self, obj):
         disc = obj.active_time_discount()
@@ -366,7 +367,9 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "category", "price", "discount_price",
             "brand", "tags", "is_active",
             "stock", "reorder_level",
+            "source",                       
         ]
+        read_only_fields = ["source"] 
 
     def create(self, validated_data):
         stock = validated_data.pop("stock", 0)
@@ -606,19 +609,19 @@ class RefundSerializer(serializers.ModelSerializer):
     has_chat = serializers.SerializerMethodField()
     chat_status = serializers.SerializerMethodField()
 
-    # Proxied from the linked Order model
-    return_pickup_verified = serializers.SerializerMethodField()
-    store_received = serializers.SerializerMethodField()
-    replacement_dispatched = serializers.SerializerMethodField()
+    # Real model fields — no proxy
+    return_pickup_verified = serializers.BooleanField(read_only=True)
+    store_received = serializers.BooleanField(read_only=True)
+    dispatch_pickup_verified = serializers.BooleanField(read_only=True)
+    replacement_dispatched = serializers.BooleanField(read_only=True)
+    customer_confirmed_replacement = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Refund
         fields = [
-            # identity
             "id",
             "order_id",
             "user_email",
-            # core
             "status",
             "reason",
             "reason_type",
@@ -629,20 +632,17 @@ class RefundSerializer(serializers.ModelSerializer):
             "review_note",
             "proof_image",
             "created_at",
-            # chat
             "has_chat",
             "chat_status",
-            # money refund
             "payment_reference",
             "payment_proof",
             "customer_confirmed",
-            # replacement
             "replacement_tracking_no",
             "replacement_condition",
             "customer_confirmed_replacement",
-            # progress proxies
             "return_pickup_verified",
             "store_received",
+            "dispatch_pickup_verified",
             "replacement_dispatched",
         ]
 
@@ -654,45 +654,21 @@ class RefundSerializer(serializers.ModelSerializer):
         return value
 
     def get_has_chat(self, obj):
-        # Check using the correct related_name.
-        # If you are not sure, we can fall back to checking if any ChatThread exists for this refund.
-        # 1. Try "chat" (if related_name="chat")
-        # 2. Try "chatthread" (if related_name="chatthread")
-        # 3. Try reverse query: ChatThread.objects.filter(refund=obj).exists()
         if hasattr(obj, "chat"):
             return True
         if hasattr(obj, "chatthread"):
             return True
-        # Absolute fallback, import inside to avoid circular imports if necessary
-        from .models import ChatThread 
+        from .models import ChatThread
         return ChatThread.objects.filter(refund=obj).exists()
 
     def get_chat_status(self, obj):
-        # Same logic, but return the actual status string
         if hasattr(obj, "chat"):
             return obj.chat.status
         if hasattr(obj, "chatthread"):
             return obj.chatthread.status
-        
         from .models import ChatThread
         thread = ChatThread.objects.filter(refund=obj).first()
         return thread.status if thread else None
-
-    def get_return_pickup_verified(self, obj):
-        return obj.order.status in (
-            "returning_to_store", "returned_to_store", "shipped", "delivered"
-        )
-
-    def get_store_received(self, obj):
-        return obj.order.status in (
-            "returned_to_store", "shipped", "delivered"
-        )
-
-    def get_replacement_dispatched(self, obj):
-        return (
-            obj.resolution_type == "replacement"
-            and obj.order.status in ("shipped", "delivered")
-        )
 # ============================================================
 # CHAT
 # ============================================================

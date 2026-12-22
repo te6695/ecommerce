@@ -261,7 +261,7 @@ CORS_ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,admin.myapp.test,manage.myapp.test,shop.myapp.test",
+        "http://localhost:5173,http://127.0.0.1:5173,admin.myapp.test,manage.myapp.test,shop.myapp.test,http://localhost:5174",
     ).split(",")
     if o.strip()
 ]

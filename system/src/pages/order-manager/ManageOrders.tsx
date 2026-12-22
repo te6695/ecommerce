@@ -1,9 +1,9 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Search, ChevronRight, ShieldCheck, ShieldAlert, RefreshCw,
+  Search, ShieldCheck, ShieldAlert, RefreshCw,
   X, AlertTriangle, MessageSquare, MapPin, Clock, Camera, ScanLine,
-  CheckCircle2, Send,
+  CheckCircle2, Send, Eye,
 } from "lucide-react";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -12,15 +12,11 @@ import { Html5Qrcode } from "html5-qrcode";
 import api from "../../api/axios";
 import RefundChat from "./RefundChat";
 
-// Fix leaflet marker icon
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
-  iconRetinaUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
-  iconUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
-  shadowUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
+  iconRetinaUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
+  iconUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
+  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
 });
 
 type OrderItem = {
@@ -42,12 +38,14 @@ type Refund = {
   chat_status: string | null;
   return_pickup_verified: boolean;
   store_received: boolean;
+  dispatch_pickup_verified: boolean;
   replacement_dispatched: boolean;
   customer_confirmed: boolean;
   customer_confirmed_replacement: boolean;
   payment_reference: string;
   payment_proof: string | null;
   replacement_tracking_no: string;
+  replacement_condition: string;
 };
 
 type Order = {
@@ -78,6 +76,7 @@ const SECTION_ORDER = [
   "refund_approved",
   "returning_to_store",
   "returned_to_store",
+  "replacement_ready",
   "pending",
   "paid",
   "processing",
@@ -92,6 +91,7 @@ const SECTION_META: Record<string, { label: string }> = {
   refund_approved: { label: "Refund Approved" },
   returning_to_store: { label: "Returning to Store" },
   returned_to_store: { label: "Returned to Store" },
+  replacement_ready: { label: "Replacement Ready" },
   pending: { label: "Pending Payment" },
   paid: { label: "Paid" },
   processing: { label: "Packed / Ready" },
@@ -108,7 +108,7 @@ export default function ManageOrders() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [activeSection, setActiveSection] = useState<string>("paid");
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [chatRefundId, setChatRefundId] = useState<number | null>(null);
 
   const load = async () => {
@@ -164,6 +164,11 @@ export default function ManageOrders() {
       : activeSection === "urgent_shipping"
         ? "Urgent: Paid > 24h ago"
         : SECTION_META[activeSection]?.label;
+
+  const selectedOrder = useMemo(
+    () => orders.find((o) => o.id === selectedOrderId) || null,
+    [orders, selectedOrderId]
+  );
 
   return (
     <div className="w-full text-sm">
@@ -250,77 +255,76 @@ export default function ManageOrders() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
-            {visibleOrders.map((o) => (
-              <article
-                key={o.id}
-                className="min-w-0 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm hover:shadow-md hover:border-blue-300 dark:hover:border-blue-800 transition-all"
-              >
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="min-w-0">
-                    <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-500 dark:text-gray-400">
-                      Order ID
-                    </p>
-                    <p className="font-mono text-sm font-bold text-gray-800 dark:text-gray-100 truncate">
+          {/* ===================== ORDERS TABLE ===================== */}
+          <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
+            <table className="w-full text-xs">
+              <thead className="bg-gray-50 dark:bg-gray-800/60 text-gray-600 dark:text-gray-300 uppercase text-[10px] tracking-wider">
+                <tr>
+                  <th className="text-left px-3 py-3">Order</th>
+                  <th className="text-left px-3 py-3">Customer</th>
+                  <th className="text-left px-3 py-3">Status</th>
+                  <th className="text-left px-3 py-3">Items</th>
+                  <th className="text-left px-3 py-3">Total</th>
+                  <th className="text-left px-3 py-3">Created</th>
+                  <th className="text-left px-3 py-3">Paid</th>
+                  <th className="text-right px-3 py-3">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleOrders.map((o) => (
+                  <tr
+                    key={o.id}
+                    className="border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors"
+                  >
+                    <td className="px-3 py-3 font-mono font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">
                       #{o.id.slice(0, 8)}
-                    </p>
-                  </div>
-                  <div className="shrink-0 flex flex-col items-end gap-1">
-                    <StatusPill status={o.status} label={o.status_display} />
-                    {o.warranty_active && (
-                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                        <ShieldCheck size={11} /> Warranty
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mb-3">
-                  <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                    {o.full_name}
-                  </p>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 flex items-start gap-1.5">
-                    <MapPin size={13} className="shrink-0 mt-0.5 text-blue-500" />
-                    <span className="line-clamp-2">{o.shipping_address || "No address provided"}</span>
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 p-3 mb-3">
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Created</p>
-                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200 truncate">
-                      {new Date(o.created_at).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Paid</p>
-                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200 truncate">
-                      {o.paid_at ? new Date(o.paid_at).toLocaleDateString() : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Items</p>
-                    <p className="text-xs font-medium text-gray-700 dark:text-gray-200">
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-gray-900 dark:text-gray-100 truncate">
+                          {o.full_name}
+                        </p>
+                        <p className="text-[11px] text-gray-500 flex items-center gap-1">
+                          <MapPin size={11} className="text-blue-500 shrink-0" />
+                          <span className="truncate max-w-[220px]">
+                            {o.shipping_address || "No address"}
+                          </span>
+                        </p>
+                      </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <StatusPill status={o.status} label={o.status_display} />
+                      {o.warranty_active && (
+                        <span className="block mt-1 text-[10px] text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                          <ShieldCheck size={10} /> Warranty
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-gray-700 dark:text-gray-300">
                       {o.items.length}
-                    </p>
-                  </div>
-                  <div className="text-right min-w-0">
-                    <p className="text-[10px] text-gray-500 dark:text-gray-400">Total</p>
-                    <p className="text-sm font-bold text-blue-600 dark:text-blue-400 truncate">
+                    </td>
+                    <td className="px-3 py-3 font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                       {o.total_amount} ETB
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrder(o)}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 px-3 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-                >
-                  View Details <ChevronRight size={14} />
-                </button>
-              </article>
-            ))}
+                    </td>
+                    <td className="px-3 py-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {new Date(o.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-3 py-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {o.paid_at ? new Date(o.paid_at).toLocaleDateString() : "—"}
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrderId(o.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold py-1.5 px-3 transition-colors"
+                      >
+                        <Eye size={13} /> View
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -328,7 +332,7 @@ export default function ManageOrders() {
       {selectedOrder && (
         <OrderModal
           order={selectedOrder}
-          onClose={() => setSelectedOrder(null)}
+          onClose={() => setSelectedOrderId(null)}
           onReviewRefund={() => navigate("/staff/refunds")}
           onOpenChat={(refundId) => setChatRefundId(refundId)}
           onRefresh={load}
@@ -340,7 +344,7 @@ export default function ManageOrders() {
           refundId={chatRefundId}
           onClose={() => {
             setChatRefundId(null);
-            setSelectedOrder(null);
+            setSelectedOrderId(null);
             load();
           }}
         />
@@ -350,7 +354,7 @@ export default function ManageOrders() {
 }
 
 // ============================================================================
-// ORDER MODAL
+// ORDER MODAL (all detailed info lives here)
 // ============================================================================
 function OrderModal({
   order,
@@ -511,66 +515,80 @@ function OrderModal({
               </div>
             </section>
 
-            {/* =============================================================
-                SCANNER — SHIPPER PICKUPS (Normal & Returns)
-               ============================================================= */}
-            {["paid", "processing", "refund_approved"].includes(order.status) && (
+            {/* SCANNER 1 — Pick up return from customer */}
+            {order.status === "refund_approved" && (
               <ScanSection
-                title={
-                  order.status === "refund_approved"
-                    ? "Pick Up Return From Customer"
-                    : "Shipper Verification"
-                }
-                subtitle={
-                  order.status === "refund_approved"
-                    ? "Scan the package QR to confirm the returned item has been collected."
-                    : "Scan the barcode on the package to confirm pickup."
-                }
-                accent={order.status === "refund_approved" ? "orange" : "indigo"}
+                title="Pick Up Return From Customer"
+                subtitle="Scan the package QR to confirm the returned item has been collected."
+                accent="orange"
                 orderId={order.id}
-                endpoint="/store/manage/orders/scan/"
-                successMessage={
-                  order.status === "refund_approved"
-                    ? "Return picked up. Deliver to store."
-                    : "Order verified. Status updated to Shipped."
-                }
+                endpoint="/store/manage/orders/refund-scan/"
+                action="pickup"
+                successMessage="Return picked up. Deliver to store."
                 onRefresh={onRefresh}
                 onClose={onClose}
               />
             )}
 
-            {/* =============================================================
-                RETURNED_TO_STORE — branch: replacement vs money
-               ============================================================= */}
-            {order.status === "returned_to_store" && refund && (
-              <>
-                {isReplacement ? (
-                  <ScanSection
-                    title="Dispatch Replacement"
-                    subtitle="Pack the replacement, print the slip, then scan to dispatch."
-                    accent="purple"
-                    orderId={order.id}
-                    endpoint="/store/manage/orders/refund-scan/"
-                    action="replace"
-                    successMessage="Replacement dispatched. Shipper will deliver."
-                    onRefresh={onRefresh}
-                    onClose={onClose}
-                  />
-                ) : (
-                  <MarkRefundPaidSection
-                    refund={refund}
-                    onRefresh={() => {
-                      onRefresh();
-                      onClose();
-                    }}
-                  />
-                )}
-              </>
+            {/* SCANNER 2 — Normal shipper pickup */}
+            {!isReplacement && ["paid", "processing"].includes(order.status) && (
+              <ScanSection
+                title="Shipper Verification"
+                subtitle="Scan the barcode on the package to confirm pickup."
+                accent="indigo"
+                orderId={order.id}
+                endpoint="/store/manage/orders/scan/"
+                successMessage="Order verified. Status updated to Shipped."
+                onRefresh={onRefresh}
+                onClose={onClose}
+              />
             )}
 
-            {/* =============================================================
-                REFUND REQUESTED — review + chat
-               ============================================================= */}
+           
+            {/* RETURNED_TO_STORE */}
+{order.status === "returned_to_store" && refund && (
+  <>
+    {isReplacement ? (
+      <ScanSection
+        title="Dispatch Replacement"
+        subtitle="Pack the replacement, print the slip, then scan to dispatch."
+        accent="purple"
+        orderId={order.id}
+        endpoint="/store/manage/orders/refund-scan/"
+        action="replace"
+        successMessage="Replacement dispatched. Shipper will deliver."
+        onRefresh={onRefresh}
+        onClose={onClose}
+      />
+    ) : (
+      <section className="border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl p-4 text-xs space-y-1">
+        <p className="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+          <CheckCircle2 size={14} /> Item Received at Store
+        </p>
+        <p className="text-emerald-700 dark:text-emerald-400">
+          The returned item has been received. This money refund is now handled by the Refund Manager on the Refund Management page.
+        </p>
+      </section>
+    )}
+  </>
+)}
+
+            {/* SCANNER 3 — Replacement pickup */}
+            {order.status === "replacement_ready" && isReplacement && (
+              <ScanSection
+                title="Pick Replacement From Store"
+                subtitle="Scan the replacement package QR to confirm pickup for delivery."
+                accent="purple"
+                orderId={order.id}
+                endpoint="/store/manage/orders/refund-scan/"
+                action="dispatch_pickup"
+                successMessage="Replacement picked up. Out for delivery."
+                onRefresh={onRefresh}
+                onClose={onClose}
+              />
+            )}
+
+            {/* REFUND REQUESTED */}
             {order.status === "refund_requested" && refund && (
               <section className="border border-orange-200 dark:border-orange-900 bg-orange-50 dark:bg-orange-950/20 rounded-xl p-4 space-y-3">
                 <div className="flex items-start gap-2">
@@ -613,9 +631,7 @@ function OrderModal({
               </section>
             )}
 
-            {/* =============================================================
-                REFUND PROGRESS BANNER
-               ============================================================= */}
+            {/* REFUND PROGRESS */}
             {refund && ["approved", "paid"].includes(refund.status) && (
               <section className="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 rounded-xl p-3 text-xs space-y-1">
                 <p className="font-bold text-blue-800 dark:text-blue-300">
@@ -623,6 +639,12 @@ function OrderModal({
                 </p>
                 <Step done={refund.return_pickup_verified} label="Picked up from customer" />
                 <Step done={refund.store_received} label="Received at store" />
+                {isReplacement && (
+                  <Step
+                    done={refund.dispatch_pickup_verified}
+                    label="Picked from store"
+                  />
+                )}
                 {isReplacement ? (
                   <Step done={refund.replacement_dispatched} label="Replacement dispatched" />
                 ) : (
@@ -630,13 +652,25 @@ function OrderModal({
                 )}
               </section>
             )}
-            {refund && refund.status === "paid" && isReplacement && (
+
+            {refund && refund.status === "paid" && isReplacement && refund.customer_confirmed_replacement && (
               <section className="border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl p-3 text-xs">
                 <p className="font-bold text-emerald-800 dark:text-emerald-300">
                   Replacement Delivered
                 </p>
                 <p className="text-emerald-700 dark:text-emerald-400 mt-1">
                   The customer has confirmed receipt of the replacement.
+                </p>
+              </section>
+            )}
+
+            {refund && refund.status === "paid" && isReplacement && !refund.customer_confirmed_replacement && (
+              <section className="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 rounded-xl p-3 text-xs">
+                <p className="font-bold text-blue-800 dark:text-blue-300">
+                  Replacement Out for Delivery
+                </p>
+                <p className="text-blue-700 dark:text-blue-400 mt-1">
+                  Replacement dispatched. Waiting for the customer to scan and confirm receipt.
                 </p>
               </section>
             )}
@@ -659,7 +693,7 @@ function OrderModal({
               </section>
             )}
 
-            {order.confirmed_by_customer && !["refund_requested", "refund_approved", "returning_to_store", "returned_to_store"].includes(order.status) && (
+            {order.confirmed_by_customer && !["refund_requested", "refund_approved", "returning_to_store", "returned_to_store", "replacement_ready"].includes(order.status) && (
               <section
                 className={`p-4 rounded-xl border ${order.delivery_condition === "ok"
                   ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-900 text-emerald-800"
@@ -709,7 +743,7 @@ function ScanSection({
   accent: "indigo" | "orange" | "purple";
   orderId: string;
   endpoint: string;
-  action?: "pickup" | "receive" | "replace";
+  action?: "pickup" | "receive" | "replace" | "dispatch_pickup";
   successMessage: string;
   onRefresh: () => void;
   onClose: () => void;
@@ -919,8 +953,7 @@ function MarkRefundPaidSection({
             Send Money Refund
           </h3>
           <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">
-            Item received at store. Send{" "}
-            <b>{refund.amount} ETB</b> and record the reference.
+            Item received at store. Send <b>{refund.amount} ETB</b> and record the reference.
           </p>
         </div>
       </div>
@@ -957,7 +990,7 @@ function MarkRefundPaidSection({
 }
 
 // ============================================================================
-// STEP (refund progress indicator)
+// STEP
 // ============================================================================
 function Step({ done, label }: { done: boolean; label: string }) {
   return (
@@ -990,6 +1023,8 @@ function StatusPill({ status, label }: { status: string; label: string }) {
     paid: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
     processing:
       "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400",
+    replacement_ready:
+      "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-300",
     shipped:
       "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400",
     delivered:

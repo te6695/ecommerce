@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 import {
-  Users, Package, ShoppingCart, CircleDollarSign, Download,
-  FileText, Clock, AlertTriangle, TrendingUp, RefreshCcw, ShieldAlert, Tag, Percent
+  Users, Package, CircleDollarSign, Download,
+  Clock, AlertTriangle, TrendingUp, Tag, Truck
 } from "lucide-react";
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend
+  PieChart, Pie, Cell, Legend, Tooltip, ResponsiveContainer
 } from "recharts";
 
 type Transaction = {
@@ -16,6 +15,13 @@ type Transaction = {
   date: string;
   amount: number;
   status: string;
+};
+
+type PeriodBlock = {
+  orders: number;
+  goods_revenue: number;
+  transport_fee: number;
+  total_revenue: number;
 };
 
 type ReportData = {
@@ -27,35 +33,149 @@ type ReportData = {
   outOfStock?: number;
   appeals?: number;
   blocked_customers?: number;
-  orders?: { total: number; pending: number; paid: number; processing: number; shipped: number; delivered: number; canceled: number; };
+  orders?: {
+    total: number; pending: number; paid: number; processing: number;
+    shipped: number; delivered: number; canceled: number;
+  };
   returns?: { total: number; pending: number; reason_damaged: number; reason_wrong: number; };
   revenue?: number;
+  transport_fee_total?: number;
   revenue_breakdown?: {
     regular_sales: number;
     discount_sales: number;
-    items_sold_on_discount: { product_name: string; quantity: number; price_sold: number; total: number }[];
+    items_sold_on_discount: {
+      product_name: string; quantity: number; price_sold: number; total: number;
+    }[];
   };
   avgOrderValue?: number;
   recentTransactions: Transaction[];
   categoryMix?: { name: string; revenue: number; sold: number }[];
+  sales_reports?: { daily: PeriodBlock; weekly: PeriodBlock; monthly: PeriodBlock; };
+  registration_rates?: { daily: number; weekly: number; monthly: number; total: number; };
+  order_table?: any[];
+  product_table?: any[];
+  customer_table?: any[];
 };
 
 const COLORS = ["#088F61", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6"];
 
+// ------------------------------------------------------------------
+// Download helper: HTML-table based .xls (opens in Excel)
+// ------------------------------------------------------------------
+function downloadExcel(filename: string, rows: (string | number)[][]) {
+  let html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body><table border="1">`;
+  rows.forEach((row) => {
+    html += `<tr>${row.map((cell) => `<td>${cell ?? ""}</td>`).join("")}</tr>`;
+  });
+  html += `</table></body></html>`;
+
+  const blob = new Blob([html], { type: "application/vnd.ms-excel" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${filename}.xls`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+// ------------------------------------------------------------------
+// Download helper: CSV
+// ------------------------------------------------------------------
+function downloadCSV(filename: string, rows: (string | number)[][]) {
+  const csvContent =
+    "data:text/csv;charset=utf-8," +
+    rows.map((e) => e.map((cell) => `"${cell ?? ""}"`).join(",")).join("\n");
+
+  const link = document.createElement("a");
+  link.setAttribute("href", encodeURI(csvContent));
+  link.setAttribute("download", `${filename}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+// ------------------------------------------------------------------
+// Reusable download buttons
+// ------------------------------------------------------------------
+function DownloadButtons({
+  filename,
+  rows,
+}: {
+  filename: string;
+  rows: (string | number)[][];
+}) {
+  return (
+    <div className="flex items-center gap-2 print:hidden">
+      <button
+        onClick={() => downloadExcel(filename, rows)}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#088F61] text-white text-xs font-medium hover:bg-[#066f4b]"
+      >
+        <Download size={13} /> Excel
+      </button>
+      <button
+        onClick={() => downloadCSV(filename, rows)}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-gray-300 dark:border-gray-700 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        <Download size={13} /> CSV
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Daily / Weekly / Monthly segmented switch
+// ------------------------------------------------------------------
+type Period = "daily" | "weekly" | "monthly";
+
+function PeriodSwitch({
+  value,
+  onChange,
+}: {
+  value: Period;
+  onChange: (p: Period) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-1 print:hidden">
+      {(["daily", "weekly", "monthly"] as Period[]).map((p) => (
+        <button
+          key={p}
+          onClick={() => onChange(p)}
+          className={`px-3 py-1 rounded-md text-xs font-medium capitalize transition ${
+            value === p
+              ? "bg-white dark:bg-gray-700 text-[#088F61] shadow-sm"
+              : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+          }`}
+        >
+          {p}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function ViewReports() {
   const { user } = useAuth();
-  
+
   const perms = user?.effective_permissions || [];
   const isAdmin = perms.includes("*") || user?.is_superuser;
 
-  const showProducts = isAdmin || perms.includes("manage_products") || perms.includes("manage_inventory");
+  const showProducts =
+    isAdmin || perms.includes("manage_products") || perms.includes("manage_inventory");
   const showOrders = isAdmin || perms.includes("manage_orders");
-  const showUsers = isAdmin || perms.includes("manage_users") || perms.includes("block_customer");
+  const showUsers =
+    isAdmin || perms.includes("manage_users") || perms.includes("block_customer");
 
-  const [activeTab, setActiveTab] = useState<"overview" | "inventory" | "orders" | "admin">("overview");
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "inventory" | "orders" | "admin"
+  >("overview");
+
+  // Switchable periods
+  const [salesPeriod, setSalesPeriod] = useState<Period>("daily");
+  const [regPeriod, setRegPeriod] = useState<Period>("daily");
+
   const [data, setData] = useState<ReportData>({
     recentTransactions: [],
-    categoryMix: []
+    categoryMix: [],
   });
   const [loading, setLoading] = useState(true);
 
@@ -63,7 +183,7 @@ export default function ViewReports() {
     const fetchData = async () => {
       setLoading(true);
       try {
-        if (showProducts || showOrders) {
+        if (showProducts || showOrders || showUsers) {
           const { data } = await api.get("/store/dashboard/stats/");
           setData({
             users: data.users,
@@ -76,11 +196,17 @@ export default function ViewReports() {
             orders: data.orders,
             returns: data.returns,
             revenue: data.revenue,
+            transport_fee_total: data.transport_fee_total,
             revenue_breakdown: data.revenue_breakdown,
             avgOrderValue: data.avg_order_value,
             recentTransactions: data.recent_transactions || [],
             categoryMix: data.category_mix || [],
             blocked_customers: data.blocked_customers,
+            sales_reports: data.sales_reports,
+            registration_rates: data.registration_rates,
+            order_table: data.order_table || [],
+            product_table: data.product_table || [],
+            customer_table: data.customer_table || [],
           });
         }
       } catch (error) {
@@ -90,60 +216,84 @@ export default function ViewReports() {
       }
     };
     fetchData();
-  }, [showProducts, showOrders]);
+  }, [showProducts, showOrders, showUsers]);
 
-  const handleExportCSV = () => {
-    const rows: string[][] = [];
-    rows.push(["STORE REPORT"]);
-    rows.push([`Generated By:`, user?.email || "Staff", `Role:`, user?.role || "N/A"]);
-    rows.push([`Date:`, new Date().toLocaleDateString()]);
-    rows.push([]);
-
-    if (showOrders && data.orders) {
-      rows.push(["ORDER PIPELINE"]);
-      rows.push(["Total Orders", data.orders.total.toString()]);
-      rows.push(["Pending", data.orders.pending.toString()]);
-      rows.push(["Processing", data.orders.processing.toString()]);
-      rows.push(["Shipped", data.orders.shipped.toString()]);
-      rows.push(["Delivered", data.orders.delivered.toString()]);
-      rows.push(["Canceled", data.orders.canceled.toString()]);
-      rows.push([]);
-      
-      rows.push(["FINANCIALS"]);
-      rows.push(["Total Revenue (ETB)", data.revenue?.toString() || "0"]);
-      rows.push(["Regular Sales", data.revenue_breakdown?.regular_sales?.toString() || "0"]);
-      rows.push(["Time-Limited Promo Sales", data.revenue_breakdown?.discount_sales?.toString() || "0"]);
-      rows.push(["Avg Order Value", data.avgOrderValue?.toString() || "0"]);
-      rows.push([]);
-
-      if (data.revenue_breakdown?.items_sold_on_discount && data.revenue_breakdown.items_sold_on_discount.length > 0) {
-        rows.push(["PROMO ITEMS SOLD"]);
-        rows.push(["Product Name", "Qty", "Price Sold (ETB)", "Total (ETB)"]);
-        data.revenue_breakdown.items_sold_on_discount.forEach(item => {
-          rows.push([item.product_name, item.quantity.toString(), item.price_sold.toString(), item.total.toString()]);
-        });
-        rows.push([]);
-      }
-    }
-
-    if (showProducts) {
-      rows.push(["INVENTORY"]);
-      rows.push(["Active Products", data.products?.toString() || "0"]);
-      rows.push(["Low Stock Alerts", data.lowStock?.toString() || "0"]);
-      rows.push(["Out of Stock", data.outOfStock?.toString() || "0"]);
-      rows.push([]);
-    }
-
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + rows.map(e => e.map(cell => `"${cell}"`).join(",")).join("\n");
-
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI(csvContent));
-    link.setAttribute("download", `report_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  // ------------------------------------------------------------------
+  // Row builders for each downloadable section
+  // ------------------------------------------------------------------
+  const salesReportRows = (period: Period): (string | number)[][] => {
+    const p = data.sales_reports?.[period];
+    if (!p) return [];
+    return [
+      ["SALES REPORT", period.toUpperCase()],
+      ["Generated By", user?.email || ""],
+      ["Date", new Date().toLocaleDateString()],
+      [],
+      ["Orders", "Goods Revenue", "Transport Fee", "Total Revenue"],
+      [p.orders, p.goods_revenue, p.transport_fee, p.total_revenue],
+    ];
   };
+
+  const financialRows = (): (string | number)[][] => [
+    ["FINANCIALS"],
+    ["Metric", "ETB"],
+    ["Total Revenue", data.revenue ?? 0],
+    ["Transport Fee Total", data.transport_fee_total ?? 0],
+    ["Regular Sales", data.revenue_breakdown?.regular_sales ?? 0],
+    ["Promo Sales", data.revenue_breakdown?.discount_sales ?? 0],
+    ["Avg Order Value", data.avgOrderValue ?? 0],
+  ];
+
+  const pipelineRows = (): (string | number)[][] => [
+    ["ORDER PIPELINE"],
+    ["Metric", "Count"],
+    ["Total Orders", data.orders?.total ?? 0],
+    ["Pending", data.orders?.pending ?? 0],
+    ["Paid", data.orders?.paid ?? 0],
+    ["Processing", data.orders?.processing ?? 0],
+    ["Shipped", data.orders?.shipped ?? 0],
+    ["Delivered", data.orders?.delivered ?? 0],
+    ["Canceled", data.orders?.canceled ?? 0],
+  ];
+
+  const orderTableRows = (): (string | number)[][] => [
+    ["ALL ORDERS (DETAIL)"],
+    ["ID", "Customer", "Full Name", "Phone", "Status", "Total", "Transport Fee", "Zone", "Items", "Created", "Paid At"],
+    ...(data.order_table || []).map((o) => [
+      o.id, o.user_email, o.full_name, o.phone, o.status,
+      o.total_amount, o.delivery_fee, o.delivery_zone,
+      o.items_count, o.created_at || "", o.paid_at || "",
+    ]),
+  ];
+
+  const productTableRows = (): (string | number)[][] => [
+    ["ALL PRODUCTS (DETAIL)"],
+    ["ID", "Name", "Category", "Price", "Discount Price", "Stock", "Image Stock", "Active", "Created"],
+    ...(data.product_table || []).map((p) => [
+      p.id, p.name, p.category, p.price,
+      p.discount_price ?? "", p.stock, p.image_stock,
+      p.is_active ? "Yes" : "No", p.created_at || "",
+    ]),
+  ];
+
+  const customerTableRows = (): (string | number)[][] => [
+    ["ALL CUSTOMERS (DETAIL)"],
+    ["ID", "Email", "Full Name", "Phone", "Active", "Blocked", "Joined"],
+    ...(data.customer_table || []).map((c) => [
+      c.id, c.email, c.full_name, c.phone,
+      c.is_active ? "Yes" : "No", c.is_blocked ? "Yes" : "No",
+      c.date_joined || "",
+    ]),
+  ];
+
+  const registrationRows = (period: Period): (string | number)[][] => [
+    ["CUSTOMER REGISTRATION RATE", period.toUpperCase()],
+    ["Generated By", user?.email || ""],
+    ["Date", new Date().toLocaleDateString()],
+    [],
+    ["New Customers", data.registration_rates?.[period] ?? 0],
+    ["Total Customers", data.registration_rates?.total ?? data.users ?? 0],
+  ];
 
   if (loading) {
     return (
@@ -155,7 +305,6 @@ export default function ViewReports() {
 
   return (
     <div className="print-only p-4 sm:p-6 max-w-7xl mx-auto space-y-6 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
-      
       {/* PRINT HEADER */}
       <div className="hidden print:block mb-6 border-b pb-4 border-gray-300">
         <h1 className="text-3xl font-bold text-black">Business Report</h1>
@@ -170,264 +319,451 @@ export default function ViewReports() {
           <h3 className="text-2xl font-bold">Reports & Analytics</h3>
           <p className="text-sm text-gray-500">Role-based business intelligence.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={handleExportCSV} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50">
-            <Download className="w-4 h-4" /> Export CSV
-          </button>
-          <button onClick={() => window.print()} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-[#088F61] rounded-lg hover:bg-[#088F61]/90">
-            <FileText className="w-4 h-4" /> Print PDF
-          </button>
-        </div>
       </div>
 
       {/* TABS */}
-      <div className="flex border-b border-gray-200 dark:border-gray-800 print:hidden overflow-x-auto">
-        <TabButton active={activeTab === "overview"} onClick={() => setActiveTab("overview")} label="Overview" />
-        {showProducts && <TabButton active={activeTab === "inventory"} onClick={() => setActiveTab("inventory")} label="Inventory & Store" />}
-        {showOrders && <TabButton active={activeTab === "orders"} onClick={() => setActiveTab("orders")} label="Orders & Fulfillment" />}
-        {showUsers && <TabButton active={activeTab === "admin"} onClick={() => setActiveTab("admin")} label="System & Users" />}
+      <div className="flex gap-2 border-b border-gray-200 dark:border-gray-800 print:hidden">
+        {[
+          { key: "overview", label: "Overview" },
+          ...(showProducts ? [{ key: "inventory", label: "Inventory" }] : []),
+          ...(showOrders ? [{ key: "orders", label: "Orders" }] : []),
+          ...(showUsers ? [{ key: "admin", label: "Customers" }] : []),
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            onClick={() => setActiveTab(tab.key as any)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${
+              activeTab === tab.key
+                ? "border-[#088F61] text-[#088F61]"
+                : "border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      {/* ========================================================= */}
-      {/* 1. OVERVIEW TAB                                           */}
-      {/* ========================================================= */}
+      {/* ================= OVERVIEW ================= */}
       {activeTab === "overview" && (
-        <div className="space-y-6 animate-in fade-in">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-4">
-            {showOrders && <KpiCard title="Total Revenue" value={`${data.revenue?.toLocaleString() || "0"} ETB`} icon={CircleDollarSign} color="text-[#088F61]" bg="bg-[#088F61]/10" />}
-            {showOrders && <KpiCard title="Avg Order Value" value={`${data.avgOrderValue?.toLocaleString() || "0"} ETB`} icon={TrendingUp} color="text-blue-600" bg="bg-blue-100" />}
-            {showProducts && <KpiCard title="Active Products" value={data.products?.toLocaleString() || "0"} icon={Package} color="text-purple-600" bg="bg-purple-100" />}
-            {showUsers && <KpiCard title="Total Users" value={data.users?.toLocaleString() || "0"} icon={Users} color="text-emerald-600" bg="bg-emerald-100" />}
+        <div className="space-y-6">
+          {/* KPI cards */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {showOrders && (
+              <>
+                <StatCard icon={<CircleDollarSign size={18} />} label="Total Revenue" value={`${(data.revenue ?? 0).toFixed(2)} ETB`} />
+                <StatCard icon={<Truck size={18} />} label="Transport Fees" value={`${(data.transport_fee_total ?? 0).toFixed(2)} ETB`} />
+                <StatCard icon={<TrendingUp size={18} />} label="Avg Order Value" value={`${(data.avgOrderValue ?? 0).toFixed(2)} ETB`} />
+                <StatCard icon={<Clock size={18} />} label="Total Orders" value={data.orders?.total ?? 0} />
+              </>
+            )}
+            {showProducts && (
+              <>
+                <StatCard icon={<Package size={18} />} label="Products" value={data.products ?? 0} />
+                <StatCard icon={<AlertTriangle size={18} />} label="Low Stock" value={data.lowStock ?? 0} />
+                <StatCard icon={<AlertTriangle size={18} />} label="Out of Stock" value={data.outOfStock ?? 0} />
+              </>
+            )}
+            {showUsers && (
+              <>
+                <StatCard icon={<Users size={18} />} label="Customers" value={data.registration_rates?.total ?? data.users ?? 0} />
+                <StatCard icon={<Users size={18} />} label="New (30d)" value={data.new_customers_30d ?? 0} />
+              </>
+            )}
           </div>
 
-          {/* NEW: REVENUE BREAKDOWN (PROMOS VS REGULAR) */}
+          {/* Sales report with switchable period + its own download */}
+          {showOrders && data.sales_reports && (
+            <Section
+              title="Sales Report"
+              icon={<Tag size={16} />}
+              right={
+                <div className="flex items-center gap-2">
+                  <PeriodSwitch value={salesPeriod} onChange={setSalesPeriod} />
+                  <DownloadButtons
+                    filename={`sales_${salesPeriod}_${new Date().toISOString().split("T")[0]}`}
+                    rows={salesReportRows(salesPeriod)}
+                  />
+                </div>
+              }
+            >
+              <SalesPeriodView p={data.sales_reports[salesPeriod]} period={salesPeriod} />
+            </Section>
+          )}
+
+          {/* Financials with own download */}
           {showOrders && data.revenue_breakdown && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-              <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Regular Sales</p>
-                  <p className="text-2xl font-bold mt-1 text-gray-900 dark:text-gray-100">
-                    {data.revenue_breakdown.regular_sales.toLocaleString()} ETB
-                  </p>
+            <Section
+              title="Financials"
+              icon={<CircleDollarSign size={16} />}
+              right={
+                <DownloadButtons
+                  filename={`financials_${new Date().toISOString().split("T")[0]}`}
+                  rows={financialRows()}
+                />
+              }
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2 text-sm">
+                  <Row label="Regular Sales" value={`${data.revenue_breakdown.regular_sales.toFixed(2)} ETB`} />
+                  <Row label="Promo Sales" value={`${data.revenue_breakdown.discount_sales.toFixed(2)} ETB`} />
+                  <Row label="Transport Fees" value={`${(data.transport_fee_total ?? 0).toFixed(2)} ETB`} />
+                  <Row label="Total Revenue" value={`${(data.revenue ?? 0).toFixed(2)} ETB`} />
                 </div>
-                <div className="p-3 bg-gray-100 dark:bg-gray-800 rounded-full">
-                  <ShoppingCart className="w-6 h-6 text-gray-600 dark:text-gray-400" />
+                <div className="h-48">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={[
+                          { name: "Regular", value: data.revenue_breakdown.regular_sales },
+                          { name: "Promo", value: data.revenue_breakdown.discount_sales },
+                        ]}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={40}
+                        outerRadius={70}
+                      >
+                        {COLORS.slice(0, 2).map((c, i) => (
+                          <Cell key={i} fill={c} />
+                        ))}
+                      </Pie>
+                      <Legend />
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
-              <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-5 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-medium text-red-600 uppercase tracking-wider">Time-Limited Promo Sales</p>
-                  <p className="text-2xl font-bold mt-1 text-red-700 dark:text-red-400">
-                    {data.revenue_breakdown.discount_sales.toLocaleString()} ETB
-                  </p>
-                </div>
-                <div className="p-3 bg-red-100 dark:bg-red-900/40 rounded-full">
-                  <Percent className="w-6 h-6 text-red-600 dark:text-red-400" />
-                </div>
-              </div>
-            </div>
+            </Section>
           )}
 
-          {/* Recent Transactions Table */}
-          {showOrders && (
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm overflow-hidden mt-6 print:border-gray-400 print:shadow-none">
-              <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center print:bg-gray-100">
-                <h3 className="text-sm font-semibold print:text-black">Recent Transactions</h3>
+          {/* Pipeline with own download */}
+          {showOrders && data.orders && (
+            <Section
+              title="Order Pipeline"
+              icon={<Clock size={16} />}
+              right={
+                <DownloadButtons
+                  filename={`order_pipeline_${new Date().toISOString().split("T")[0]}`}
+                  rows={pipelineRows()}
+                />
+              }
+            >
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <Row label="Total" value={data.orders.total.toString()} />
+                <Row label="Pending" value={data.orders.pending.toString()} />
+                <Row label="Paid" value={data.orders.paid.toString()} />
+                <Row label="Processing" value={data.orders.processing.toString()} />
+                <Row label="Shipped" value={data.orders.shipped.toString()} />
+                <Row label="Delivered" value={data.orders.delivered.toString()} />
+                <Row label="Canceled" value={data.orders.canceled.toString()} />
               </div>
+            </Section>
+          )}
+
+          {/* Recent transactions with own download */}
+          {showOrders && data.recentTransactions.length > 0 && (
+            <Section
+              title="Recent Transactions"
+              icon={<TrendingUp size={16} />}
+              right={
+                <DownloadButtons
+                  filename={`recent_transactions_${new Date().toISOString().split("T")[0]}`}
+                  rows={[
+                    ["ID", "Customer", "Date", "Amount", "Status"],
+                    ...data.recentTransactions.map((t) => [
+                      t.id, t.user_email, new Date(t.date).toLocaleDateString(), t.amount, t.status,
+                    ]),
+                  ]}
+                />
+              }
+            >
               <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase text-gray-500 print:bg-white print:text-black print:border-b">
-                    <tr>
-                      <th className="px-6 py-3 font-medium">Order ID</th>
-                      <th className="px-6 py-3 font-medium">Date</th>
-                      <th className="px-6 py-3 font-medium">Customer Email</th>
-                      <th className="px-6 py-3 font-medium text-right">Amount</th>
-                      <th className="px-6 py-3 font-medium text-right">Status</th>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-gray-500 border-b">
+                      <th className="py-2">ID</th>
+                      <th className="py-2">Customer</th>
+                      <th className="py-2">Date</th>
+                      <th className="py-2">Amount</th>
+                      <th className="py-2">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800 print:divide-gray-300">
-                    {data.recentTransactions.map((tx) => (
-                      <tr key={tx.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                        <td className="px-6 py-3 font-mono text-xs text-gray-500 print:text-black">#{tx.id.slice(0, 8).toUpperCase()}</td>
-                        <td className="px-6 py-3 text-gray-600 dark:text-gray-300 print:text-black">{new Date(tx.date).toLocaleDateString()}</td>
-                        <td className="px-6 py-3 font-medium print:text-black">{tx.user_email}</td>
-                        <td className="px-6 py-3 text-right font-semibold text-[#088F61] print:text-black">{tx.amount.toLocaleString()} ETB</td>
-                        <td className="px-6 py-3 text-right">
-                          <span className="px-2 py-1 bg-gray-100 dark:bg-gray-800 rounded text-xs capitalize print:bg-white print:border print:border-gray-300 print:text-black">{tx.status}</span>
-                        </td>
+                  <tbody>
+                    {data.recentTransactions.map((t) => (
+                      <tr key={t.id} className="border-b last:border-0">
+                        <td className="py-2 font-mono text-xs">{t.id.slice(0, 8)}</td>
+                        <td className="py-2">{t.user_email}</td>
+                        <td className="py-2">{new Date(t.date).toLocaleDateString()}</td>
+                        <td className="py-2">{t.amount.toFixed(2)} ETB</td>
+                        <td className="py-2">{t.status}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
+            </Section>
           )}
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* 2. INVENTORY TAB                                          */}
-      {/* ========================================================= */}
+      {/* ================= INVENTORY ================= */}
       {activeTab === "inventory" && showProducts && (
-        <div className="space-y-6 animate-in fade-in">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:grid-cols-3">
-            <KpiCard title="Active Products" value={data.products?.toLocaleString() || "0"} icon={Package} color="text-blue-600" bg="bg-blue-100" />
-            <KpiCard title="Low Stock Alerts" value={data.lowStock?.toLocaleString() || "0"} icon={AlertTriangle} color="text-amber-600" bg="bg-amber-100" />
-            <KpiCard title="Out of Stock" value={data.outOfStock?.toLocaleString() || "0"} icon={ShieldAlert} color="text-red-600" bg="bg-red-100" />
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatCard icon={<Package size={18} />} label="Products" value={data.products ?? 0} />
+            <StatCard icon={<Package size={18} />} label="Categories" value={data.categories ?? 0} />
+            <StatCard icon={<AlertTriangle size={18} />} label="Low Stock" value={data.lowStock ?? 0} />
+            <StatCard icon={<AlertTriangle size={18} />} label="Out of Stock" value={data.outOfStock ?? 0} />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:hidden">
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 sm:p-6 shadow-sm">
-              <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[#088F61]" /> Category Mix (Revenue)
-              </h3>
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.categoryMix} layout="vertical" margin={{ left: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#374151" opacity={0.2} />
-                    <XAxis type="number" tick={{ fontSize: 12 }} />
-                    <YAxis dataKey="name" type="category" tick={{ fontSize: 11 }} width={100} />
-                    <Tooltip />
-                    <Bar dataKey="revenue" fill="#088F61" radius={[0, 4, 4, 0]} barSize={20} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-            
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 sm:p-6 shadow-sm flex flex-col justify-center items-center text-center">
-              <Package className="w-12 h-12 text-gray-300 mb-3" />
-              <h3 className="text-sm font-semibold">Restock Action Required</h3>
-              <p className="text-xs text-gray-500 mt-2">
-                You have <strong>{data.lowStock}</strong> items running low and <strong>{data.outOfStock}</strong> items completely out of stock.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* 3. ORDERS & FULFILLMENT TAB                               */}
-      {/* ========================================================= */}
-      {activeTab === "orders" && showOrders && (
-        <div className="space-y-6 animate-in fade-in">
-          {/* Order Pipeline */}
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
-            <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
-              <RefreshCcw className="w-4 h-4 text-blue-600" /> Order Pipeline
-            </h3>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              <PipelineStat label="Pending" value={data.orders?.pending} color="text-amber-600" />
-              <PipelineStat label="Processing" value={data.orders?.processing} color="text-blue-600" />
-              <PipelineStat label="Shipped" value={data.orders?.shipped} color="text-purple-600" />
-              <PipelineStat label="Delivered" value={data.orders?.delivered} color="text-[#088F61]" />
-              <PipelineStat label="Canceled" value={data.orders?.canceled} color="text-red-600" />
-            </div>
-          </div>
-
-          {/* Returns & Refunds */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <KpiCard title="Total Returns" value={data.returns?.total?.toLocaleString() || "0"} icon={RefreshCcw} color="text-gray-600" bg="bg-gray-100" />
-            <KpiCard title="Pending Refunds" value={data.returns?.pending?.toLocaleString() || "0"} icon={Clock} color="text-amber-600" bg="bg-amber-100" />
-            <KpiCard title="Damaged Items" value={data.returns?.reason_damaged?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
-          </div>
-
-          {/* NEW: PROMO ITEMS SOLD TABLE */}
-          {data.revenue_breakdown?.items_sold_on_discount && data.revenue_breakdown.items_sold_on_discount.length > 0 && (
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-sm overflow-hidden mt-6 print:border-gray-400 print:shadow-none">
-              <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex items-center gap-2 print:bg-gray-100">
-                <Tag className="w-4 h-4 text-red-600" />
-                <h3 className="text-sm font-semibold print:text-black">Top Promotional Sales</h3>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase text-gray-500 print:bg-white print:text-black print:border-b">
-                    <tr>
-                      <th className="px-6 py-3 font-medium">Product</th>
-                      <th className="px-6 py-3 font-medium text-center">Qty Sold</th>
-                      <th className="px-6 py-3 font-medium text-right">Price Sold</th>
-                      <th className="px-6 py-3 font-medium text-right">Total Revenue</th>
+          <Section
+            title="All Products"
+            icon={<Package size={16} />}
+            right={
+              <DownloadButtons
+                filename={`products_${new Date().toISOString().split("T")[0]}`}
+                rows={productTableRows()}
+              />
+            }
+          >
+            <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-white dark:bg-gray-900">
+                  <tr className="text-left text-gray-500 border-b">
+                    <th className="py-2">Name</th>
+                    <th className="py-2">Category</th>
+                    <th className="py-2">Price</th>
+                    <th className="py-2">Discount</th>
+                    <th className="py-2">Stock</th>
+                    <th className="py-2">Image Stock</th>
+                    <th className="py-2">Active</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.product_table || []).map((p) => (
+                    <tr key={p.id} className="border-b last:border-0">
+                      <td className="py-2 font-medium">{p.name}</td>
+                      <td className="py-2">{p.category}</td>
+                      <td className="py-2">{p.price.toFixed(2)}</td>
+                      <td className="py-2">{p.discount_price != null ? p.discount_price.toFixed(2) : "—"}</td>
+                      <td className="py-2">{p.stock}</td>
+                      <td className="py-2">{p.image_stock}</td>
+                      <td className="py-2">{p.is_active ? "Yes" : "No"}</td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800 print:divide-gray-300">
-                    {data.revenue_breakdown.items_sold_on_discount.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                        <td className="px-6 py-3 font-medium text-gray-900 dark:text-gray-100 print:text-black">{item.product_name}</td>
-                        <td className="px-6 py-3 text-center text-gray-600 dark:text-gray-300 print:text-black">{item.quantity}</td>
-                        <td className="px-6 py-3 text-right text-gray-600 dark:text-gray-300 print:text-black">{item.price_sold.toLocaleString()} ETB</td>
-                        <td className="px-6 py-3 text-right font-semibold text-[#088F61] print:text-black">{item.total.toLocaleString()} ETB</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          )}
+          </Section>
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* 4. ADMIN TAB                                              */}
-      {/* ========================================================= */}
+      {/* ================= ORDERS ================= */}
+      {activeTab === "orders" && showOrders && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatCard icon={<Clock size={18} />} label="Total Orders" value={data.orders?.total ?? 0} />
+            <StatCard icon={<Clock size={18} />} label="Pending" value={data.orders?.pending ?? 0} />
+            <StatCard icon={<TrendingUp size={18} />} label="Delivered" value={data.orders?.delivered ?? 0} />
+            <StatCard icon={<Truck size={18} />} label="Transport Fees" value={`${(data.transport_fee_total ?? 0).toFixed(2)} ETB`} />
+          </div>
+
+          <Section
+            title="All Orders (Detail)"
+            icon={<Clock size={16} />}
+            right={
+              <DownloadButtons
+                filename={`orders_${new Date().toISOString().split("T")[0]}`}
+                rows={orderTableRows()}
+              />
+            }
+          >
+            <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-white dark:bg-gray-900">
+                  <tr className="text-left text-gray-500 border-b">
+                    <th className="py-2">ID</th>
+                    <th className="py-2">Customer</th>
+                    <th className="py-2">Full Name</th>
+                    <th className="py-2">Status</th>
+                    <th className="py-2">Total</th>
+                    <th className="py-2">Transport</th>
+                    <th className="py-2">Zone</th>
+                    <th className="py-2">Items</th>
+                    <th className="py-2">Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.order_table || []).map((o) => (
+                    <tr key={o.id} className="border-b last:border-0">
+                      <td className="py-2 font-mono text-xs">{o.id.slice(0, 8)}</td>
+                      <td className="py-2">{o.user_email}</td>
+                      <td className="py-2">{o.full_name}</td>
+                      <td className="py-2">{o.status}</td>
+                      <td className="py-2">{o.total_amount.toFixed(2)}</td>
+                      <td className="py-2">{o.delivery_fee.toFixed(2)}</td>
+                      <td className="py-2">{o.delivery_zone}</td>
+                      <td className="py-2">{o.items_count}</td>
+                      <td className="py-2">{o.created_at ? new Date(o.created_at).toLocaleDateString() : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+        </div>
+      )}
+
+      {/* ================= ADMIN / CUSTOMERS ================= */}
       {activeTab === "admin" && showUsers && (
-        <div className="space-y-6 animate-in fade-in">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <KpiCard title="Total Users" value={data.users?.toLocaleString() || "0"} icon={Users} color="text-purple-600" bg="bg-purple-100" />
-            <KpiCard title="New Customers (30d)" value={data.new_customers_30d?.toLocaleString() || "0"} icon={TrendingUp} color="text-emerald-600" bg="bg-emerald-100" />
-            <KpiCard title="Pending Appeals" value={data.appeals?.toLocaleString() || "0"} icon={AlertTriangle} color="text-red-600" bg="bg-red-100" />
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatCard icon={<Users size={18} />} label="Total Customers" value={data.registration_rates?.total ?? data.users ?? 0} />
+            <StatCard icon={<Users size={18} />} label="New Today" value={data.registration_rates?.daily ?? 0} />
+            <StatCard icon={<Users size={18} />} label="New This Week" value={data.registration_rates?.weekly ?? 0} />
+            <StatCard icon={<Users size={18} />} label="New This Month" value={data.registration_rates?.monthly ?? 0} />
           </div>
 
-          <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-6 print:border-black print:bg-white">
-            <h3 className="text-sm font-semibold text-red-800 dark:text-red-300 mb-2 flex items-center gap-2 print:text-black">
-              <ShieldAlert className="w-4 h-4" /> System Security
-            </h3>
-            <p className="text-xs text-red-600 dark:text-red-400 print:text-black">
-              You currently have <strong>{data.blocked_customers || 0}</strong> blocked users!
-            </p>
-          </div>
+          <Section
+            title="Customer Registration Rate"
+            icon={<Users size={16} />}
+            right={
+              <div className="flex items-center gap-2">
+                <PeriodSwitch value={regPeriod} onChange={setRegPeriod} />
+                <DownloadButtons
+                  filename={`registrations_${regPeriod}_${new Date().toISOString().split("T")[0]}`}
+                  rows={registrationRows(regPeriod)}
+                />
+              </div>
+            }
+          >
+            <div className="flex items-center gap-3 text-sm">
+              <span className="capitalize font-medium">{regPeriod}</span>
+              <span className="text-2xl font-bold text-[#088F61]">
+                {data.registration_rates?.[regPeriod] ?? 0}
+              </span>
+              <span className="text-gray-500">new customers</span>
+            </div>
+          </Section>
+
+          <Section
+            title="All Customers"
+            icon={<Users size={16} />}
+            right={
+              <DownloadButtons
+                filename={`customers_${new Date().toISOString().split("T")[0]}`}
+                rows={customerTableRows()}
+              />
+            }
+          >
+            <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-white dark:bg-gray-900">
+                  <tr className="text-left text-gray-500 border-b">
+                    <th className="py-2">Email</th>
+                    <th className="py-2">Full Name</th>
+                    <th className="py-2">Phone</th>
+                    <th className="py-2">Active</th>
+                    <th className="py-2">Blocked</th>
+                    <th className="py-2">Joined</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.customer_table || []).map((c) => (
+                    <tr key={c.id} className="border-b last:border-0">
+                      <td className="py-2">{c.email}</td>
+                      <td className="py-2">{c.full_name}</td>
+                      <td className="py-2">{c.phone}</td>
+                      <td className="py-2">{c.is_active ? "Yes" : "No"}</td>
+                      <td className="py-2">{c.is_blocked ? "Yes" : "No"}</td>
+                      <td className="py-2">{c.date_joined ? new Date(c.date_joined).toLocaleDateString() : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
         </div>
       )}
-
     </div>
   );
 }
 
-// --- Helper Components ---
-
-function TabButton({ active, onClick, label }: { active: boolean, onClick: () => void, label: string }) {
+// ------------------------------------------------------------------
+// Presentational helpers
+// ------------------------------------------------------------------
+function StatCard({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string | number;
+}) {
   return (
-    <button
-      onClick={onClick}
-      className={`px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-        active 
-          ? "border-[#088F61] text-[#088F61]" 
-          : "border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function PipelineStat({ label, value, color }: { label: string, value?: number, color: string }) {
-  return (
-    <div className="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4 text-center border border-gray-100 dark:border-gray-800">
-      <p className="text-xs text-gray-500 mb-1">{label}</p>
-      <p className={`text-2xl font-bold ${color}`}>{value || 0}</p>
+    <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 flex items-center gap-3">
+      <div className="p-2 rounded-lg bg-[#088F61]/10 text-[#088F61]">{icon}</div>
+      <div>
+        <p className="text-xs text-gray-500">{label}</p>
+        <p className="text-lg font-bold">{value}</p>
+      </div>
     </div>
   );
 }
 
-function KpiCard({ title, value, icon: Icon, color, bg }: any) {
+function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm print:border-gray-400 print:shadow-none">
-      <div className="flex justify-between items-start">
-        <div>
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider print:text-gray-700">{title}</p>
-          <p className="text-2xl font-bold mt-2 print:text-black">{value}</p>
-        </div>
-        <div className={`p-2.5 rounded-lg ${bg} ${color} print:hidden`}>
-          <Icon className="w-5 h-5" />
-        </div>
+    <div className="flex justify-between border-b py-1 last:border-0">
+      <span className="text-gray-500">{label}</span>
+      <span className="font-medium">{value}</span>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  icon,
+  right,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h4 className="font-semibold flex items-center gap-2">
+          {icon} {title}
+        </h4>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SalesPeriodView({ p, period }: { p: PeriodBlock; period: Period }) {
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+      <div className="rounded-lg bg-gray-50 dark:bg-gray-800 p-3">
+        <p className="text-xs text-gray-500 capitalize">{period} Orders</p>
+        <p className="text-lg font-bold">{p.orders}</p>
+      </div>
+      <div className="rounded-lg bg-gray-50 dark:bg-gray-800 p-3">
+        <p className="text-xs text-gray-500">Goods Revenue</p>
+        <p className="text-lg font-bold">{p.goods_revenue.toFixed(2)} ETB</p>
+      </div>
+      <div className="rounded-lg bg-gray-50 dark:bg-gray-800 p-3">
+        <p className="text-xs text-gray-500">Transport Fee</p>
+        <p className="text-lg font-bold">{p.transport_fee.toFixed(2)} ETB</p>
+      </div>
+      <div className="rounded-lg bg-gray-50 dark:bg-gray-800 p-3">
+        <p className="text-xs text-gray-500">Total Revenue</p>
+        <p className="text-lg font-bold text-[#088F61]">
+          {p.total_revenue.toFixed(2)} ETB
+        </p>
       </div>
     </div>
   );

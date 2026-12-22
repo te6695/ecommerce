@@ -76,6 +76,11 @@ class ProductListView(APIView):
         if not _is_manager(request.user):
             qs = qs.filter(is_active=True)
 
+        # --- source filter ---
+        src = request.query_params.get("source")
+        if src in ("manual", "supplier"):
+            qs = qs.filter(source=src)
+
         # --- text search ---
         q = request.query_params.get("search")
         if q:
@@ -97,7 +102,7 @@ class ProductListView(APIView):
         if max_p:
             qs = qs.filter(price__lte=max_p)
 
-        # --- in_stock: consider both Inventory and per-image stock ---
+        # --- in_stock ---
         if request.query_params.get("in_stock") == "true":
             qs = qs.filter(
                 Q(inventory__stock__gt=0) | Q(images__stock__gt=0)
@@ -121,20 +126,18 @@ class ProductListView(APIView):
         sort = request.query_params.get("sort", "newest")
         now = timezone.now()
 
-        # 1. Annotate a flag for whether the product has an active time discount
         live_discount_condition = Case(
             When(
                 time_discounts__is_active=True,
                 time_discounts__starts_at__lte=now,
                 time_discounts__ends_at__gte=now,
-                then=Value(1)
+                then=Value(1),
             ),
             default=Value(0),
-            output_field=IntegerField()
+            output_field=IntegerField(),
         )
         qs = qs.annotate(has_live_discount=live_discount_condition)
 
-        # 2. Apply sorting (always prioritizing live discounts first)
         if sort == "price_asc":
             qs = qs.annotate(
                 effective_price=Coalesce("discount_price", "price")
@@ -148,13 +151,10 @@ class ProductListView(APIView):
                 avg_rating=Avg("reviews__rating")
             ).order_by("-has_live_discount", "-avg_rating")
         else:
-            # Default "newest" or any other sort
             qs = qs.order_by("-has_live_discount", "-created_at")
 
-        # Prevent duplicate rows caused by joins in Case/When
         qs = qs.distinct()
 
-        # --- pagination ---
         page = int(request.query_params.get("page", 1))
         page_size = int(request.query_params.get("page_size", 12))
         start, end = (page - 1) * page_size, page * page_size
@@ -170,7 +170,6 @@ class ProductListView(APIView):
                 items, many=True, context={"request": request}
             ).data,
         })
-
 class ProductDetailView(APIView):
     permission_classes = [AllowAny]
 
@@ -1728,9 +1727,6 @@ class AdminShippingReviewView(APIView):
         )
 
 
-# ============================================================
-# DELIVERY CONFIRMATION (customer)
-# ============================================================
 class OrderConfirmDeliveryView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1740,8 +1736,6 @@ class OrderConfirmDeliveryView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Order not found."}, status=404)
 
-        # ✅ Only block if it's already confirmed. 
-        # Allow it regardless of status, so replacements and edge cases work.
         if order.confirmed_by_customer:
             return Response({"error": "Already confirmed."}, status=400)
 
@@ -1771,18 +1765,32 @@ class OrderConfirmDeliveryView(APIView):
         order.status = "delivered"
         order.delivery_condition = condition
         order.delivery_condition_note = condition_note
-
-        # Warranty starts when the customer CONFIRMS
         order.warranty_expires_at = timezone.now() + timedelta(
             hours=order.warranty_hours
         )
+
+        # Sync replacement refund so refund and order never disagree
+        refund = order.refunds.filter(resolution_type="replacement").first()
+        if refund:
+            refund.status = "paid"
+            refund.customer_confirmed_replacement = True
+            refund.customer_confirmed_replacement_at = delivered_at
+            refund.replacement_condition = condition
+            refund.save(update_fields=[
+                "status",
+                "customer_confirmed_replacement",
+                "customer_confirmed_replacement_at",
+                "replacement_condition",
+            ])
+            order.replacement_delivered_at = delivered_at
 
         order.save(update_fields=[
             "status", "delivered_at", "confirmed_by_customer",
             "delivery_condition", "delivery_condition_note",
             "warranty_expires_at", "updated_at",
+            "replacement_delivered_at",
         ])
-        
+
         return Response(OrderSerializer(order, context={"request": request}).data)
 class RefundChatView(APIView):
     permission_classes = [IsAuthenticated]
@@ -2709,48 +2717,26 @@ class CustomerConfirmRefundView(APIView):
                         ),
                     )
 
-        # ======================================================
-        # CUSTOMER CONFIRMED REPLACEMENT
-        # (This action is what marks the refund paid, so it
-        #  must NOT require refund.status == "paid" up front.)
-        # ======================================================
         elif action == "confirm_replacement":
             if refund.resolution_type != "replacement":
-                return Response(
-                    {"error": "This is not a replacement request."},
-                    status=400,
-                )
+                return Response({"error": "This is not a replacement request."}, status=400)
 
             if refund.customer_confirmed_replacement:
-                return Response(
-                    {"error": "Already confirmed."},
-                    status=400,
-                )
+                return Response({"error": "Already confirmed."}, status=400)
 
-            # Require prior scan verification: the frontend must
-            # have called CustomerVerifyDeliveryScanView, and the
-            # store must have dispatched the replacement.
             order = refund.order
             if (
-                order.status != "shipped"
+                order.status not in ("shipped", "replacement_ready")
                 or not refund.replacement_dispatched
             ):
                 return Response(
-                    {
-                        "error": (
-                            "Replacement is not ready for confirmation. "
-                            "Scan the package first."
-                        )
-                    },
+                    {"error": "Replacement is not ready for confirmation. Scan the package first."},
                     status=400,
                 )
 
             condition = request.data.get("condition", "ok")
             if condition not in ["ok", "damaged"]:
-                return Response(
-                    {"error": "Condition must be 'ok' or 'damaged'."},
-                    status=400,
-                )
+                return Response({"error": "Condition must be 'ok' or 'damaged'."}, status=400)
 
             now = timezone.now()
 
@@ -2765,38 +2751,28 @@ class CustomerConfirmRefundView(APIView):
                 "replacement_condition",
             ])
 
-            # Complete the order
             order.status = "delivered"
             order.delivered_at = now
             order.confirmed_by_customer = True
             order.delivery_condition = condition
             order.replacement_delivered_at = now
-            order.replacement_shipped_by = order.shipped_by
-            order.warranty_expires_at = now + timedelta(
-                hours=order.warranty_hours
-            )
+            order.replacement_shipped_by = order.replacement_shipped_by or order.shipped_by
+            order.warranty_expires_at = now + timedelta(hours=order.warranty_hours)
             order.save(update_fields=[
-                "status",
-                "delivered_at",
-                "confirmed_by_customer",
-                "delivery_condition",
-                "replacement_delivered_at",
-                "replacement_shipped_by",
-                "warranty_expires_at",
+                "status", "delivered_at", "confirmed_by_customer",
+                "delivery_condition", "replacement_delivered_at",
+                "replacement_shipped_by", "warranty_expires_at",
             ])
 
             from accounts.models import Notification
-
             if refund.reviewed_by:
                 Notification.objects.create(
                     user=refund.reviewed_by,
                     notification_type="refund",
                     title="Customer Confirmed Replacement",
                     message=(
-                        f"{request.user.full_name} confirmed "
-                        f"receipt of the replacement for order "
-                        f"#{refund.order_id}. "
-                        f"Condition reported: {condition}."
+                        f"{request.user.full_name} confirmed receipt of the replacement "
+                        f"for order #{refund.order_id}. Condition reported: {condition}."
                     ),
                     link=f"/refunds/{refund.id}",
                     metadata={
@@ -2806,11 +2782,8 @@ class CustomerConfirmRefundView(APIView):
                         "customer_id": str(request.user.id),
                         "condition": condition,
                     },
-                    dedupe_key=(
-                        f"customer-confirmed-replacement-{refund.id}"
-                    ),
+                    dedupe_key=f"customer-confirmed-replacement-{refund.id}",
                 )
-
         return Response({"message": "Confirmation saved successfully."})
 class ManagerChatUnreadCountView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
@@ -2848,43 +2821,98 @@ class DashboardStatsView(APIView):
     def get(self, request):
         user = request.user
         data = {}
-        
-        # Permission Checks
-        can_products = user.is_superuser or user.has_perm_code("manage_products")
-        can_inventory = user.is_superuser or user.has_perm_code("manage_inventory")
-        can_orders = user.is_superuser or user.has_perm_code("manage_orders")
-        can_users = user.is_superuser or user.has_perm_code("manage_users")
-        
+
+        # ------------------------------------------------------
+        # PERMISSION CHECKS (role-based)
+        # ------------------------------------------------------
+        is_admin = bool(user.is_superuser or (user.role and user.role.name == "admin"))
+        can_products = is_admin or user.has_perm_code("manage_products")
+        can_inventory = is_admin or user.has_perm_code("manage_inventory")
+        can_orders = is_admin or user.has_perm_code("manage_orders")
+        can_users = is_admin or user.has_perm_code("manage_users")
+
         if not (can_products or can_orders or can_inventory or can_users):
             return Response({"error": "No permission to view reports."}, status=403)
 
-        # ==========================================
-        # 1. STORE MANAGER: Inventory & Local Performance
-        # ==========================================
+        now = timezone.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = today_start - timedelta(days=today_start.weekday())
+        month_start = today_start.replace(day=1)
+
+        # ------------------------------------------------------
+        # HELPER: sales aggregation for a period
+        # ------------------------------------------------------
+        def _sales_for(since):
+            qs = Order.objects.filter(
+                created_at__gte=since,
+                status__in=["paid", "processing", "shipped", "delivered"],
+            )
+            agg = qs.aggregate(
+                product_rev=Sum("total_amount"),
+                transport=Sum("delivery_fee"),
+            )
+            grand = float(agg["product_rev"] or 0)
+            transport = float(agg["transport"] or 0)
+            goods = grand - transport
+            return {
+                "orders": qs.count(),
+                "goods_revenue": round(goods, 2),
+                "transport_fee": round(transport, 2),
+                "total_revenue": round(grand, 2),
+            }
+
+        # ------------------------------------------------------
+        # 1. STORE MANAGER: Inventory + product table
+        # ------------------------------------------------------
         if can_products or can_inventory:
             data["products"] = Product.objects.count()
             data["categories"] = Category.objects.count()
-            data["low_stock"] = Inventory.objects.filter(stock__lte=F('reorder_level')).count()
+            data["low_stock"] = Inventory.objects.filter(
+                stock__lte=F("reorder_level")
+            ).count()
             data["out_of_stock"] = Inventory.objects.filter(stock=0).count()
-            
-            # Category Mix (Revenue by Category)
-            category_mix = Category.objects.annotate(
-                revenue=Sum('products__orderitem__unit_price'),
-                items_sold=Sum('products__orderitem__quantity')
-            ).filter(items_sold__gt=0).order_by('-revenue')[:5]
-            
+
+            category_mix = (
+                Category.objects.annotate(
+                    revenue=Sum("products__orderitem__unit_price"),
+                    items_sold=Sum("products__orderitem__quantity"),
+                )
+                .filter(items_sold__gt=0)
+                .order_by("-revenue")[:5]
+            )
             data["category_mix"] = [
-                {"name": c.name, "revenue": float(c.revenue or 0), "sold": c.items_sold} 
+                {"name": c.name, "revenue": float(c.revenue or 0), "sold": c.items_sold}
                 for c in category_mix
             ]
 
-        # ==========================================
-        # 2. ORDER MANAGER: Fulfillment & Pipeline & DISCOUNTS
-        # ==========================================
+            product_rows = []
+            for p in (
+                Product.objects.select_related("category", "inventory")
+                .prefetch_related("images")
+                .order_by("name")
+            ):
+                inv = getattr(p, "inventory", None)
+                stock = inv.stock if inv else 0
+                image_stock = sum((img.stock or 0) for img in p.images.all())
+                product_rows.append({
+                    "id": str(p.id),
+                    "name": p.name,
+                    "category": p.category.name if p.category else "",
+                    "price": float(p.price),
+                    "discount_price": float(p.discount_price) if p.discount_price else None,
+                    "stock": stock,
+                    "image_stock": image_stock,
+                    "is_active": p.is_active,
+                    "created_at": p.created_at.isoformat() if p.created_at else None,
+                })
+            data["product_table"] = product_rows
+
+        # ------------------------------------------------------
+        # 2. ORDER MANAGER: Pipeline, revenue, transport, tables
+        # ------------------------------------------------------
         if can_orders:
             orders = Order.objects.all()
-            
-            # Pipeline
+
             data["orders"] = {
                 "total": orders.count(),
                 "pending": orders.filter(status="pending").count(),
@@ -2895,7 +2923,6 @@ class DashboardStatsView(APIView):
                 "canceled": orders.filter(status="canceled").count(),
             }
 
-            # Returns & Refunds
             data["returns"] = {
                 "total": Refund.objects.count(),
                 "pending": Refund.objects.filter(status="requested").count(),
@@ -2903,17 +2930,15 @@ class DashboardStatsView(APIView):
                 "reason_wrong": Refund.objects.filter(reason_type="wrong_item").count(),
             }
 
-            # --- NEW: TIME-LIMITED DISCOUNT SALES BREAKDOWN ---
-            
-            # 1. Get all OrderItems from successful orders
-            valid_orders = orders.filter(status__in=["paid", "processing", "shipped", "delivered"])
-            order_items = OrderItem.objects.filter(order__in=valid_orders).select_related('product')
-            
-            # 2. Separate Discounted vs Regular Sales
-            # An item is considered "discounted" if it has an active time discount OR was sold at a price lower than the product's base price.
+            # Revenue + time-limited discount breakdown
+            valid_orders = orders.filter(
+                status__in=["paid", "processing", "shipped", "delivered"]
+            )
+            order_items = OrderItem.objects.filter(
+                order__in=valid_orders
+            ).select_related("product")
+
             discount_items = []
-            regular_items = []
-            
             total_revenue = 0.0
             discount_revenue = 0.0
 
@@ -2921,20 +2946,17 @@ class DashboardStatsView(APIView):
                 item_rev = float(item.subtotal)
                 total_revenue += item_rev
 
-                # Check if this product was sold during a time-limited discount
-                # If the item's unit_price is less than the product's current_price (base price), it was discounted.
                 is_discounted = False
                 if item.product:
-                    base_price = float(item.product.discount_price or item.product.price)
+                    base_price = float(
+                        item.product.discount_price or item.product.price
+                    )
                     if float(item.unit_price) < base_price:
                         is_discounted = True
-                
-                # Fallback check: see if the product actually has a time discount record
-                # covering the time this order was created.
                 if item.product and not is_discounted:
                     if item.product.time_discounts.filter(
-                        starts_at__lte=item.order.created_at, 
-                        ends_at__gte=item.order.created_at
+                        starts_at__lte=item.order.created_at,
+                        ends_at__gte=item.order.created_at,
                     ).exists():
                         is_discounted = True
 
@@ -2944,89 +2966,124 @@ class DashboardStatsView(APIView):
                         "product_name": item.product_name,
                         "quantity": item.quantity,
                         "price_sold": float(item.unit_price),
-                        "total": item_rev
+                        "total": item_rev,
                     })
-                else:
-                    regular_items.append(item_rev)
 
-            data["revenue"] = total_revenue
+            transport_agg = orders.aggregate(fee=Sum("delivery_fee"))
+            total_transport_fee = float(transport_agg["fee"] or 0)
+
+            data["revenue"] = round(total_revenue, 2)
+            data["transport_fee_total"] = round(total_transport_fee, 2)
             data["revenue_breakdown"] = {
-                "regular_sales": total_revenue - discount_revenue,
-                "discount_sales": discount_revenue,
-                "items_sold_on_discount": discount_items[:10], # Top 10 discounted items
+                "regular_sales": round(total_revenue - discount_revenue, 2),
+                "discount_sales": round(discount_revenue, 2),
+                "items_sold_on_discount": discount_items[:10],
             }
-            
-            # Basket Metrics
-            revenue_agg = valid_orders.aggregate(avg=Avg('total_amount'))
-            data["avg_order_value"] = float(revenue_agg['avg'] or 0)
 
-            # Recent Transactions (Latest 10)
-            recent = orders.select_related('user').order_by('-created_at')[:10]
+            revenue_agg = valid_orders.aggregate(avg=Avg("total_amount"))
+            data["avg_order_value"] = float(revenue_agg["avg"] or 0)
+
+            # Daily / Weekly / Monthly sales reports
+            data["sales_reports"] = {
+                "daily": _sales_for(today_start),
+                "weekly": _sales_for(week_start),
+                "monthly": _sales_for(month_start),
+            }
+
+            # Full order table (order manager)
+            order_rows = []
+            for o in (
+                orders.select_related("user")
+                .prefetch_related("items")
+                .order_by("-created_at")
+            ):
+                order_rows.append({
+                    "id": str(o.id),
+                    "user_email": o.user.email if o.user else "Guest",
+                    "full_name": o.full_name,
+                    "phone": o.phone,
+                    "status": o.status,
+                    "total_amount": float(o.total_amount),
+                    "delivery_fee": float(o.delivery_fee or 0),
+                    "delivery_zone": o.delivery_zone.name if o.delivery_zone else "",
+                    "items_count": sum(i.quantity for i in o.items.all()),
+                    "created_at": o.created_at.isoformat() if o.created_at else None,
+                    "paid_at": o.paid_at.isoformat() if o.paid_at else None,
+                })
+            data["order_table"] = order_rows
+
+            recent = orders.select_related("user").order_by("-created_at")[:10]
             data["recent_transactions"] = [
                 {
                     "id": str(o.id),
                     "user_email": o.user.email if o.user else "Guest",
                     "date": o.created_at,
                     "amount": float(o.total_amount),
-                    "status": o.status
-                } for o in recent
+                    "status": o.status,
+                }
+                for o in recent
             ]
 
-        # ==========================================
-        # 3. ADMIN: User Management
-        # ==========================================
+        # ------------------------------------------------------
+        # 3. ADMIN: User management + customer table + rates
+        # ------------------------------------------------------
         if can_users:
             data["users"] = User.objects.count()
             data["appeals"] = AccountAppeal.objects.filter(status="pending").count()
-            
-            thirty_days_ago = timezone.now() - timedelta(days=30)
+
+            thirty_days_ago = now - timedelta(days=30)
             data["new_customers_30d"] = User.objects.filter(
-                role__name="customer", 
-                date_joined__gte=thirty_days_ago
+                role__name="customer", date_joined__gte=thirty_days_ago
             ).count()
-            
+
             blocked_count = User.objects.filter(is_blocked=True).count()
             data["blocked_customers"] = blocked_count
             data["blocked_users"] = blocked_count
 
-        return Response(data)
-# ============================================================
-# FULFILLMENT: STORE MANAGER PACKING
-# ============================================================
-class StorePackOrderView(APIView):
-    permission_classes = [IsAuthenticated, HasPermCode]
-    required_permission = "manage_inventory"
+            customers = User.objects.filter(role__name="customer")
+            data["registration_rates"] = {
+                "daily": customers.filter(date_joined__gte=today_start).count(),
+                "weekly": customers.filter(date_joined__gte=week_start).count(),
+                "monthly": customers.filter(date_joined__gte=month_start).count(),
+                "total": customers.count(),
+            }
 
+            customer_rows = []
+            for u in customers.order_by("-date_joined"):
+                customer_rows.append({
+                    "id": str(u.id),
+                    "email": u.email,
+                    "full_name": getattr(u, "full_name", "") or "",
+                    "phone": getattr(u, "phone", "") or "",
+                    "is_active": u.is_active,
+                    "is_blocked": u.is_blocked,
+                    "date_joined": u.date_joined.isoformat() if u.date_joined else None,
+                })
+            data["customer_table"] = customer_rows
+
+        return Response(data)
+class StorePackOrderView(APIView):
+    ...
     def post(self, request, pk):
         order = get_object_or_404(Order, pk=pk)
         
-        # ✅ Allow packing if it's a normal paid order OR a received return
-        if order.status not in ["paid", "returned_to_store"]:
+        # Replacement orders are packed/dispatched via refund scan flow
+        refund = order.refunds.filter(status="approved").first()
+        if refund and refund.resolution_type == "replacement":
             return Response(
-                {"error": f"Order is currently {order.status}. Only paid or received returns can be packed."}, 
+                {"error": "Replacement orders are handled by the refund return flow, not manual packing."},
                 status=400
             )
-
-        # If it's a return, verify it's actually a replacement before packing
-        if order.status == "returned_to_store":
-            refund = order.refunds.filter(status="approved").first()
-            if not refund or refund.resolution_type != "replacement":
-                return Response(
-                    {"error": "This return does not require a replacement."}, 
-                    status=400
-                )
-
+        
+        if order.status != "paid":
+            return Response(
+                {"error": f"Order is currently {order.status}. Only paid orders can be packed."},
+                status=400
+            )
+        
         order.status = "processing"
         order.save(update_fields=["status", "updated_at"])
-        
-        return Response({
-            "message": "Order marked as packed and ready for shipper.", 
-            "status": order.status
-        })
-
-# ============================================================
-# FULFILLMENT: SHIPPER SCANNER
-# ============================================================
+        return Response({"message": "Order marked as packed and ready for shipper.", "status": order.status})
 class ShipperScanOrderView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_orders"
@@ -3041,9 +3098,7 @@ class ShipperScanOrderView(APIView):
         except Order.DoesNotExist:
             return Response({"error": "Invalid Order ID."}, status=404)
 
-        # ------------------------------------------------------
-        # CASE 1: SHIPPER IS PICKING UP A RETURN FROM CUSTOMER
-        # ------------------------------------------------------
+        # CASE 1: SHIPPER PICKS UP A RETURN FROM CUSTOMER
         if order.status == "refund_approved":
             refund = order.refunds.filter(status="approved").first()
             if not refund:
@@ -3064,34 +3119,29 @@ class ShipperScanOrderView(APIView):
                 "status": order.status,
             })
 
-        # ------------------------------------------------------
-        # CASE 2: SHIPPER IS PICKING UP A NORMAL OR REPLACEMENT ORDER
-        # ------------------------------------------------------
+        # Do not let the normal shipper scan pick up a replacement order
+        if order.status == "replacement_ready":
+            return Response(
+                {"error": "Replacement orders must be scanned via the refund dispatch pickup endpoint."},
+                status=400,
+            )
+
+        # CASE 2: SHIPPER PICKS UP A NORMAL ORDER
         if order.status not in ["paid", "processing"]:
             return Response({"error": f"Order is already {order.status}."}, status=400)
 
         order.status = "shipped"
-        order.confirmed_by_customer = False  # 🔥 CRITICAL: Always reset this!
-        
-        is_replacement = order.refunds.filter(resolution_type="replacement").exists()
-        update_fields = ["status", "confirmed_by_customer"]
+        order.confirmed_by_customer = False
+        order.shipped_by = request.user
+        order.save(update_fields=["status", "confirmed_by_customer", "shipped_by"])
 
-        if is_replacement:
-            order.replacement_shipped_by = request.user
-            update_fields.append("replacement_shipped_by")
-        else:
-            order.shipped_by = request.user
-            update_fields.append("shipped_by")
-
-        order.save(update_fields=update_fields)
         return Response({
             "message": "Order verified and marked as shipped.",
             "order_id": str(order.id),
             "customer_name": order.full_name,
             "address": order.shipping_address,
-            "shipper_name": request.user.full_name
+            "shipper_name": request.user.full_name,
         })
-
 # ============================================================
 # store/views.py → CustomerVerifyDeliveryScanView
 # ============================================================
@@ -3129,7 +3179,6 @@ class CustomerVerifyDeliveryScanView(APIView):
         order.confirmed_by_customer = True
         order.delivery_condition = condition
         order.warranty_expires_at = now + timedelta(hours=order.warranty_hours)
-        order.save(update_fields=["status", "delivered_at", "confirmed_by_customer", "delivery_condition", "warranty_expires_at"])
 
         # 2. If it's a replacement, complete the refund
         refund = order.refunds.filter(resolution_type="replacement").first()
@@ -3138,8 +3187,19 @@ class CustomerVerifyDeliveryScanView(APIView):
             refund.customer_confirmed_replacement = True
             refund.customer_confirmed_replacement_at = now
             refund.replacement_condition = condition
-            refund.save(update_fields=["status", "customer_confirmed_replacement", "customer_confirmed_replacement_at", "replacement_condition"])
+            refund.save(update_fields=[
+                "status",
+                "customer_confirmed_replacement",
+                "customer_confirmed_replacement_at",
+                "replacement_condition",
+            ])
+            order.replacement_delivered_at = now
 
+        order.save(update_fields=[
+            "status", "delivered_at", "confirmed_by_customer",
+            "delivery_condition", "warranty_expires_at",
+            "replacement_delivered_at",
+        ])
         return Response({
             "message": "Package verified successfully.",
             "verified": True,
@@ -3147,9 +3207,6 @@ class CustomerVerifyDeliveryScanView(APIView):
             "status": order.status,
             "is_replacement": bool(refund),
         }, status=200)
-# ============================================================
-# store/views.py  →  RefundScanProcessView
-# ============================================================
 class RefundScanProcessView(APIView):
     permission_classes = [IsAuthenticated, HasPermCode]
     required_permission = "manage_orders"
@@ -3170,7 +3227,7 @@ class RefundScanProcessView(APIView):
         if scanned_code and scanned_code.lower() != str(order.id).lower():
             return Response({"error": "This package does not belong to this order."}, status=400)
 
-        # 1. SHIPPER PICKS UP FROM CUSTOMER  (unchanged)
+        # 1. SHIPPER PICKS UP RETURN FROM CUSTOMER
         if action == "pickup":
             if order.status != "refund_approved":
                 return Response({"error": "Order is not approved for pickup yet."}, status=400)
@@ -3178,49 +3235,46 @@ class RefundScanProcessView(APIView):
             if not refund:
                 return Response({"error": "No approved refund found."}, status=400)
 
-            order.status = "returning_to_store"
-            order.return_pickup_scanned_at = timezone.now()
-            order.shipped_by = request.user
-            order.save(update_fields=["status", "return_pickup_scanned_at", "shipped_by"])
+            with transaction.atomic():
+                order.status = "returning_to_store"
+                order.return_pickup_scanned_at = timezone.now()
+                order.shipped_by = request.user
+                order.save(update_fields=["status", "return_pickup_scanned_at", "shipped_by"])
 
-            refund.return_pickup_verified = True
-            refund.return_pickup_verified_at = timezone.now()
-            refund.save(update_fields=["return_pickup_verified", "return_pickup_verified_at"])
+                refund.return_pickup_verified = True
+                refund.return_pickup_verified_at = timezone.now()
+                refund.save(update_fields=["return_pickup_verified", "return_pickup_verified_at"])
+
             return Response({"message": "Item picked up from customer. Returning to store."})
 
-        # 2. STORE MANAGER RECEIVES ITEM
+                # 2. STORE MANAGER RECEIVES RETURNED ITEM
         elif action == "receive":
-            # 🔥 FIX: Idempotency check. If it's already received, just return success!
-            if order.status == "returned_to_store" or order.status == "processing":
-                return Response({"message": "Item already received at store."})
-                
-            if order.status != "returning_to_store":
-                return Response({"error": "Order is not in transit to store."}, status=400)
-
             refund = order.refunds.filter(status="approved").first()
             if not refund:
                 return Response({"error": "No approved refund found."}, status=400)
+            if refund.store_received:
+                return Response({"message": "Item already received at store."})
+            if order.status != "returning_to_store":
+                return Response({"error": "Order is not in transit to store."}, status=400)
 
             with transaction.atomic():
-                # --- mark return received ---
-                order.return_received_at = timezone.now()
+                now = timezone.now()
+                order.return_received_at = now
+                order.confirmed_by_customer = False
+
                 refund.store_received = True
-                refund.store_received_at = timezone.now()
+                refund.store_received_at = now
 
                 if refund.resolution_type == "replacement":
-                    # AUTOMATIC DISPATCH — ready for shipper
-                    order.status = "processing"          
-                    order.replacement_dispatched_at = timezone.now()
-                    
-                    # 🔥 CRITICAL FIX: Ensure these are reset so the customer MUST scan
-                    order.confirmed_by_customer = False 
-                    
-                    refund.replacement_dispatched = True
-                    refund.replacement_dispatched_at = timezone.now()
-                    refund.customer_confirmed_replacement = False # 🔥 Ensure this is False
+                    # Store verified return -> packed and ready for shipper pickup.
+                    # Do NOT mark replacement_dispatched yet — that happens on dispatch_pickup.
+                    order.status = "replacement_ready"
+                    refund.customer_confirmed_replacement = False
 
-                    # Decrement stock
-                    order_items = Order.objects.prefetch_related("items__image", "items__product").get(pk=refund.order_id)
+                    # Decrement stock for the replacement being sent out
+                    order_items = Order.objects.prefetch_related(
+                        "items__image", "items__product"
+                    ).get(pk=refund.order_id)
                     for item in order_items.items.all():
                         if item.image:
                             item.image.stock = max(0, item.image.stock - item.quantity)
@@ -3235,26 +3289,63 @@ class RefundScanProcessView(APIView):
                     Notification.objects.create(
                         user=refund.user,
                         notification_type="refund",
-                        title="Replacement On the Way",
-                        message=f"Your returned item has arrived at the store. Your replacement for order #{refund.order_id} is now being prepared for dispatch.",
+                        title="Replacement Ready for Pickup",
+                        message=(
+                            f"Your returned item has arrived at the store. "
+                            f"Your replacement for order #{refund.order_id} is packed and ready for shipper pickup."
+                        ),
                         link=f"/refunds/{refund.id}",
-                        metadata={"event": "replacement_auto_dispatched", "refund_id": str(refund.id)},
-                        dedupe_key=f"replacement-auto-dispatched-{refund.id}",
+                        metadata={"event": "replacement_ready", "refund_id": str(refund.id)},
+                        dedupe_key=f"replacement-ready-{refund.id}",
                     )
                 else:
+                    # Money refund -> stays in returned_to_store until refund manager pays
                     order.status = "returned_to_store"
 
-                order.save(update_fields=["status", "return_received_at", "replacement_dispatched_at", "confirmed_by_customer"])
-                refund.save(update_fields=["store_received", "store_received_at", "replacement_dispatched", "replacement_dispatched_at", "customer_confirmed_replacement"])
+                order.save(update_fields=[
+                    "status", "return_received_at", "confirmed_by_customer",
+                ])
+                refund.save(update_fields=[
+                    "store_received", "store_received_at",
+                    "customer_confirmed_replacement",
+                ])
 
-            # 🔥 CRITICAL FIX: Return a success response so the frontend doesn't throw an error!
             return Response({
-                "message": "Return received at store. Replacement automatically dispatched." 
-                if refund.resolution_type == "replacement" 
-                else "Return received at store. Ready for money refund."
+                "message": (
+                    "Return received at store. Replacement ready for pickup."
+                    if refund.resolution_type == "replacement"
+                    else "Return received at store. Awaiting refund manager payment."
+                )
             })
+                # 3. ORDER MANAGER / SHIPPER PICKS REPLACEMENT FROM STORE
+        elif action == "dispatch_pickup":
+            if order.status != "replacement_ready":
+                return Response({"error": "Order is not ready for replacement pickup."}, status=400)
 
-        # 3. STORE MANAGER PACKS REPLACEMENT  (legacy — no longer needed)
+            refund = order.refunds.filter(status="approved").first()
+            if not refund or refund.resolution_type != "replacement":
+                return Response({"error": "No approved replacement refund found."}, status=400)
+
+            if refund.dispatch_pickup_verified:
+                return Response({"message": "Dispatch pickup already verified."})
+
+            with transaction.atomic():
+                now = timezone.now()
+                refund.dispatch_pickup_verified = True
+                refund.dispatch_pickup_verified_at = now
+                refund.replacement_dispatched = True
+                refund.replacement_dispatched_at = now
+                refund.save(update_fields=[
+                    "dispatch_pickup_verified", "dispatch_pickup_verified_at",
+                    "replacement_dispatched", "replacement_dispatched_at",
+                ])
+
+                order.status = "shipped"
+                order.replacement_shipped_by = request.user
+                order.save(update_fields=["status", "replacement_shipped_by"])
+
+            return Response({"message": "Replacement picked up from store. Out for delivery."})
+        # 4. LEGACY
         elif action == "replace":
             return Response({
                 "message": "Replacement is dispatched automatically when the return is received. No action needed."

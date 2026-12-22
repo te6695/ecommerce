@@ -23,11 +23,9 @@ const getCurrentDateTimeLocal = () => {
   return now.toISOString().slice(0, 16);
 };
 
-// Helper to clean ISO strings for datetime-local inputs
 const formatForInput = (isoString: string | null | undefined) => {
   if (!isoString) return "";
   try {
-    // Converts "2026-12-10T01:34:00Z" to "2026-12-10T01:34"
     return new Date(isoString).toISOString().slice(0, 16);
   } catch {
     return "";
@@ -51,7 +49,7 @@ function InlineNumber({
   useEffect(() => {
     const handler = setTimeout(() => {
       if (localVal === "") {
-        onCommit(0); // Default to 0 if cleared
+        onCommit(0);
         return;
       }
       const num = parseInt(localVal, 10);
@@ -82,6 +80,7 @@ type Product = {
   price: string; discount_price: string | null; brand: string; tags: string;
   category_slug: string | null; primary_image: string | null;
   stock: number; is_active: boolean;
+  source: "manual" | "supplier";
 };
 
 type ProductImage = {
@@ -178,7 +177,7 @@ function TimeDiscountEditor({ productId }: { productId: string }) {
   const cancelEdit = () => {
     setEditingId(null);
     setPercent("");
-    setStartsAt(getCurrentDateTimeLocal()); // Defaults to NOW
+    setStartsAt(getCurrentDateTimeLocal());
     setEndsAt("");
     setMsg(null);
   };
@@ -341,7 +340,7 @@ function AdvertisementEditor({ productId }: { productId: string }) {
     setEditingId(null);
     setTitle(""); 
     setSubtitle(""); 
-    setStartsAt(getCurrentDateTimeLocal()); // Defaults to NOW
+    setStartsAt(getCurrentDateTimeLocal());
     setEndsAt(""); 
     setBannerFile(null); 
     setDiscountId(""); 
@@ -449,6 +448,7 @@ export default function ManageProducts() {
   const categoryFilter = params.get("category") || "";
   const searchFilter = params.get("search") || "";
   const sizeFilter = params.get("size") || "";
+  const sourceFilter = params.get("source") || "";   // NEW
   const pageSize = 20;
 
   const [showForm, setShowForm] = useState(false);
@@ -461,7 +461,6 @@ export default function ManageProducts() {
   });
   const [saving, setSaving] = useState(false);
 
-  // Defaults changed to "" so placeholders show up
   const [imgDraft, setImgDraft] = useState({
     file: null as File | null, color: "", size: "M", sku: "",
     stock: "", reorder_level: "", is_primary: false,
@@ -483,7 +482,13 @@ export default function ManageProducts() {
     try {
       const [prodRes, catRes] = await Promise.all([
         api.get("/store/products/", {
-          params: { page, page_size: pageSize, category: categoryFilter, search: searchFilter, size: sizeFilter },
+          params: {
+            page, page_size: pageSize,
+            category: categoryFilter,
+            search: searchFilter,
+            size: sizeFilter,
+            source: sourceFilter || undefined,   // NEW
+          },
           headers: { "Accept-Language": "en" },
         }),
         api.get("/store/categories/", { headers: { "Accept-Language": "en" } }),
@@ -499,7 +504,10 @@ export default function ManageProducts() {
     }
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [page, categoryFilter, searchFilter, sizeFilter]);
+  useEffect(() => {
+    load();
+    /* eslint-disable-next-line */
+  }, [page, categoryFilter, searchFilter, sizeFilter, sourceFilter]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -692,9 +700,11 @@ export default function ManageProducts() {
               <h4 className="text-lg font-bold">Products</h4>
               <span className="text-[10px] text-gray-500 bg-gray-200 dark:bg-gray-800 px-1.5 py-0.5 rounded-full">{totalCount}</span>
             </div>
-            <button onClick={() => { resetForm(); setShowForm(true); }} className="flex items-center gap-1 bg-blue-600 text-white px-2.5 py-1 rounded text-xs hover:bg-blue-700">
-              <Plus size={14} /> Create
-            </button>
+            {sourceFilter !== "supplier" && (
+              <button onClick={() => { resetForm(); setShowForm(true); }} className="flex items-center gap-1 bg-blue-600 text-white px-2.5 py-1 rounded text-xs hover:bg-blue-700">
+                <Plus size={14} /> Create
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px] max-w-xs">
@@ -708,6 +718,15 @@ export default function ManageProducts() {
             <select value={categoryFilter} onChange={(e) => updateParam("category", e.target.value)} className="border rounded px-2 py-1 text-xs bg-white dark:bg-gray-800 dark:border-gray-700">
               <option value="">All categories</option>
               {categories.map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
+            </select>
+            <select
+              value={sourceFilter}
+              onChange={(e) => updateParam("source", e.target.value)}
+              className="border rounded px-2 py-1 text-xs bg-white dark:bg-gray-800 dark:border-gray-700"
+            >
+              <option value="">All sources</option>
+              <option value="manual">Manual</option>
+              <option value="supplier">Supplier</option>
             </select>
           </div>
         </div>
@@ -732,7 +751,16 @@ export default function ManageProducts() {
                       <td className="p-2">
                         <div className="flex items-center gap-2">
                           {p.primary_image ? <img src={p.primary_image} className="w-8 h-8 object-cover rounded border" /> : <div className="w-8 h-8 bg-gray-100 rounded border flex items-center justify-center"><ImageIcon size={12} className="text-gray-400" /></div>}
-                          <span className="font-medium truncate">{p.name}</span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium truncate">{p.name}</span>
+                              {p.source === "supplier" ? (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">Supplier</span>
+                              ) : (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300">Manual</span>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="p-2 text-right">{p.discount_price || p.price}</td>

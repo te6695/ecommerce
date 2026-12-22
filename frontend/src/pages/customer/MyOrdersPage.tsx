@@ -28,7 +28,7 @@ import {
   Loader2,
   Camera,
   Inbox,
-  ArrowRight,
+  Eye,
 } from "lucide-react";
 import { Html5Qrcode } from "html5-qrcode";
 import api from "../../api/axios";
@@ -63,6 +63,7 @@ type Refund = {
   customer_confirmed_replacement: boolean;
   return_pickup_verified: boolean;
   store_received: boolean;
+  dispatch_pickup_verified: boolean;
   replacement_dispatched: boolean;
 };
 
@@ -163,9 +164,10 @@ export default function MyOrdersPage() {
   }, [expandedOrderId, deleteTarget, refundOrder]);
 
   const isReplacementLeg = (o: Order) =>
-    o.status === "shipped" &&
     o.refund?.resolution_type === "replacement" &&
-    o.refund.status === "approved";
+    o.refund.status === "approved" &&
+    o.refund.replacement_dispatched &&
+    !o.refund.customer_confirmed_replacement;
 
   const canScan = (o: Order) => {
     if (o.refund?.resolution_type === "replacement") {
@@ -374,8 +376,8 @@ export default function MyOrdersPage() {
         <div className="text-center py-20 bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-700 rounded-2xl">
           <ReceiptText className="w-12 h-12 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
           <h4 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">
-            {showHistory 
-              ? t("orders.empty_history_title", "No previous orders") 
+            {showHistory
+              ? t("orders.empty_history_title", "No previous orders")
               : t("orders.empty_active_title", "No active orders")}
           </h4>
           <p className="text-gray-500 text-sm max-w-md mx-auto">
@@ -385,146 +387,103 @@ export default function MyOrdersPage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-          {visibleOrders.map((o) => {
-            const scanVerified = verifiedDeliveryOrders.has(o.id);
-            const showScanner = canScan(o);
-            const replacementLeg = isReplacementLeg(o);
+        /* ===================== ORDERS TABLE ===================== */
+        <div className="overflow-x-auto rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50 dark:bg-gray-800/60 text-gray-600 dark:text-gray-300 uppercase text-[10px] tracking-wider">
+              <tr>
+                <th className="text-left px-4 py-3">Order</th>
+                <th className="text-left px-4 py-3">Date</th>
+                <th className="text-left px-4 py-3">Items</th>
+                <th className="text-left px-4 py-3">Total</th>
+                <th className="text-left px-4 py-3">Status</th>
+                <th className="text-left px-4 py-3">Refund</th>
+                <th className="text-right px-4 py-3">Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleOrders.map((o) => {
+                const scanVerified = verifiedDeliveryOrders.has(o.id);
+                const showScanner = canScan(o);
 
-            return (
-              <div
-                key={o.id}
-                className={`relative flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition-all hover:shadow-md dark:border-gray-800 dark:bg-gray-900 ${
-                  deletingId === o.id ? "opacity-40 pointer-events-none" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50/50 px-5 py-4 dark:border-gray-800 dark:bg-gray-800/30">
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                      {t("orders.order_label", "Order")} #{o.id.slice(0, 8)}
-                    </span>
-                    <span className="text-xs text-gray-400 mt-0.5">
+                return (
+                  <tr
+                    key={o.id}
+                    className={`border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors ${
+                      deletingId === o.id ? "opacity-40 pointer-events-none" : ""
+                    }`}
+                  >
+                    <td className="px-4 py-3 font-mono font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">
+                      #{o.id.slice(0, 8)}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">
                       {new Date(o.created_at).toLocaleDateString(undefined, {
-                        year: 'numeric', month: 'short', day: 'numeric',
-                        hour: '2-digit', minute: '2-digit'
+                        year: "numeric",
+                        month: "short",
+                        day: "numeric",
                       })}
-                    </span>
-                  </div>
-                  <div className="shrink-0">
-                    <StatusPill status={o.status} label={o.status_display} />
-                  </div>
-                </div>
-
-                <div className="p-5 flex-1 flex flex-col gap-5">
-                  <OrderProgress order={o} />
-
-                  {o.refund && (
-                    <div className="relative rounded-xl border border-orange-200 bg-orange-50/50 p-4 dark:border-orange-900/50 dark:bg-orange-950/20">
-                      <div className="flex items-start justify-between gap-3 mb-4">
-                        <div>
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-400">
-                            {o.refund.resolution_type === "replacement" ? t("orders.replacement", "Replacement") : t("orders.money_refund", "Money Refund")}
-                          </p>
-                          <p className="text-sm font-semibold text-gray-900 dark:text-white mt-1">
-                            #{`RF-${o.refund.id}`}
-                          </p>
-                          <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5">
-                            {o.refund.amount} {t("common.etb", "ETB")}
-                          </p>
+                    </td>
+                    <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
+                      {o.items.reduce((sum, it) => sum + it.quantity, 0)}
+                    </td>
+                    <td className="px-4 py-3 font-bold text-gray-900 dark:text-white whitespace-nowrap">
+                      {o.total_amount} {t("common.etb", "ETB")}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col items-start gap-1">
+                        <StatusPill status={o.status} label={o.status_display} />
+                        {showScanner && !scanVerified && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                            <QrCode className="w-3 h-3" /> Scan needed
+                          </span>
+                        )}
+                        {scanVerified && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="w-3 h-3" /> Verified
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {o.refund ? (
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="text-[10px] font-bold uppercase text-orange-700 dark:text-orange-400">
+                            {o.refund.resolution_type === "replacement"
+                              ? t("orders.replacement", "Replacement")
+                              : t("orders.money_refund", "Money Refund")}
+                          </span>
+                          <RefundMiniStatus refund={o.refund} />
                         </div>
-                        <RefundMiniStatus refund={o.refund} />
-                      </div>
-                      
-                      <RefundProgress refund={o.refund} />
-                    </div>
-                  )}
-
-                  {showScanner && !scanVerified && (
-                    <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
-                      <div className="flex gap-3">
-                        <QrCode className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="text-sm font-semibold text-blue-900 dark:text-blue-300">
-                            {replacementLeg ? t("orders.verify_replacement", "Verify Replacement") : t("orders.verify_package", "Verify Package")}
-                          </p>
-                          <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 mb-3">
-                            {t("orders.scan_package_desc", "Scan the QR code on the package to confirm delivery.")}
-                          </p>
-                          <button
-                            onClick={() => openDeliveryScanner(o)}
-                            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                          >
-                            <ScanLine className="w-4 h-4" />
-                            {t("orders.scan_package", "Scan Package")}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {scanVerified && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
-                      <div className="flex items-center gap-2 text-sm font-medium">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        {t("orders.package_verified", "Package Verified")}
-                      </div>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
                       <button
-                        onClick={() => openDeliveryScanner(o)}
-                        className="text-xs font-semibold underline hover:text-emerald-900 dark:hover:text-emerald-200"
+                        type="button"
+                        onClick={() => setExpandedOrderId(o.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold py-1.5 px-3 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
-                        {t("orders.scan_again", "Scan again")}
+                        <Eye className="w-3.5 h-3.5" />
+                        {t("orders.details", "Details")}
                       </button>
-                    </div>
-                  )}
-
-                  <div className="mt-auto flex flex-col gap-2">
-                    {o.status === "paid" && (
-                      <Notice color="blue" icon={<Clock className="w-4 h-4" />}>
-                        {t("orders.notice_paid", "Payment received. We are preparing your order.")}
-                      </Notice>
-                    )}
-                    {o.status === "refund_approved" && (
-                      <Notice color="amber" icon={<Truck className="w-4 h-4" />}>
-                        {t("orders.notice_refund_approved", "Refund approved. A shipper will pick up the item.")}
-                      </Notice>
-                    )}
-                    {o.status === "returning_to_store" && (
-                      <Notice color="blue" icon={<Truck className="w-4 h-4" />}>
-                        {t("orders.notice_returning", "Returned item is on its way to the store.")}
-                      </Notice>
-                    )}
-                    {o.status === "returned_to_store" && (
-                      <Notice color="emerald" icon={<Inbox className="w-4 h-4" />}>
-                        {t("orders.notice_store_received", "Store received your item.")}
-                      </Notice>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between border-t border-gray-100 bg-gray-50/50 px-5 py-3 gap-2 dark:border-gray-800 dark:bg-gray-800/30">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setExpandedOrderId(o.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm hover:bg-gray-50 dark:bg-gray-900 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                    >
-                      {t("orders.details", "Details")}
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* FULL DETAILS MODAL */}
+      {/* FULL DETAILS MODAL — all detailed info lives here */}
       {expandedOrderId && (
-        <div 
+        <div
           className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 p-4 sm:p-6 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="order-details-title"
+          onClick={() => setExpandedOrderId(null)}
         >
           <div
             className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl dark:bg-gray-900 border border-gray-200 dark:border-gray-800"
@@ -533,7 +492,7 @@ export default function MyOrdersPage() {
             {(() => {
               const o = orders.find((x) => x.id === expandedOrderId);
               if (!o) return null;
-              
+
               const scanVerified = verifiedDeliveryOrders.has(o.id);
               const showScanner = canScan(o);
               const replacementLeg = isReplacementLeg(o);
@@ -560,6 +519,30 @@ export default function MyOrdersPage() {
                   </div>
 
                   <div className="p-6 space-y-6">
+                    {/* ORDER PROGRESS */}
+                    <OrderProgress order={o} />
+
+                    {/* REFUND CARD */}
+                    {o.refund && (
+                      <div className="relative rounded-xl border border-orange-200 bg-orange-50/50 p-4 dark:border-orange-900/50 dark:bg-orange-950/20">
+                        <div className="flex items-start justify-between gap-3 mb-4">
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-400">
+                              {o.refund.resolution_type === "replacement" ? t("orders.replacement", "Replacement") : t("orders.money_refund", "Money Refund")}
+                            </p>
+                            <p className="text-sm font-semibold text-gray-900 dark:text-white mt-1">
+                              #{`RF-${o.refund.id}`}
+                            </p>
+                            <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5">
+                              {o.refund.amount} {t("common.etb", "ETB")}
+                            </p>
+                          </div>
+                          <RefundMiniStatus refund={o.refund} />
+                        </div>
+                        <RefundProgress refund={o.refund} />
+                      </div>
+                    )}
+
                     <div className="space-y-2">
                       {o.status === "paid" && (
                         <Notice color="blue" icon={<Clock className="w-4 h-4" />}>
@@ -626,7 +609,7 @@ export default function MyOrdersPage() {
                         {t("orders.notice_damaged", "You reported this item as damaged upon delivery.")}
                       </Notice>
                     )}
-                    
+
                     {o.confirmed_by_customer && o.warranty_expires_at && (
                       <Notice
                         color={o.warranty_active ? "emerald" : "gray"}
@@ -669,11 +652,11 @@ export default function MyOrdersPage() {
                           </h4>
                           <RefundMiniStatus refund={o.refund} />
                         </div>
-                        
+
                         <div className="grid grid-cols-2 gap-4 text-sm mb-4">
                           <div>
                             <p className="text-gray-500 text-xs mb-1">{t("orders.type", "Type")}</p>
-                            <p className="font-medium text-gray-900 dark:text-white capitalize">{o.refund.resolution_type.replace('_', ' ')}</p>
+                            <p className="font-medium text-gray-900 dark:text-white capitalize">{o.refund.resolution_type.replace("_", " ")}</p>
                           </div>
                           <div>
                             <p className="text-gray-500 text-xs mb-1">{t("orders.reason", "Reason")}</p>
@@ -704,7 +687,7 @@ export default function MyOrdersPage() {
                             {t("orders.open_chat", "Open Chat")}
                           </button>
                         )}
-                        
+
                         {o.status === "delivered" &&
                           o.warranty_active &&
                           (!o.refund ||
@@ -741,7 +724,6 @@ export default function MyOrdersPage() {
                         )}
                       </div>
                     </div>
-
                   </div>
                 </>
               );
@@ -764,7 +746,7 @@ export default function MyOrdersPage() {
 
       {/* DELETE MODAL */}
       {deleteTarget && (
-        <div 
+        <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
@@ -814,7 +796,7 @@ export default function MyOrdersPage() {
 
       {/* REFUND REQUEST MODAL */}
       {refundOrder && (
-        <div 
+        <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
@@ -949,7 +931,7 @@ export default function MyOrdersPage() {
 }
 
 /* ========================================================== */
-/* PERFECTED PROGRESS COMPONENT (Matches your image)          */
+/* PERFECTED PROGRESS COMPONENT                               */
 /* ========================================================== */
 function HorizontalProgressStep({
   label,
@@ -964,7 +946,6 @@ function HorizontalProgressStep({
 }) {
   return (
     <div className="relative flex flex-1 flex-col items-center">
-      {/* Line connecting circles. The `!last` ensures it stops at the final circle. */}
       {!last && (
         <div
           className={`absolute left-1/2 top-2.5 -z-0 h-[2px] w-full ${
@@ -973,11 +954,10 @@ function HorizontalProgressStep({
         />
       )}
 
-      {/* Circle / Icon */}
       <div
         className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${
           done
-            ? "bg-sky-500 text-white shadow-[0_0_0_3px_rgba(14,165,233,0.2)]" // sky-500 with glow
+            ? "bg-sky-500 text-white shadow-[0_0_0_3px_rgba(14,165,233,0.2)]"
             : current
               ? "bg-white border-2 border-sky-500 ring-4 ring-sky-100 dark:bg-gray-900 dark:ring-sky-900/30"
               : "bg-gray-200 dark:bg-gray-700 border-2 border-transparent"
@@ -990,7 +970,6 @@ function HorizontalProgressStep({
         ) : null}
       </div>
 
-      {/* Label */}
       <span
         className={`mt-2 max-w-[76px] text-center text-[10px] leading-tight transition-colors ${
           done || current
@@ -1023,6 +1002,7 @@ function OrderProgress({ order }: { order: Order }) {
     refund_approved: 4,
     returning_to_store: 4,
     returned_to_store: 4,
+    replacement_ready: 4,
     refunded: 4,
   };
   const currentIndex = statusIndex[order.status] ?? -1;
@@ -1078,17 +1058,29 @@ function RefundMiniStatus({ refund }: { refund: Refund }) {
     } else if (refund.replacement_dispatched) {
       label = t("orders.dispatched", "Dispatched");
       cls = "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300";
+    } else if (refund.dispatch_pickup_verified) {
+      label = t("orders.picked_from_store", "Picked from Store");
+      cls = "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300";
     } else if (refund.store_received) {
-      label = t("orders.processing", "Processing");
+      label = t("orders.at_store", "At Store");
       cls = "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300";
-    } else {
+    } else if (refund.return_pickup_verified) {
       label = t("orders.returning", "Returning");
       cls = "bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300";
+    } else {
+      label = t("orders.approved", "Approved");
+      cls = "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300";
     }
   } else {
     if (refund.status === "paid") {
       label = t("orders.refunded", "Refunded");
       cls = "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300";
+    } else if (refund.store_received) {
+      label = t("orders.at_store", "At Store");
+      cls = "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300";
+    } else if (refund.return_pickup_verified) {
+      label = t("orders.returning", "Returning");
+      cls = "bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300";
     } else if (refund.status === "approved") {
       label = t("orders.approved", "Approved");
       cls = "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300";
@@ -1116,38 +1108,61 @@ function RefundProgress({ refund }: { refund: Refund }) {
     );
   }
 
+  const isReplacement = refund.resolution_type === "replacement";
+
   const steps = [
     { label: t("orders.refund_step_submitted", "Submitted"), done: true },
     { label: t("orders.refund_step_approved", "Approved"), done: refund.status !== "requested" },
     { label: t("orders.refund_step_picked", "Picked Up"), done: refund.return_pickup_verified },
     { label: t("orders.refund_step_store", "At Store"), done: refund.store_received },
-    {
-      label: refund.resolution_type === "replacement" ? t("orders.refund_step_dispatched", "Dispatched") : t("orders.refund_step_sent", "Sent"),
-      done: refund.resolution_type === "replacement" 
-        ? refund.replacement_dispatched 
-        : refund.status === "paid",
-    },
-    {
-      label: refund.resolution_type === "replacement" ? t("orders.refund_step_received", "Received") : t("orders.refund_step_confirmed", "Confirmed"),
-      done: refund.resolution_type === "replacement"
-        ? refund.customer_confirmed_replacement
-        : refund.customer_confirmed,
-    },
+    ...(isReplacement
+      ? [
+          {
+            label: t("orders.refund_step_dispatch_pickup", "Picked from Store"),
+            done: refund.dispatch_pickup_verified,
+          },
+          {
+            label: t("orders.refund_step_dispatched", "Dispatched"),
+            done: refund.replacement_dispatched,
+          },
+          {
+            label: t("orders.refund_step_received", "Received"),
+            done: refund.customer_confirmed_replacement,
+          },
+        ]
+      : [
+          {
+            label: t("orders.refund_step_sent", "Sent"),
+            done: refund.status === "paid",
+          },
+          {
+            label: t("orders.refund_step_confirmed", "Confirmed"),
+            done: refund.customer_confirmed,
+          },
+        ]),
   ];
 
   return (
     <div className="mt-2">
       <div className="overflow-x-auto pb-1 no-scrollbar">
-        <div className="flex min-w-[460px] items-start">
-          {steps.map((step, index) => (
-            <HorizontalProgressStep
-              key={index}
-              label={step.label}
-              done={step.done}
-              current={!step.done && steps.slice(0, index).every((item) => item.done)}
-              last={index === steps.length - 1}
-            />
-          ))}
+        <div className="flex min-w-[520px] items-start">
+          {steps.map((step, index) => {
+            const laterDone = steps.slice(index + 1).some((s) => s.done);
+            const current =
+              !step.done &&
+              !laterDone &&
+              steps.slice(0, index).every((item) => item.done);
+
+            return (
+              <HorizontalProgressStep
+                key={index}
+                label={step.label}
+                done={step.done}
+                current={current}
+                last={index === steps.length - 1}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1157,7 +1172,6 @@ function RefundProgress({ refund }: { refund: Refund }) {
 /* ========================================================== */
 /* SCANNER MODAL                                              */
 /* ========================================================== */
-
 function DeliveryScannerModal({
   order,
   isReplacement,
@@ -1176,7 +1190,7 @@ function DeliveryScannerModal({
   const { t } = useTranslation();
   const [scannerError, setScannerError] = useState("");
   const [starting, setStarting] = useState(true);
-  
+
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const startedRef = useRef(false);
   const stoppedRef = useRef(false);
@@ -1212,7 +1226,7 @@ function DeliveryScannerModal({
             throw new Error(t("orders.err_no_camera", "No camera found on this device."));
           }
         } catch (e) {
-           // ignore, let fallback handle it
+          // ignore
         }
 
         const scanner = new Html5Qrcode(scannerId);
@@ -1250,7 +1264,7 @@ function DeliveryScannerModal({
           const verified = await onVerified(order, decodedText);
           if (!verified) lockedRef.current = false;
         };
-        
+
         const onScanFailure = () => {};
 
         if (cameraId) {
@@ -1344,7 +1358,7 @@ function DeliveryScannerModal({
         <div className="p-4">
           <div className="relative w-full aspect-square max-h-[300px] overflow-hidden rounded-xl bg-black border border-gray-200 dark:border-gray-800 flex items-center justify-center">
             <div id={scannerId} className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full" />
-            
+
             {starting && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white z-10">
                 <Loader2 className="w-8 h-8 animate-spin mb-3 text-blue-500" />
@@ -1452,6 +1466,7 @@ function StatusPill({ status, label }: { status: string; label: string }) {
     returning_to_store: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-300",
     returned_to_store: "bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300",
     refunded: "bg-gray-200 text-gray-800 dark:bg-gray-800 dark:text-gray-300",
+    replacement_ready: "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-300",
   };
   return (
     <span
@@ -1478,7 +1493,15 @@ function RefundStatus({
   const [confirming, setConfirming] = useState(false);
 
   const handleConfirmRefund = async () => {
-    if (!confirm(t("orders.confirm_receipt_msg", "Have you received the money in your bank/telebirr?"))) return;
+    if (
+      !confirm(
+        t(
+          "orders.confirm_receipt_msg",
+          "Have you received the money in your bank/telebirr?"
+        )
+      )
+    )
+      return;
     setConfirming(true);
     try {
       await api.post(`/store/refunds/${refund.id}/confirm-receipt/`, {
@@ -1486,22 +1509,65 @@ function RefundStatus({
       });
       onRefresh();
     } catch (e: any) {
-      alert(e.response?.data?.error || t("orders.err_confirm_refund", "Failed to confirm refund."));
+      alert(
+        e.response?.data?.error ||
+          t("orders.err_confirm_refund", "Failed to confirm refund.")
+      );
     } finally {
       setConfirming(false);
     }
   };
 
-  const isActuallyPaid = refund.resolution_type === "replacement"
-      ? refund.customer_confirmed_replacement
-      : refund.status === "paid";
+  const isMoney = refund.resolution_type === "refund_amount";
+  const isActuallyPaid = isMoney
+    ? refund.status === "paid"
+    : refund.customer_confirmed_replacement;
 
   return (
     <div className="space-y-3">
-      {refund.resolution_type === "refund_amount" && isActuallyPaid && !refund.customer_confirmed && (
+      {/* Payment proof from manager — visible to customer when money refund is paid */}
+      {isMoney && refund.status === "paid" && (refund.payment_reference || refund.payment_proof) && (
+        <div className="rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 p-3 space-y-2">
+          <p className="text-xs font-semibold text-blue-900 dark:text-blue-300">
+            {t("orders.payment_details", "Payment Details")}
+          </p>
+
+          {refund.payment_reference && (
+            <p className="text-xs text-blue-800 dark:text-blue-200">
+              <b>{t("orders.payment_reference", "Reference")}:</b>{" "}
+              <span className="font-mono">{refund.payment_reference}</span>
+            </p>
+          )}
+
+          {refund.payment_proof && (
+            <div>
+              <p className="text-[11px] text-blue-800 dark:text-blue-200 mb-1">
+                {t("orders.payment_proof", "Payment Screenshot")}
+              </p>
+              <a
+                href={refund.payment_proof}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block"
+              >
+                <img
+                  src={refund.payment_proof}
+                  alt={t("orders.payment_proof", "Payment Screenshot")}
+                  className="w-40 h-40 object-cover rounded-lg border border-blue-200 dark:border-blue-800 hover:opacity-80 transition-opacity"
+                />
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isMoney && isActuallyPaid && !refund.customer_confirmed && (
         <div className="rounded-lg bg-green-50 p-3 border border-green-200 dark:bg-green-950/30 dark:border-green-900/50">
           <p className="text-xs text-green-800 dark:text-green-300 font-medium mb-2">
-            {t("orders.manager_sent_refund", "Manager sent the refund. Please confirm receipt.")}
+            {t(
+              "orders.manager_sent_refund",
+              "Manager sent the refund. Please confirm receipt."
+            )}
           </p>
           <div className="flex gap-2">
             <button
@@ -1516,7 +1582,8 @@ function RefundStatus({
                 onClick={() => onOpenChat(refund.id)}
                 className="flex-1 bg-white text-green-700 border border-green-200 py-1.5 rounded-md hover:bg-green-50 font-medium text-xs flex justify-center items-center gap-1 dark:bg-transparent dark:border-green-800 dark:text-green-400"
               >
-                <MessageSquare size={12} /> {t("orders.issue_chat", "Issue? Chat")}
+                <MessageSquare size={12} />{" "}
+                {t("orders.issue_chat", "Issue? Chat")}
               </button>
             )}
           </div>

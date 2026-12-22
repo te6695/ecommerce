@@ -54,7 +54,6 @@ class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
     remaining_quantity = serializers.IntegerField(read_only=True)
     publishable_quantity = serializers.IntegerField(read_only=True)
     shipped_quantity = serializers.IntegerField(source="quantity", read_only=True)
-    wholesale_price = serializers.SerializerMethodField()
     subtotal = serializers.DecimalField(
         max_digits=14, decimal_places=2, read_only=True
     )
@@ -70,7 +69,6 @@ class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
             "color",
             "size",
             "unit_price",
-            "wholesale_price",
             "quantity",
             "shipped_quantity",
             "delivered_quantity",
@@ -81,7 +79,6 @@ class SupplierPurchaseOrderItemSerializer(serializers.ModelSerializer):
             "subtotal",
         ]
         read_only_fields = fields
-
     def get_wholesale_price(self, obj):
         return str(obj.unit_price or (obj.supplier_product.wholesale_price if obj.supplier_product else 0))
 class SupplierPurchaseOrderSerializer(serializers.ModelSerializer):

@@ -5,7 +5,7 @@ import traceback
 import urllib.request
 import uuid
 from decimal import Decimal, ROUND_HALF_UP
-
+from django.utils.text import slugify
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -35,9 +35,53 @@ from .supplier_serializers import (
     SupplierPurchaseOrderSerializer,
     SupplierGoodsReceiptSerializer,
 )
+def _extract_supplier_category(item, category_map=None):
+    """
+    Return (name, slug, id) from a supplier product payload.
 
+    Supplier payload shape (verified):
+        {
+          "category": 17,
+          "category_name": "Clothing & Uniforms",
+          "category_id": 17
+        }
+    No slug is sent, so we derive one with slugify(name).
+    """
+    if not isinstance(item, dict):
+        return "", "", ""
 
+    cat = item.get("category")
+    cat_id = item.get("category_id")
+    cat_name = item.get("category_name") or item.get("category_title") or ""
+    cat_slug = item.get("category_slug") or ""
 
+    # Nested dict case (some suppliers)
+    if isinstance(cat, dict):
+        cat_name = cat.get("name") or cat.get("title") or cat_name
+        cat_slug = cat.get("slug") or cat_slug
+        cat_id = cat.get("id") or cat.get("pk") or cat_id
+
+    # Only ID / string in `category`
+    if cat_id is None and isinstance(cat, (int, str)):
+        cat_id = cat
+    if not cat_name and isinstance(cat, str) and not cat_id:
+        cat_name = cat
+
+    cat_id = str(cat_id) if cat_id not in (None, "") else ""
+    cat_name = str(cat_name or "").strip()
+    cat_slug = str(cat_slug or "").strip()
+
+    # Resolve name/slug from the categories endpoint if only an id is present
+    if (not cat_name or not cat_slug) and cat_id and category_map:
+        entry = category_map.get(cat_id) or {}
+        cat_name = cat_name or entry.get("name", "")
+        cat_slug = cat_slug or entry.get("slug", "")
+
+    # Derive slug from name when supplier didn't send one
+    if cat_name and not cat_slug:
+        cat_slug = slugify(cat_name)
+
+    return cat_name, cat_slug, cat_id
 def _apply_storefront_price(local_product, wholesale_price, markup_percent=None, explicit_price=None):
     """
     Set the local Product.price for the storefront.
@@ -131,31 +175,54 @@ def _item_supplier_product_id(item):
     )
     return str(val) if val is not None else None
 
+def _resolve_category(sp):
+    """
+    Pick (or create) the local Category that matches the SupplierProduct's
+    supplier_category_name / supplier_category_slug.
+
+    Falls back to 'supplier-import' only if the supplier has no category info.
+    """
+    name = (sp.supplier_category_name or "").strip()
+    slug = (sp.supplier_category_slug or "").strip()
+
+    if name or slug:
+        # 1. Try matching by slug first (stable), then by name.
+        category = None
+        if slug:
+            category = Category.objects.filter(slug=slug).first()
+        if not category and name:
+            category = Category.objects.filter(name__iexact=name).first()
+        if not category:
+            # 2. Create it.
+            base_slug = slug or slugify(name) or "supplier-category"
+            candidate = base_slug
+            i = 1
+            while Category.objects.filter(slug=candidate).exists():
+                candidate = f"{base_slug}-{i}"
+                i += 1
+            category = Category.objects.create(
+                name=name or candidate.replace("-", " ").title(),
+                slug=candidate,
+                is_active=True,
+            )
+        return category
+
+    # Fallback only when supplier didn't provide any category
+    category, _ = Category.objects.get_or_create(
+        slug="supplier-import",
+        defaults={"name": "Supplier Import", "is_active": True},
+    )
+    return category
 
 def _ensure_local_product(connection, sp, initial_stock=None):
     """
     Ensure a buyer-side Product + ProductImage + Inventory exists and is
-    active for the given SupplierProduct.
-
-    `initial_stock`:
-      - When None (catalog/sync paths), seed with supplier_stock only if
-        the local records don't exist yet.
-      - When an int (publish path), SET stock on the local Inventory and
-        primary ProductImage to that value. This is how we avoid writing
-        the supplier's remaining warehouse stock (e.g. 36) into the store.
+    active for the given SupplierProduct. Uses the supplier's actual
+    category if known; otherwise falls back to 'Supplier Import'.
     """
     created = False
 
-    category = (
-        sp.local_product.category
-        if sp.local_product and sp.local_product.category
-        else None
-    )
-    if not category:
-        category, _ = Category.objects.get_or_create(
-            slug="supplier-import",
-            defaults={"name": "Supplier Import", "is_active": True},
-        )
+    category = _resolve_category(sp)
 
     local_product = sp.local_product
     if not local_product:
@@ -177,10 +244,29 @@ def _ensure_local_product(connection, sp, initial_stock=None):
             category=category,
             price=sp.wholesale_price or Decimal("0.00"),
             is_active=True,
+            source="supplier",
         )
         sp.local_product = local_product
         created = True
+    else:
+        # Tag existing products as supplier-sourced (covers products that
+        # were created before the `source` field existed, or that were
+        # originally added manually and later linked to a supplier product).
+        if local_product.source != "supplier":
+            local_product.source = "supplier"
+            local_product.save(update_fields=["source", "updated_at"])
 
+        # If the product already exists but is still in the generic
+        # "Supplier Import" category (from an older publish), fix it.
+        if (
+            local_product.category
+            and local_product.category.slug == "supplier-import"
+            and (sp.supplier_category_name or sp.supplier_category_slug)
+        ):
+            local_product.category = category
+            local_product.save(update_fields=["category", "updated_at"])
+
+    # ── stock + images + Inventory ───────────────────────────────────────
     stock_for_new = (
         int(initial_stock)
         if initial_stock is not None
@@ -231,12 +317,8 @@ def _ensure_local_product(connection, sp, initial_stock=None):
     )
 
     if initial_stock is not None:
-        # Publish path: the local stock must equal what we actually received
-        # on the order line — never the supplier's remaining warehouse stock.
         inv.stock = int(initial_stock)
         inv.save(update_fields=["stock", "updated_at"])
-        # Keep the primary variant in sync so storefronts that read
-        # ProductImage.stock show the same number.
         primary = local_product.images.filter(is_primary=True).first()
         if primary:
             primary.stock = int(initial_stock)
@@ -307,6 +389,20 @@ class SupplierCatalogView(APIView):
         except SupplierAPIError as exc:
             return response_error(exc)
 
+        # Build id -> {name, slug} lookup (belt & braces; payload also has category_name)
+        category_map = {}
+        try:
+            for c in get_results(supplier_client().categories()) or []:
+                if isinstance(c, dict):
+                    cid = c.get("id") or c.get("pk")
+                    if cid is not None:
+                        category_map[str(cid)] = {
+                            "name": c.get("name") or c.get("title") or "",
+                            "slug": slugify(c.get("name") or c.get("title") or ""),
+                        }
+        except SupplierAPIError:
+            category_map = {}
+
         products = get_results(data)
         connection = SupplierConnection.objects.filter(is_active=True).first()
 
@@ -316,9 +412,7 @@ class SupplierCatalogView(APIView):
                 if external_id is None:
                     continue
 
-                variant_id = str(
-                    item.get("variant_id") or item.get("variant") or ""
-                )
+                variant_id = str(item.get("variant_id") or item.get("variant") or "")
                 stock = (
                     item.get("available_stock")
                     or item.get("stock")
@@ -334,6 +428,10 @@ class SupplierCatalogView(APIView):
                     or 0
                 )
 
+                cat_name, cat_slug, cat_id = _extract_supplier_category(
+                    item, category_map
+                )
+
                 SupplierProduct.objects.update_or_create(
                     connection=connection,
                     supplier_product_id=str(external_id),
@@ -343,14 +441,15 @@ class SupplierCatalogView(APIView):
                         "product_name": str(item.get("name") or ""),
                         "variant_name": str(item.get("variant_name") or ""),
                         "description": str(item.get("description") or ""),
-                        "image_url": str(
-                            item.get("image") or item.get("image_url") or ""
-                        ),
+                        "image_url": str(item.get("image") or item.get("image_url") or ""),
                         "wholesale_price": _safe_decimal(price),
                         "supplier_stock": _safe_int(stock),
                         "minimum_order_quantity": _safe_int(
                             item.get("minimum_order_quantity"), 1
                         ),
+                        "supplier_category_name": cat_name,
+                        "supplier_category_slug": cat_slug,
+                        "supplier_category_id": cat_id,
                         "is_active": (
                             item.get("status", "active") == "active"
                             and item.get("is_published", True)
@@ -360,19 +459,30 @@ class SupplierCatalogView(APIView):
                 )
 
         return Response(products)
-
-
 class SupplierProductDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, product_id):
         try:
             data = supplier_client().product_detail(product_id)
-            return Response(data)
         except SupplierAPIError as exc:
             return response_error(exc)
 
+        connection = SupplierConnection.objects.filter(is_active=True).first()
+        if connection and isinstance(data, dict):
+            ext_id = data.get("id") or data.get("pk")
+            if ext_id is not None:
+                cat_name, cat_slug, cat_id = _extract_supplier_category(data)
+                SupplierProduct.objects.filter(
+                    connection=connection,
+                    supplier_product_id=str(ext_id),
+                ).update(
+                    supplier_category_name=cat_name,
+                    supplier_category_slug=cat_slug,
+                    supplier_category_id=cat_id,
+                )
 
+        return Response(data)
 # ── Cart ──────────────────────────────────────────────────────────────
 class SupplierCartView(APIView):
     permission_classes = [IsAuthenticated]

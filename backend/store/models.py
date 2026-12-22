@@ -69,7 +69,16 @@ class Product(models.Model):
         max_length=64, blank=True, null=True, db_index=True,
         help_text="Perceptual hash for visual search",
     )
-
+    SOURCE_CHOICES = [
+        ("manual", "Manually added"),
+        ("supplier", "Purchased from supplier"),
+    ]
+    source = models.CharField(
+        max_length=20,
+        choices=SOURCE_CHOICES,
+        default="manual",
+        db_index=True,
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -336,9 +345,10 @@ class Order(models.Model):
         ("delivered", "Delivered"),
         ("canceled", "Canceled"),
         ("refund_requested", "Refund requested"),
-        ("refund_approved", "Refund Approved - Awaiting Pickup"), # NEW
-        ("returning_to_store", "Returning to Store"),             # NEW
-        ("returned_to_store", "Returned to Store"),               # NEW
+        ("refund_approved", "Refund Approved - Awaiting Pickup"),
+        ("returning_to_store", "Returning to Store"),
+        ("returned_to_store", "Returned to Store"),
+        ("replacement_ready", "Replacement Packed / Ready for Pickup"), # NEW
         ("refunded", "Refunded"),
     ]
 
@@ -465,9 +475,6 @@ class OrderItem(models.Model):
         return self.unit_price * self.quantity
 
 
-# ============================================================
-# REFUND
-# ============================================================
 class Refund(models.Model):
     # Reverted back to proper Refund statuses
     STATUS_CHOICES = [
@@ -479,7 +486,7 @@ class Refund(models.Model):
     REASON_TYPE_CHOICES = [
         ("unfunctional", "Product is unfunctional / does not work"),
         ("wrong_item", "Product ordered is not what was delivered"),
-        ("damaged", "Product arrived damaged"), # Fixed typo here
+        ("damaged", "Product arrived damaged"),
     ]
     RESOLUTION_CHOICES = [
         ("refund_amount", "Money Refund"),
@@ -489,7 +496,7 @@ class Refund(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="refunds")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    
+
     reason = models.TextField()
     reason_type = models.CharField(
         max_length=30, choices=REASON_TYPE_CHOICES, default="unfunctional"
@@ -497,12 +504,12 @@ class Refund(models.Model):
     resolution_type = models.CharField(
         max_length=20, choices=RESOLUTION_CHOICES, default="refund_amount"
     )
-    
+
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="requested")
     review_note = models.TextField(blank=True)
     proof_image = models.FileField(upload_to="refunds/", null=True, blank=True)
-    
+
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -518,17 +525,20 @@ class Refund(models.Model):
     customer_confirmed = models.BooleanField(default=False, help_text="Customer confirmed they received the money")
     customer_confirmed_at = models.DateTimeField(null=True, blank=True)
 
-    # --- REPLACEMENT FIELDS ---
-    replacement_tracking_no = models.CharField(max_length=150, blank=True, default="")
-    replacement_dispatched_at = models.DateTimeField(null=True, blank=True)
+    # --- RETURN LEG (customer → store) ---
     return_pickup_verified = models.BooleanField(default=False)
     return_pickup_verified_at = models.DateTimeField(null=True, blank=True)
-
     store_received = models.BooleanField(default=False)
     store_received_at = models.DateTimeField(null=True, blank=True)
 
-    # Replacement dispatch tracking
+    # --- DISPATCH LEG (store → customer) ---   ← NEW
+    dispatch_pickup_verified = models.BooleanField(default=False)
+    dispatch_pickup_verified_at = models.DateTimeField(null=True, blank=True)
+
+    # --- REPLACEMENT FIELDS ---
+    replacement_tracking_no = models.CharField(max_length=150, blank=True, default="")
     replacement_dispatched = models.BooleanField(default=False)
+    replacement_dispatched_at = models.DateTimeField(null=True, blank=True)
     replacement_condition = models.CharField(
         max_length=20,
         choices=[("ok", "Received OK"), ("damaged", "Damaged again")],
@@ -539,10 +549,7 @@ class Refund(models.Model):
     customer_confirmed_replacement_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
-        return f"Refund #{str(self.id)[:8]} - {self.get_resolution_type_display()}" 
-       
-
-
+        return f"Refund #{str(self.id)[:8]} - {self.get_resolution_type_display()}"
 # ============================================================
 # CHAT
 # ============================================================
@@ -744,7 +751,15 @@ class SupplierProduct(models.Model):
     supplier_sku = models.CharField(max_length=120, blank=True, default="")
     product_name = models.CharField(max_length=200)
     variant_name = models.CharField(max_length=150, blank=True, default="")
-
+    supplier_category_name = models.CharField(
+        max_length=200, blank=True, default=""
+    )
+    supplier_category_slug = models.CharField(
+        max_length=200, blank=True, default=""
+    )
+    supplier_category_id = models.CharField(
+        max_length=150, blank=True, default=""
+    )
     description = models.TextField(blank=True)
     image_url = models.URLField(max_length=1000, blank=True, default="")
 

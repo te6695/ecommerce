@@ -3,7 +3,7 @@ import api from "../../api/axios";
 import {
   Printer, PackageCheck, Box, QrCode, Truck, Trash2,
   CheckCircle2, Camera, ScanLine,
-  AlertTriangle, Send, X, Loader2,
+  AlertTriangle, Send, X, Loader2, DollarSign,
 } from "lucide-react";
 import QRCode from "react-qr-code";
 import { Html5Qrcode } from "html5-qrcode";
@@ -36,16 +36,14 @@ export default function ManageFulfillment() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>("queue");
 
-  // Scanner modal state
   const [scanTarget, setScanTarget] = useState<{
     order: OrderLite;
     endpoint: string;
-    action: "pickup" | "receive" | "replace" | "shipper_pickup";
+    action: "pickup" | "receive" | "replace" | "dispatch_pickup";
     title: string;
     successMessage: string;
   } | null>(null);
 
-  // Money-refund modal state
   const [payTarget, setPayTarget] = useState<OrderLite | null>(null);
 
   const loadOrders = async () => {
@@ -56,6 +54,7 @@ export default function ManageFulfillment() {
         (o: OrderLite) =>
           o.status === "paid" ||
           o.status === "processing" ||
+          o.status === "replacement_ready" ||
           o.status === "shipped" ||
           o.status === "refund_approved" ||
           o.status === "returning_to_store" ||
@@ -184,7 +183,9 @@ export default function ManageFulfillment() {
     }
     if (activeTab === "returns") {
       return (
-        o.status === "returning_to_store" || o.status === "returned_to_store"
+        o.status === "returning_to_store" ||
+        o.status === "returned_to_store" ||
+        o.status === "replacement_ready"
       );
     }
     return o.status === "shipped";
@@ -194,7 +195,10 @@ export default function ManageFulfillment() {
     queue: orders.filter((o) => o.status === "paid" || o.status === "processing").length,
     approved: orders.filter((o) => o.status === "refund_approved").length,
     returns: orders.filter(
-      (o) => o.status === "returning_to_store" || o.status === "returned_to_store"
+      (o) =>
+        o.status === "returning_to_store" ||
+        o.status === "returned_to_store" ||
+        o.status === "replacement_ready"
     ).length,
     shipped: orders.filter((o) => o.status === "shipped").length,
   };
@@ -221,7 +225,6 @@ export default function ManageFulfillment() {
         </p>
       </div>
 
-      {/* Tabs */}
       <div className="flex border-b border-gray-200 dark:border-gray-800 mb-6 overflow-x-auto">
         <TabButton
           active={activeTab === "queue"}
@@ -309,7 +312,6 @@ export default function ManageFulfillment() {
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-                    {/* Print slip — visible everywhere except currently on the way to store */}
                     {order.status !== "returning_to_store" && (
                       <button
                         onClick={() => printSlip(order)}
@@ -320,7 +322,6 @@ export default function ManageFulfillment() {
                       </button>
                     )}
 
-                    {/* Packing Queue Actions */}
                     {order.status === "paid" && (
                       <button
                         onClick={() => markAsPacked(order.id)}
@@ -337,7 +338,6 @@ export default function ManageFulfillment() {
                       </div>
                     )}
 
-                    {/* Approved refund — awaiting shipper pickup from customer */}
                     {order.status === "refund_approved" && (
                       <div className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-sm font-bold">
                         <Truck size={16} />
@@ -345,7 +345,6 @@ export default function ManageFulfillment() {
                       </div>
                     )}
 
-                    {/* In transit to store — receive via SCAN */}
                     {order.status === "returning_to_store" && (
                       <button
                         onClick={() =>
@@ -365,18 +364,29 @@ export default function ManageFulfillment() {
                       </button>
                     )}
 
-                    {/* Returned to store — KEPT AS REQUESTED */}
-                    {order.status === "returned_to_store" && (
-                      <button
-                        onClick={() => markAsPacked(order.id)}
-                        className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
-                      >
-                        <PackageCheck size={16} />
-                        Mark Ready (Packed)
-                      </button>
+                    {order.status === "replacement_ready" && isReplacement && (
+                      <div className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200 rounded-lg text-sm font-bold">
+                        <Truck size={16} />
+                        Replacement Ready — Awaiting Shipper Pickup
+                      </div>
                     )}
 
-                    {/* Shipped — hide button */}
+                    {order.status === "returned_to_store" && (
+                      <>
+                        {isReplacement ? (
+                          <div className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200 rounded-lg text-sm font-bold">
+                            <PackageCheck size={16} />
+                            Replacement Prepared at Store
+                          </div>
+                        ) : (
+                          <div className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-sm font-bold">
+                            <DollarSign size={16} />
+                            Final Step — Awaiting Refund Manager
+                          </div>
+                        )}
+                      </>
+                    )}
+
                     {order.status === "shipped" && (
                       <button
                         onClick={() => hideOrder(order.id)}
@@ -406,7 +416,6 @@ export default function ManageFulfillment() {
         </div>
       )}
 
-      {/* ── Scanner modal ── */}
       {scanTarget && (
         <ScanActionModal
           orderId={scanTarget.order.id}
@@ -422,7 +431,6 @@ export default function ManageFulfillment() {
         />
       )}
 
-      {/* ── Money refund paid modal ── */}
       {payTarget && (
         <MarkPaidModal
           order={payTarget}
@@ -451,7 +459,7 @@ function ScanActionModal({
 }: {
   orderId: string;
   endpoint: string;
-  action: "pickup" | "receive" | "replace" | "shipper_pickup";
+  action: "pickup" | "receive" | "replace" | "dispatch_pickup";
   title: string;
   successMessage: string;
   onClose: () => void;
@@ -461,7 +469,7 @@ function ScanActionModal({
   const [error, setError] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [success, setSuccess] = useState(false);
-  
+
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const startedRef = useRef(false);
   const stoppedRef = useRef(false);
@@ -485,7 +493,7 @@ function ScanActionModal({
         ) {
           throw new Error("Camera requires HTTPS or localhost.");
         }
-        
+
         const el = document.getElementById(scannerId);
         if (!el) throw new Error("Scanner element not found.");
         if (scannerRef.current || startedRef.current) return;
@@ -526,13 +534,10 @@ function ScanActionModal({
 
       if (s && !stoppedRef.current) {
         stoppedRef.current = true;
-        // Wrap in Promise.resolve to catch the synchronous string throw
         Promise.resolve()
           .then(() => s.stop())
           .then(() => s.clear())
-          .catch(() => {
-            // Ignore "not running" crash
-          });
+          .catch(() => {});
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -563,8 +568,7 @@ function ScanActionModal({
       }, 1500);
     } catch (e: any) {
       const errMsg = e.response?.data?.error || "";
-      
-      // 🔥 FIX: If the backend says it's already received, treat it as a success!
+
       if (errMsg === "Order is not in transit to store.") {
         setSuccess(true);
         setTimeout(() => {
@@ -623,11 +627,9 @@ function ScanActionModal({
         </div>
 
         <div className="p-4">
-          {/* Video Container — constrained to square aspect ratio */}
           <div className="relative w-full aspect-square max-h-[300px] overflow-hidden rounded-xl bg-black border border-gray-200 dark:border-gray-800 flex items-center justify-center">
             <div id={scannerId} className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full" />
-            
-            {/* Overlays */}
+
             {starting && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white z-10">
                 <Loader2 className="w-8 h-8 animate-spin mb-3 text-blue-500" />
@@ -843,6 +845,10 @@ function StatusBadge({ status }: { status: string }) {
     processing: {
       label: "Ready",
       cls: "bg-emerald-100 text-emerald-700",
+    },
+    replacement_ready: {
+      label: "Replacement Ready",
+      cls: "bg-fuchsia-100 text-fuchsia-700",
     },
     shipped: {
       label: "Shipped",
