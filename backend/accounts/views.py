@@ -857,16 +857,19 @@ class BlockCustomerView(APIView):
         if target.id == request.user.id:
             return error("You cannot block your own account.")
 
-        if target.role and target.role.name == "admin":
+        # Admin accounts are never blockable
+        if target.is_superuser or (target.role and target.role.name == "admin"):
             return error(
                 "Admin accounts cannot be blocked.",
                 status.HTTP_403_FORBIDDEN,
             )
 
-        if target.role and target.role.name != "customer":
+        # Allow customer, store_manager, order_manager, staff
+        allowed_roles = {"customer", "store_manager", "order_manager", "staff"}
+        target_role = target.role.name if target.role else None
+        if target_role not in allowed_roles:
             return error(
-                "Only customer accounts can be blocked. "
-                "Revoke permissions instead.",
+                "This account cannot be blocked.",
                 status.HTTP_403_FORBIDDEN,
             )
 
@@ -876,11 +879,15 @@ class BlockCustomerView(APIView):
         target.is_blocked = s.validated_data["is_blocked"]
         target.block_reason = s.validated_data.get("block_reason", "")
         target.blocked_at = timezone.now() if target.is_blocked else None
-        target.failed_login_attempts = 0 # Reset attempts when admin blocks/unblocks
+
+        # Reset failed-login counters when admin blocks/unblocks,
+        # otherwise a manager auto-blocked at 5 attempts stays locked
+        # even after unblock.
+        target.failed_login_attempts = 0
+        target.last_failed_login = None
+
         target.save()
-
         return Response(UserSerializer(target).data)
-
 
 # ============================================================
 # ADMIN: PERMISSIONS

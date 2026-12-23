@@ -87,6 +87,8 @@ export default function ManageUsers() {
     (u.email + " " + u.full_name).toLowerCase().includes(search.toLowerCase())
   );
 
+  const isAdminRow = (u: User) => u.role === "admin";
+
   return (
     <div className="w-full p-3 md:p-6 transition-colors">
       {/* Header */}
@@ -162,12 +164,8 @@ export default function ManageUsers() {
                   <th className="px-2 py-2 text-left">Email</th>
                   <th className="px-2 py-2 text-left">Name</th>
                   <th className="px-2 py-2 text-left">Role</th>
-                  {tab === "customers" && (
-                    <th className="px-2 py-2 text-left">Status</th>
-                  )}
-                  {tab === "customers" &&   (
-                    <th className="px-2 py-2 text-left">why blocked</th>
-                  )}
+                  <th className="px-2 py-2 text-left">Status</th>
+                  <th className="px-2 py-2 text-left">Block reason</th>
                   <th className="px-2 py-2 text-right">Actions</th>
                 </tr>
               </thead>
@@ -192,23 +190,30 @@ export default function ManageUsers() {
                       </span>
                     </td>
 
-                    {tab === "customers" && (
-                      <td className="px-2 py-2 text-xs">
-                        {u.is_blocked ? (
-                          <span className="text-red-600 dark:text-red-400 font-medium">Blocked</span>
-                        ) : (
-                          <span className="text-green-600 dark:text-green-400">Active</span>
-                        )}
-                      </td>
-                    )}
-                    {tab === "customers" && (
-                      <td className="px-2 py-2 text-xs text-gray-500 dark:text-gray-400 truncate max-w-[180px]">
-                        {u.block_reason || "—"}
-                      </td>
-                    )}
+                    {/* Status — shown for both tabs now */}
+                    <td className="px-2 py-2 text-xs">
+                      {u.is_blocked ? (
+                        <span className="text-red-600 dark:text-red-400 font-medium">
+                          Blocked
+                        </span>
+                      ) : (
+                        <span className="text-green-600 dark:text-green-400">
+                          Active
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Block reason — shown for both tabs now */}
+                    <td className="px-2 py-2 text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]">
+                      {u.block_reason || "—"}
+                    </td>
 
                     <td className="px-2 py-2 text-right">
-                      {tab === "customers" ? (
+                      {isAdminRow(u) ? (
+                        <span className="text-xs text-gray-400 dark:text-gray-500">
+                          —
+                        </span>
+                      ) : (
                         <button
                           onClick={() => toggleBlock(u)}
                           className={
@@ -220,10 +225,6 @@ export default function ManageUsers() {
                         >
                           {u.is_blocked ? "Unblock" : "Block"}
                         </button>
-                      ) : (
-                        <span className="text-xs text-gray-400 dark:text-gray-500">
-                          {u.role === "admin" ? "—" : "Permissions page"}
-                        </span>
                       )}
                     </td>
                   </tr>
@@ -254,23 +255,31 @@ export default function ManageUsers() {
                   </span>
                 </div>
 
-                {tab === "customers" && (
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-500 dark:text-gray-400">
-                      {u.is_blocked
-                        ? <span className="text-red-600 dark:text-red-400 font-medium">Blocked</span>
-                        : <span className="text-green-600 dark:text-green-400">Active</span>}
-                    </span>
-                    {u.block_reason && (
-                      <span className="text-gray-500 dark:text-gray-400 italic truncate max-w-[60%]">
-                        {u.block_reason}
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-gray-500 dark:text-gray-400">
+                    {u.is_blocked ? (
+                      <span className="text-red-600 dark:text-red-400 font-medium">
+                        Blocked
+                      </span>
+                    ) : (
+                      <span className="text-green-600 dark:text-green-400">
+                        Active
                       </span>
                     )}
-                  </div>
-                )}
+                  </span>
+                  {u.block_reason && (
+                    <span className="text-gray-500 dark:text-gray-400 italic truncate max-w-[60%]">
+                      {u.block_reason}
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex justify-end">
-                  {tab === "customers" ? (
+                  {isAdminRow(u) ? (
+                    <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                      —
+                    </span>
+                  ) : (
                     <button
                       onClick={() => toggleBlock(u)}
                       className={
@@ -282,10 +291,6 @@ export default function ManageUsers() {
                     >
                       {u.is_blocked ? "Unblock" : "Block"}
                     </button>
-                  ) : (
-                    <span className="text-[11px] text-gray-400 dark:text-gray-500">
-                      {u.role === "admin" ? "—" : "Permissions page"}
-                    </span>
                   )}
                 </div>
               </div>
