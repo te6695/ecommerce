@@ -97,9 +97,9 @@ const FALLBACK_FAQS: FAQItem[] = [
     question_en: "How can I contact support?",
     question_am: "ድጋፍን እንዴት ማግኘት እችላለሁ?",
     answer_en:
-      "You can reach us at support@aistore.local or use the Contact page. For order-specific issues, include your order number.",
+      "You can reach us at support@ecommerce.com or use the Contact page. For order-specific issues, include your order number.",
     answer_am:
-      "በsupport@aistore.local ማግኘት ወይም የContact ገጹን መጠቀም ይችላሉ። ስለ ትዕዛዝ ጥያቄ ከሆነ የትዕዛዝ ቁጥርዎን ያካትቱ።",
+      "support@ecommerce.com ማግኘት ወይም የContact ገጹን መጠቀም ይችላሉ። ስለ ትዕዛዝ ጥያቄ ከሆነ የትዕዛዝ ቁጥርዎን ያካትቱ።",
   },
 ];
 

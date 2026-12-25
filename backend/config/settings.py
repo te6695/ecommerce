@@ -18,7 +18,7 @@ import os
 SUPPLIER_API_BASE_URL = os.getenv(
     "SUPPLIER_API_BASE_URL", ""
 ).rstrip("/")
-
+AI_SERVICE_TOKEN = os.getenv("AI_SERVICE_TOKEN", "")
 SUPPLIER_API_KEY = os.getenv("SUPPLIER_API_KEY", "")
 # ============================================================
 # SECURITY

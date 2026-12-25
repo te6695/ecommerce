@@ -1,7 +1,7 @@
 from django.urls import path
 from . import views
 from . import supplier_views
-
+from . import ai_views
 urlpatterns = [
     # ── public read ──────────────────────────────────────────
     path("categories/", views.CategoryListView.as_view()),
@@ -112,4 +112,14 @@ urlpatterns = [
         supplier_views.SupplierDeliveryQRConfirmView.as_view(),
         name="supplier-delivery-qr-confirm",
     ),
+    path(
+        "ai/sales-history/",
+        ai_views.ai_sales_history,
+        name="ai-sales-history"
+    ),
+    path(
+    "ai/inventory-data/",
+    ai_views.ai_inventory_data,
+    name="ai-inventory-data"
+),
 ]

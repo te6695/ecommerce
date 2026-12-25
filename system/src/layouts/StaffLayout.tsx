@@ -32,6 +32,7 @@ import {
   MapPin,
   PackageCheck,
   ScanLine,
+  BrainCircuit,
 } from "lucide-react";
 
 type Item = {
@@ -98,6 +99,13 @@ const ALL_ITEMS: Item[] = [
     perm: "manage_inventory",
     group: "Store",
   },
+  {
+  to: "/staff/forecasting-inventory",
+  label: "AI Inventory Management",
+  icon: BrainCircuit,
+  perm: "manage_inventory",
+  group: "Store",
+},
   {
     to: "/staff/supplier",
     label: "Supplier API",

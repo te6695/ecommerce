@@ -22,6 +22,7 @@ import ManageCategories from "../pages/store-manager/ManageCategories";
 import ManageInventory from "../pages/store-manager/ManageInventory";
 import SupplierApi from "../pages/store-manager/SupplierApi";
 import ManageFulfillment from "../pages/store-manager/ManageFulfillment";
+import AIInventoryManagement from "../pages/store-manager/AIInventoryManagement";
 
 import ManageOrders from "../pages/order-manager/ManageOrders";
 import ManageRefunds from "../pages/order-manager/ManageRefunds";
@@ -70,11 +71,13 @@ export default function AppRoutes() {
           <Route element={<PermGuard code="manage_inventory" />}>
             <Route path="inventory" element={<ManageInventory />} />
             <Route path="fulfillment" element={<ManageFulfillment />} />
+            <Route path="forecasting-inventory" element={<AIInventoryManagement />} />
           </Route>
           <Route element={<PermGuard code="buy_via_supplier_api" />}>
             <Route path="supplier" element={<SupplierApi />} />
-          </Route>
 
+          </Route>
+          
           <Route element={<PermGuard code="manage_orders" />}>
             <Route path="orders" element={<ManageOrders />} />
             <Route path="shipping/review" element={<ReviewShipping />} />

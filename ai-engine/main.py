@@ -13,13 +13,24 @@ from dotenv import load_dotenv
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from freetrans import SyncTranslator
-
+from forecasting.demand_forecasting import (
+    forecast_product_demand,
+    evaluate_product_demand,
+)
 load_dotenv()
 
 app = FastAPI(title="Store AI Engine")
 
-raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000")
-allowed_origins = [origin.strip() for origin in raw_origins.split(",")]
+raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in raw_origins.split(",")
+    if origin.strip()
+]
+
+if not allowed_origins:
+    raise RuntimeError("ALLOWED_ORIGINS is not configured.")
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,6 +52,96 @@ def fetch_data(endpoint):
     except Exception as e:
         print(f"[AI] Error fetching {endpoint}: {e}")
         return []
+
+AI_SERVICE_TOKEN = os.getenv("AI_SERVICE_TOKEN", "")
+
+
+
+def fetch_sales_history(product_id=None):
+
+    base_url = BACKEND_URL.rstrip("/")
+    url = f"{base_url}/api/store/ai/sales-history/"
+
+    headers = {
+        "Authorization": f"Bearer {AI_SERVICE_TOKEN}"
+    }
+
+    params = {}
+
+    if product_id:
+        params["product_id"] = product_id
+
+    print("\n========== DJANGO CONNECTION DEBUG ==========")
+    print("Django URL:", url)
+    print("AI_SERVICE_TOKEN configured:", bool(AI_SERVICE_TOKEN))
+
+    try:
+        response = requests.get(
+            url,
+            headers=headers,
+            params=params,
+            timeout=30
+        )
+
+        print("HTTP Status:", response.status_code)
+        print("Django Response:", response.text[:2000])
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        return data.get("results", [])
+
+    except requests.exceptions.RequestException as e:
+
+        print("[DJANGO REQUEST ERROR]", repr(e))
+
+        raise RuntimeError(
+            f"Django request failed: {e}"
+        ) from e
+
+    except Exception as e:
+
+        print("[DJANGO DATA ERROR]", repr(e))
+
+        raise RuntimeError(
+            f"Invalid Django response: {e}"
+        ) from e
+
+def fetch_inventory_data():
+    base_url = BACKEND_URL.rstrip("/")
+    url = f"{base_url}/api/store/ai/inventory-data/"
+
+    headers = {
+        "Authorization": f"Bearer {AI_SERVICE_TOKEN}"
+    }
+
+    print("\n========== INVENTORY CONNECTION DEBUG ==========")
+    print("Django URL:", url)
+    print("AI_SERVICE_TOKEN configured:", bool(AI_SERVICE_TOKEN))
+
+    try:
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=30
+        )
+
+        print("HTTP Status:", response.status_code)
+        print("Django Response:", response.text[:2000])
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        if not data.get("success"):
+            raise RuntimeError("Inventory API returned unsuccessful response.")
+
+        return data.get("inventory", [])
+
+    except requests.exceptions.RequestException as e:
+        print("[DJANGO INVENTORY REQUEST ERROR]", repr(e))
+        raise RuntimeError(f"Django inventory request failed: {e}") from e
 
 def is_amharic(text: str) -> bool:
     return bool(re.search(r'[\u1200-\u137F]', text))
@@ -72,82 +173,6 @@ def translate_to_amharic(text: str) -> str:
     except Exception as e:
         print(f"[Translation Error - To AM] {e}")
         return text
-
-# ============================================================
-# DETERMINISTIC FAQ BANK (NO AI / NO TRANSLATION REQUIRED)
-# ============================================================
-FAQ_BANK = {
-    "greeting": {
-        "en": "Hello! I am your AI shopping assistant. I can help with stock, prices, orders, returns, and account issues. How can I help?",
-        "am": "ሰላም! እኔ የእርስዎ AI የገበያ ረዳት ነኝ። ስለ ክምችት፣ ዋጋ፣ ትዕዛዞች፣ ተመላሾች እና የመለያ ጉዳዮች ልርዳዎት እችላለሁ። እንዴት ልርዳዎት?",
-        "keywords": ["ሰላም", "ጤና", "ሰላም ነው", "hello", "hi", "hey", "good morning"],
-    },
-    "shipping_fee": {
-        "question_en": "How much is shipping / delivery?",
-        "question_am": "የማድረሻ ክፍያ ስንት ነው?",
-        "en": "Delivery fees depend on your Delivery Zone. The exact fee is calculated automatically at checkout once you select your location.",
-        "am": "የማድረሻ ክፍያ በሚገኙበት የማድረሻ ዞን ይወሰናል። ትክክለኛው ክፍያ በCheckout ወቅት አድራሻዎን ሲመርጡ በራስ-ሰር ይሰላል።",
-        "keywords": ["shipping fee", "delivery fee", "how much is shipping", "how much is delivery", "የማድረሻ ክፍያ", "ማድረሻ ዋጋ"],
-    },
-    "shipping_time": {
-        "question_en": "How long does delivery take?",
-        "question_am": "ማድረሻ ምን ያህል ጊዜ ይወስዳል?",
-        "en": "Standard delivery inside Addis Ababa usually takes 1–3 business days. Regional deliveries take 3–7 business days depending on the zone.",
-        "am": "በአዲስ አበባ ውስጥ መደበኛ ማድረሻ ከ1–3 የሥራ ቀናት ይወስዳል። ወደ ክልሎች እንደ ዞኑ 3–7 የሥራ ቀናት ይወስዳል።",
-        "keywords": ["how long delivery", "shipping time", "when will i get", "delivery time", "ማድረሻ ጊዜ", "ስንት ቀን"],
-    },
-    "return_policy": {
-        "question_en": "What is the return / refund policy?",
-        "question_am": "የመመለሻ ፖሊሲ ምንድነው?",
-        "en": "You can request a return or refund from your Orders page while the order is eligible. Refund requests are reviewed by an Order Manager and processed after pickup/verification.",
-        "am": "ትዕዛዙ አሁንም ተስማሚ ሆኖ ካለ ከOrders ገጽዎ ላይ መመለስ ወይም ተመላሽ ገንዘብ መጠየቅ ይችላሉ። ጥያቄዎች በOrder Manager ይመረመራሉ።",
-        "keywords": ["return policy", "refund policy", "how do i return", "how refunds work", "የመመለሻ ፖሊሲ", "ተመላሽ ገንዘብ"],
-    },
-    "warranty_policy": {
-        "question_en": "What is the warranty policy?",
-        "question_am": "የዋስትና ፖሊሲ ምንድነው?",
-        "en": "Electronics come with a 1-week (7 days) warranty after delivery. Other categories have a 24-hour warranty after delivery.",
-        "am": "ኤሌክትሮኒክስ ምርቶች ከደረሱ በኋላ የ1 ሳምንት (7 ቀናት) ዋስትና አላቸው። ሌሎች ምድቦች ከደረሱ በኋላ የ24 ሰዓት ዋስትና አላቸው።",
-        "keywords": ["warranty", "guarantee", "warranty policy", "ዋስትና", "ዋስትና ፖሊሲ"],
-    },
-    "payment_methods": {
-        "question_en": "What payment methods do you accept?",
-        "question_am": "የክፍያ ዘዴዎች ምን ምን ናቸው?",
-        "en": "We accept Chapa (Telebirr, CBE Birr, and bank cards) through our secure checkout.",
-        "am": "በChapa (ቴሌብር፣ ሲቢኢ ብር እና የባንክ ካርዶች) በአስተማማኝ የCheckout ገጽ እንቀበላለን።",
-        "keywords": ["payment methods", "how do i pay", "telebirr", "chapa", "cash on delivery", "የክፍያ ዘዴ"],
-    },
-    "contact_info": {
-        "question_en": "How can I contact support?",
-        "question_am": "ድጋፍን እንዴት ማግኘት እችላለሁ?",
-        "en": "You can reach us at support@aistore.local or use the Contact page. For order-specific issues, include your order number.",
-        "am": "በsupport@aistore.local ማግኘት ወይም የContact ገጹን መጠቀም ይችላሉ። ስለ ትዕዛዝ ጥያቄ ከሆነ የትዕዛዝ ቁጥርዎን ያካትቱ።",
-        "keywords": ["contact", "support email", "phone number", "store address", "አድራሻ", "ስልክ ቁጥር"],
-    },
-    "account_blocked_faq": {
-        "question_en": "Why is my account blocked?",
-        "question_am": "መለያዬ ለምን ተዘጋ?",
-        "en": "An account is blocked when a policy violation or unresolved issue is flagged. Check the block reason shown on your account, or submit an appeal from the login/account page for review.",
-        "am": "መለያ የሚዘጋው የፖሊሲ ጥሰት ወይም ያልተፈታ ችግር ሲኖር ነው። በመለያዎ ላይ የሚታየውን ምክንያት ይመልከቱ ወይም ከLogin/Account ገጽ ላይ ይግባኝ ያቅርቡ።",
-        "keywords": ["why is my account blocked", "account blocked", "blocked account", "መለያዬ ተዘጋ", "አካውንቴ ታግዷል"],
-    },
-    "how_to_order": {
-        "question_en": "How do I place an order?",
-        "question_am": "እንዴት ትዕዛዝ ማዘዝ እችላለሁ?",
-        "en": "Browse or search for a product, select color/size if available, click Add to Cart, then go to Checkout, enter your delivery address, and pay.",
-        "am": "ምርት ይፈልጉ ወይም ይመልከቱ፣ ቀለም/መጠን ካለ ይምረጡ፣ Add to Cart ይጫኑ፣ ከዚያ Checkout ይሂዱ፣ የማድረሻ አድራሻ ያስገቡ እና ይክፈሉ።",
-        "keywords": ["how to order", "how do i buy", "how to shop", "place an order", "እንዴት ልዘዝ", "እንዴት ልግዛ"],
-    },
-}
-
-def match_faq(message: str):
-    """Returns (key, answer) if message matches a FAQ keyword, else None."""
-    lower = message.lower().strip()
-    for key, item in FAQ_BANK.items():
-        for kw in item.get("keywords", []):
-            if kw in lower:
-                return key, item
-    return None
 
 # ============================================================
 # RECOMMENDER SYSTEM
@@ -230,21 +255,7 @@ def get_preference_recommendations(user_id: str):
 def recommendations(user_id: str = Query(None)):
     return {"recommendations": get_preference_recommendations(user_id)}
 
-@app.get("/api/v1/faqs")
-def get_faqs():
-    return {
-        "faqs": [
-            {
-                "key": k,
-                "question_en": v.get("question_en", ""),
-                "question_am": v.get("question_am", ""),
-                "answer_en": v["en"],
-                "answer_am": v["am"],
-            }
-            for k, v in FAQ_BANK.items()
-            if k != "greeting"
-        ]
-    }
+
 
 # ============================================================
 # ONNX EMBEDDER
@@ -375,12 +386,7 @@ class ContextAwareAssistant:
         print(f"[DEBUG] process_message: message={message!r}, user_id={user_id}, is_blocked={is_blocked}")
         am = is_amharic(message)
 
-        # 1. FAST DETERMINISTIC FAQ MATCH (no AI, no Google Translate)
-        faq_match = match_faq(message)
-        if faq_match:
-            faq_key, faq_data = faq_match
-            print(f"[FAQ] Matched '{faq_key}'")
-            return faq_data["am"] if am else faq_data["en"]
+        
 
         # 2. If user is blocked and asks why / tries order actions, answer deterministically
         if is_blocked and am:
@@ -577,7 +583,201 @@ def translate_endpoint(request: TranslateRequest):
     except Exception as e:
         print(f"[Translation API Error] {e}")
         return TranslateResponse(translated_text=request.text)
+@app.get("/api/v1/forecast/demand")
+def demand_forecast(
+    product_id: str | None = Query(None),
+    horizon: int = Query(7, ge=1, le=30)
+):
+    """
+    Generate demand forecasts.
 
+    If product_id is supplied, forecast one product.
+    Otherwise, forecast all products with sales history.
+    """
+
+    try:
+        sales_history = fetch_sales_history(product_id)
+
+        if not sales_history:
+            return {
+                "success": True,
+                "count": 0,
+                "forecasts": [],
+                "message": "No historical sales data found."
+            }
+
+        grouped_sales = {}
+
+        for row in sales_history:
+            pid = str(row["product_id"])
+
+            if pid not in grouped_sales:
+                grouped_sales[pid] = {
+                    "product_name": row["product_name"],
+                    "sales": []
+                }
+
+            grouped_sales[pid]["sales"].append({
+                "date": row["date"],
+                "quantity_sold": row["quantity_sold"]
+            })
+
+        forecasts = []
+
+        for pid, product_data in grouped_sales.items():
+
+            prediction = forecast_product_demand(
+                sales_history=product_data["sales"],
+                horizon=horizon
+            )
+
+            forecasts.append({
+                "product_id": pid,
+                "product_name": product_data["product_name"],
+                **prediction
+            })
+
+        return {
+            "success": True,
+            "count": len(forecasts),
+            "forecasts": forecasts
+        }
+
+    except Exception as e:
+        print(f"[AI Forecast Error] {e}")
+
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=502,
+            detail=str(e)
+        )
+@app.get("/api/v1/forecast/evaluation")
+def demand_forecast_evaluation(
+    product_id: str | None = Query(None),
+    horizon: int = Query(7, ge=1, le=30)
+):
+    """
+    Evaluate demand forecasting using historical backtesting.
+
+    If product_id is supplied, evaluate one product.
+    Otherwise, evaluate all products with sufficient sales history.
+    """
+
+    try:
+        sales_history = fetch_sales_history(product_id)
+
+        if not sales_history:
+            return {
+                "success": True,
+                "count": 0,
+                "evaluated_products": 0,
+                "products": [],
+                "message": "No historical sales data available."
+            }
+
+        grouped_sales = {}
+
+        for row in sales_history:
+            pid = str(row["product_id"])
+
+            if pid not in grouped_sales:
+                grouped_sales[pid] = {
+                    "product_name": row["product_name"],
+                    "sales": []
+                }
+
+            grouped_sales[pid]["sales"].append({
+                "date": row["date"],
+                "quantity_sold": row["quantity_sold"]
+            })
+
+        evaluation_results = []
+
+        for pid, product_data in grouped_sales.items():
+
+            evaluation = evaluate_product_demand(
+                sales_history=product_data["sales"],
+                horizon=horizon
+            )
+
+            evaluation_results.append({
+                "product_id": pid,
+                "product_name": product_data["product_name"],
+                **evaluation
+            })
+
+        successful = [
+            item for item in evaluation_results
+            if item.get("success")
+        ]
+
+        metric_names = [
+            "mae",
+            "rmse",
+            "mape",
+            "wape",
+            "smape",
+            "forecast_bias",
+            "bias_percentage"
+        ]
+
+        macro_average_metrics = {}
+
+        for metric in metric_names:
+            values = [
+                item["metrics"][metric]
+                for item in successful
+                if item.get("metrics", {}).get(metric) is not None
+            ]
+
+            macro_average_metrics[metric] = (
+                round(float(np.mean(values)), 4)
+                if values else None
+            )
+
+        return {
+            "success": True,
+            "evaluation_method": "rolling_origin_backtesting",
+            "forecast_horizon": horizon,
+            "count": len(evaluation_results),
+            "evaluated_products": len(successful),
+            "insufficient_data_products": (
+                len(evaluation_results) - len(successful)
+            ),
+            "macro_average_metrics": macro_average_metrics,
+            "products": evaluation_results
+        }
+
+    except Exception as e:
+        print(f"[AI Evaluation Error] {e}")
+
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=502,
+            detail=str(e)
+        )
+@app.get("/api/v1/inventory/data")
+def inventory_data():
+    try:
+        inventory = fetch_inventory_data()
+
+        return {
+            "success": True,
+            "count": len(inventory),
+            "inventory": inventory
+        }
+
+    except Exception as e:
+        print(f"[AI Inventory Error] {e}")
+
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=502,
+            detail=str(e)
+        )
 @app.get("/health")
 def health():
     return {"status": "ok", "model": "loaded"}
