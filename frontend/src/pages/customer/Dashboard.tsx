@@ -401,7 +401,7 @@ export default function CustomerDashboard() {
           <p className="text-sm text-gray-600 dark:text-gray-400" role="status" aria-live="polite">
             {loading
               ? t("filters.loading", "Loading products…")
-              : t("filters.results", "{{count}} products", { count: totalCount })}
+              : t("filters.products", "{{count}} products", { count: totalCount })}
           </p>
         </div>
 

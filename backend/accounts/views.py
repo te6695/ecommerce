@@ -1990,6 +1990,25 @@ class AIChatbotView(APIView):
 
     def post(self, request):
         user_message = request.data.get("message", "").strip()
+        conversation_history = request.data.get("conversation_history", [])
+
+        if not isinstance(conversation_history, list):
+            conversation_history = []
+
+        # Accept only valid, recent user/assistant messages.
+        conversation_history = [
+            {
+                "role": item["role"],
+                "content": item["content"][:1000],
+            }
+            for item in conversation_history[-8:]
+            if (
+                isinstance(item, dict)
+                and item.get("role") in ("user", "assistant")
+                and isinstance(item.get("content"), str)
+                and item["content"].strip()
+            )
+        ]
         if not user_message:
             return Response({"error": "Message is required."}, status=400)
 
@@ -2014,7 +2033,11 @@ class AIChatbotView(APIView):
             "is_blocked": is_blocked,
             "block_reason": block_reason,
             "blocked_at": blocked_at,
-        }
+            "conversation_history": request.data.get(
+                "conversation_history", []
+            ),
+        } 
+        
 
         ai_engine_url = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
 
