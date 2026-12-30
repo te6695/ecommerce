@@ -80,7 +80,7 @@ export default function Login({ isModal, onClose }: Props) {
       setErr("");
       setLoading(true);
       try {
-        const { data } = await api.post("/auth/telegram/login/", { ...user, portal: "customer" });
+        const { data } = await api.post("/auth/telegram/login/", user);
 
         if (data.requires_2fa) {
           setEmail(data.email);
