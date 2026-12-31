@@ -1622,7 +1622,7 @@ class TelegramOIDCCallbackView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        frontend = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+        frontend = getattr(settings, "FRONTEND_URL", "").rstrip("/")
 
         def fail(msg):
             return redirect(f"{frontend}/auth/telegram/callback?{urlencode({'error': msg})}")
@@ -1724,8 +1724,7 @@ class TelegramOIDCCallbackView(APIView):
             "refresh": tokens["refresh"],
             "next": "/dashboard" if user.is_profile_complete else "/complete-profile",
         })
-        return redirect(f"{frontend}/auth/telegram/callback#{params}")
-
+        return redirect(f"{frontend}/auth/telegram/callback?{params}")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Code-based login — request + verify (optional fallback)
