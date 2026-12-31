@@ -1671,6 +1671,7 @@ class TelegramOIDCCallbackView(APIView):
         try:
             jwk_client = PyJWKClient(TG_JWKS_URL)
             signing_key = jwk_client.get_signing_key_from_jwt(id_token)
+            logger.warning("OIDC client_id=%r id_token_prefix=%s", client_id, id_token[:30])
             claims = jwt.decode(
                 id_token,
                 signing_key.key,
@@ -1679,7 +1680,7 @@ class TelegramOIDCCallbackView(APIView):
                 issuer=TG_ISSUER,
             )
         except Exception as e:
-            logger.warning("TG OIDC JWT verify failed: %s", e)
+            logger.warning("TG OIDC JWT verify failed: %r", e)
             return fail("Invalid Telegram token.")
 
         tg_id = str(claims.get("id") or claims.get("sub") or "")
