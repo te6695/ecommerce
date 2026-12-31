@@ -43,11 +43,10 @@ function TelegramCallbackInline() {
       return;
     }
 
-    const hash = window.location.hash.replace(/^#/, "");
-    const p = new URLSearchParams(hash);
-    const access = p.get("access");
-    const refresh = p.get("refresh");
-    const next = p.get("next") || "/dashboard";
+    // Read from query params (NOT hash)
+    const access = params.get("access");
+    const refresh = params.get("refresh");
+    const next = params.get("next") || "/dashboard";
 
     if (!access || !refresh) {
       setErr("Missing tokens from Telegram login.");
@@ -65,7 +64,7 @@ function TelegramCallbackInline() {
       }
     })();
   }, [completeTelegramLogin, navigate, params]);
-
+  
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4">
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-8 max-w-sm w-full text-center shadow-sm">
