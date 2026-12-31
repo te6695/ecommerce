@@ -1328,11 +1328,11 @@ class TelegramWebhookView(APIView):
         return Response({"ok": True})
 
     # ── messages ──────────────────────────────────────────────────────────
-    logger.warning("TG_CHAT_ID=%s TEXT=%s", chat_id, text)
+    
     def _on_message(self, message):
         chat_id = message["chat"]["id"]
         text = (message.get("text") or "").strip()
-
+        logger.warning("TG_CHAT_ID=%s TEXT=%s", chat_id, text)
         if is_admin_chat(chat_id) and message.get("reply_to_message"):
             return self._admin_reply_to_customer(message)
 
