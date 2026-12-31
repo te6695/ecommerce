@@ -110,7 +110,7 @@ export default function Login({ isModal, onClose }: Props) {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write phone");
+    script.setAttribute("data-request-access", "write");
     script.async = true;
 
     document.getElementById("telegram-login-container")?.appendChild(script);
