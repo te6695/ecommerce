@@ -1328,6 +1328,7 @@ class TelegramWebhookView(APIView):
         return Response({"ok": True})
 
     # ── messages ──────────────────────────────────────────────────────────
+    logger.warning("TG_CHAT_ID=%s TEXT=%s", chat_id, text)
     def _on_message(self, message):
         chat_id = message["chat"]["id"]
         text = (message.get("text") or "").strip()
