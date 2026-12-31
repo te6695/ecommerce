@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Mail, Lock, Eye, EyeOff, ShieldCheck, X, AlertTriangle, Clock } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ShieldCheck, X, AlertTriangle } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
@@ -12,46 +12,38 @@ declare global {
   }
 }
 
-type Props = {
-  isModal?: boolean;
-  onClose?: () => void;
-};
+type Props = { isModal?: boolean; onClose?: () => void };
 
 function useCountdown(targetDate: string | Date | number | null | undefined) {
   const [timeLeft, setTimeLeft] = useState<string>("");
-
   useEffect(() => {
     if (!targetDate) return;
-
     const interval = setInterval(() => {
       const now = new Date().getTime();
       const target = new Date(targetDate).getTime();
       const distance = target - now;
-
-      if (distance < 0) {
-        clearInterval(interval);
-        setTimeLeft("");
-        return;
-      }
-
+      if (distance < 0) { clearInterval(interval); setTimeLeft(""); return; }
       const days = Math.floor(distance / (1000 * 60 * 60 * 24));
       const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
       const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-
       let formatted = "";
       if (days > 0) formatted += `${days}d `;
       if (hours > 0) formatted += `${hours}h `;
       if (minutes > 0) formatted += `${minutes}m `;
       formatted += `${seconds}s`;
-
       setTimeLeft(formatted);
     }, 1000);
-
     return () => clearInterval(interval);
   }, [targetDate]);
-
   return timeLeft;
+}
+
+const TELEGRAM_BOT_NAME = "dbuis_bot";
+
+function isMobileOrWebview(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Android|iPhone|iPad|iPod|Mobile|Telegram|FBAN|FBAV|Instagram/i.test(navigator.userAgent || "");
 }
 
 export default function Login({ isModal, onClose }: Props) {
@@ -73,25 +65,26 @@ export default function Login({ isModal, onClose }: Props) {
   const [twoFACode, setTwoFACode] = useState("");
   const [isBackupMode, setIsBackupMode] = useState(false);
 
-  const TELEGRAM_BOT_NAME = "dbuis_bot";
+  const tgMounted = useRef(false);
+  const mobile = isMobileOrWebview();
 
   useEffect(() => {
+    if (tgMounted.current) return;
+    tgMounted.current = true;
+
     window.onTelegramAuth = async (user: any) => {
       setErr("");
       setLoading(true);
       try {
         const { data } = await api.post("/auth/telegram/login/", user);
-
         if (data.requires_2fa) {
           setEmail(data.email);
           setRequires2FA(true);
           return;
         }
-
         if (data.user?.role !== "customer") {
           throw { response: { data: { error: "Staff accounts must sign in at the management portal." } } };
         }
-
         localStorage.setItem("access_token", data.tokens.access);
         localStorage.setItem("refresh_token", data.tokens.refresh);
         await refreshMe();
@@ -104,34 +97,38 @@ export default function Login({ isModal, onClose }: Props) {
       }
     };
 
+    const container = document.getElementById("telegram-login-container");
+    if (!container) return;
+    container.innerHTML = "";
+
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-widget.js?22";
     script.setAttribute("data-telegram-login", TELEGRAM_BOT_NAME);
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "8");
-    script.setAttribute("data-onauth", "onTelegramAuth(user)");
     script.setAttribute("data-request-access", "write");
-    script.async = true;
 
-    document.getElementById("telegram-login-container")?.appendChild(script);
+    const apiBase = (api.defaults.baseURL || "").replace(/\/$/, "");
+    if (mobile) {
+      script.setAttribute("data-auth-url", `${apiBase}/auth/telegram/callback/`);
+    } else {
+      script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    }
+
+    container.appendChild(script);
 
     return () => {
-      const container = document.getElementById("telegram-login-container");
-      if (container) container.innerHTML = "";
+      const c = document.getElementById("telegram-login-container");
+      if (c) c.innerHTML = "";
     };
-  }, []);
+  }, [mobile]);
 
   const handleAuthError = (e: any) => {
     const data = e.response?.data || {};
-
     if (data.block_type === "maintenance" || data.maintenance) {
-      setMaintenance({
-        reason: data.block_reason || data.error,
-        schedule: data.schedule || null,
-      });
+      setMaintenance({ reason: data.block_reason || data.error, schedule: data.schedule || null });
       return;
     }
-
     if (data.block_type === "account_blocked" || data.blocked) {
       if (isModal && onClose) onClose();
       navigate("/blocked", {
@@ -144,90 +141,57 @@ export default function Login({ isModal, onClose }: Props) {
       });
       return;
     }
-
-    if (data.attempts_left !== undefined) {
-      setAttemptsLeft(data.attempts_left);
-    }
-
+    if (data.attempts_left !== undefined) setAttemptsLeft(data.attempts_left);
     setErr(data.error || e?.error || e?.message || t("auth.login_failed"));
   };
 
   const handleUserNavigation = (user: any) => {
-    if (user.must_change_password) {
-      navigate("/change-password");
-      return;
-    }
-    // Customer-only redirect
+    if (user.must_change_password) { navigate("/change-password"); return; }
     if (!user.is_profile_complete) navigate("/complete-profile");
     else navigate("/dashboard");
   };
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErr("");
-    setAttemptsLeft(null);
-    setLoading(true);
+    setErr(""); setAttemptsLeft(null); setLoading(true);
     try {
       const user = await login(email, password);
       handleUserNavigation(user);
     } catch (e: any) {
-      if (e.requires_2fa) {
-        setRequires2FA(true);
-        return;
-      }
+      if (e.requires_2fa) { setRequires2FA(true); return; }
       handleAuthError(e);
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   };
 
   const onVerify2FA = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErr("");
-    setLoading(true);
+    setErr(""); setLoading(true);
     try {
       const user = await loginWith2FA(email, twoFACode, isBackupMode);
       handleUserNavigation(user);
-    } catch (e: any) {
-      handleAuthError(e);
-    } finally {
-      setLoading(false);
-    }
+    } catch (e: any) { handleAuthError(e); }
+    finally { setLoading(false); }
   };
 
   const onGoogleSuccess = async (credentialResponse: CredentialResponse) => {
-    if (!credentialResponse.credential) {
-      setErr(t("auth.google_no_credential"));
-      return;
-    }
-    setErr("");
-    setLoading(true);
+    if (!credentialResponse.credential) { setErr(t("auth.google_no_credential")); return; }
+    setErr(""); setLoading(true);
     try {
       const { data } = await api.post("/auth/google/", {
         id_token: credentialResponse.credential,
         portal: "customer",
       });
-
-      if (data.requires_2fa) {
-        setEmail(data.email);
-        setRequires2FA(true);
-        return;
-      }
-
+      if (data.requires_2fa) { setEmail(data.email); setRequires2FA(true); return; }
       if (data.user?.role !== "customer") {
         throw { response: { data: { error: "Staff accounts must sign in at the management portal." } } };
       }
-
       localStorage.setItem("access_token", data.tokens.access);
       localStorage.setItem("refresh_token", data.tokens.refresh);
       await refreshMe();
       await mergeGuestCart();
       handleUserNavigation(data.user);
-    } catch (e: any) {
-      handleAuthError(e);
-    } finally {
-      setLoading(false);
-    }
+    } catch (e: any) { handleAuthError(e); }
+    finally { setLoading(false); }
   };
 
   if (maintenance) {
@@ -242,7 +206,6 @@ export default function Login({ isModal, onClose }: Props) {
           <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
           <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">System Under Maintenance</h3>
           <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">{maintenance.reason}</p>
-
           {maintenance.schedule && maintenanceCountdown && (
             <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg flex flex-col items-center">
               <span className="text-xs text-gray-500 uppercase tracking-wide mb-1">Expected Back Online In</span>
@@ -257,7 +220,6 @@ export default function Login({ isModal, onClose }: Props) {
   return (
     <div className={`w-full ${isModal ? '' : 'min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 px-4 py-12 transition-colors'}`}>
       <div className={`bg-white dark:bg-gray-900 w-full transition-colors ${isModal ? 'p-6 sm:p-8' : 'border border-gray-200 dark:border-gray-800 p-8 rounded-xl shadow-sm max-w-sm relative'}`}>
-
         {!isModal && (
           <button onClick={() => navigate("/")} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700">
             <X className="w-5 h-5" />
@@ -287,51 +249,28 @@ export default function Login({ isModal, onClose }: Props) {
             <p className="text-sm text-center text-gray-500 mb-4">
               {isBackupMode ? t("auth.two_factor_enter_backup") : t("auth.two_factor_enter_app")}
             </p>
-
             <div className="flex justify-center mb-4 text-blue-600">
               <ShieldCheck className="w-12 h-12" />
             </div>
-
             <input
-              type="text"
-              value={twoFACode}
+              type="text" value={twoFACode}
               onChange={(e) => setTwoFACode(e.target.value)}
               placeholder={isBackupMode ? "A1B2C3D4" : "123456"}
-              required
-              autoFocus
+              required autoFocus
               className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded px-3 py-2 text-center text-lg tracking-widest focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
             />
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
-            >
+            <button type="submit" disabled={loading}
+              className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50">
               {loading ? t("auth.verifying") : t("auth.verify_code")}
             </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsBackupMode(!isBackupMode);
-                setErr("");
-                setTwoFACode("");
-              }}
-              className="w-full text-sm text-blue-600 dark:text-blue-400 hover:underline pt-2"
-            >
+            <button type="button"
+              onClick={() => { setIsBackupMode(!isBackupMode); setErr(""); setTwoFACode(""); }}
+              className="w-full text-sm text-blue-600 dark:text-blue-400 hover:underline pt-2">
               {isBackupMode ? t("auth.use_authenticator") : t("auth.use_backup_code")}
             </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setRequires2FA(false);
-                setTwoFACode("");
-                setIsBackupMode(false);
-                setErr("");
-              }}
-              className="w-full text-xs text-gray-500 hover:underline"
-            >
+            <button type="button"
+              onClick={() => { setRequires2FA(false); setTwoFACode(""); setIsBackupMode(false); setErr(""); }}
+              className="w-full text-xs text-gray-500 hover:underline">
               {t("auth.back_to_sign_in_link")}
             </button>
           </form>
@@ -339,55 +278,33 @@ export default function Login({ isModal, onClose }: Props) {
           <>
             <form onSubmit={onSubmit} className="space-y-4">
               <label className="block">
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {t("auth.email")}
-                </span>
+                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{t("auth.email")}</span>
                 <div className="relative mt-1">
                   <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
-                  />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required
+                    className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors" />
                 </div>
               </label>
-
               <label className="block">
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {t("auth.password")}
-                </span>
+                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{t("auth.password")}</span>
                 <div className="relative mt-1">
                   <Lock className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-10 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                  >
+                  <input type={showPassword ? "text" : "password"} value={password}
+                    onChange={(e) => setPassword(e.target.value)} required
+                    className="w-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded pl-9 pr-10 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors" />
+                  <button type="button" onClick={() => setShowPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </label>
-
               <div className="flex justify-end -mt-2">
                 <Link to="/forgot-password" className="text-xs text-blue-600 dark:text-blue-400 hover:underline">
                   {t("auth.forgot_password")}
                 </Link>
               </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50"
-              >
+              <button type="submit" disabled={loading}
+                className="w-full bg-blue-600 text-white py-2 rounded font-medium transition hover:bg-blue-700 disabled:opacity-50">
                 {loading ? t("auth.signing_in") : t("auth.sign_in")}
               </button>
             </form>
@@ -402,28 +319,19 @@ export default function Login({ isModal, onClose }: Props) {
             </div>
 
             <div className="flex flex-col items-center gap-3 w-full">
-              <GoogleLogin
-                onSuccess={onGoogleSuccess}
-                onError={() => setErr(t("auth.google_cancelled"))}
-                text="signin_with"
-                theme="outline"
-                shape="rectangular"
-                width="320"
-              />
+              <GoogleLogin onSuccess={onGoogleSuccess} onError={() => setErr(t("auth.google_cancelled"))}
+                text="signin_with" theme="outline" shape="rectangular" width="320" />
               <div id="telegram-login-container" className="flex justify-center w-full"></div>
             </div>
 
             <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">
               {t("auth.new_customer")}{" "}
               {isModal ? (
-                <button
-                  onClick={() => {
-                    const p = new URLSearchParams(window.location.search);
-                    p.set("auth", "register");
-                    navigate({ pathname: "/", search: p.toString() });
-                  }}
-                  className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
-                >
+                <button onClick={() => {
+                  const p = new URLSearchParams(window.location.search);
+                  p.set("auth", "register");
+                  navigate({ pathname: "/", search: p.toString() });
+                }} className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
                   {t("auth.create_account")}
                 </button>
               ) : (

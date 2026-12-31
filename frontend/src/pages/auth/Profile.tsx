@@ -16,7 +16,7 @@ import {
   EyeOff,
   ShieldCheck,
   Send,
-  Unlink, // ✅ Added
+  Unlink,
 } from "lucide-react";
 
 export default function Profile() {
@@ -41,8 +41,9 @@ export default function Profile() {
   const [telegramLink, setTelegramLink] = useState("");
   const [telegramLoading, setTelegramLoading] = useState(false);
   const [telegramUnlinking, setTelegramUnlinking] = useState(false);
-  
-  // Check if user is already linked
+  const [tgError, setTgError] = useState("");
+  const [showLinkBox, setShowLinkBox] = useState(false);
+
   const isTelegramConnected = !!(user as any)?.telegram_chat_id;
 
   useEffect(() => {
@@ -51,14 +52,11 @@ export default function Profile() {
       phone: user?.phone || "",
       location: user?.location || "",
     });
-    
-    // Persist the telegram link if they generated one but haven't clicked it yet
-    if (!isTelegramConnected) {
-      const savedLink = localStorage.getItem("tg_link");
-      if (savedLink) setTelegramLink(savedLink);
-    } else {
+
+    if (isTelegramConnected) {
       localStorage.removeItem("tg_link");
       setTelegramLink("");
+      setShowLinkBox(false);
     }
   }, [user, isTelegramConnected]);
 
@@ -72,7 +70,6 @@ export default function Profile() {
   const [pwErr, setPwErr] = useState("");
   const [pwSuccess, setPwSuccess] = useState("");
 
-  // Show/hide password toggles
   const [showOld, setShowOld] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -152,20 +149,21 @@ export default function Profile() {
 
   // --- Telegram linking ---
   const handleConnectTelegram = async () => {
+    setTgError("");
     setTelegramLoading(true);
     try {
       const { data } = await api.post("/auth/telegram/link/");
-      
-      // Safety check: Ensure the link actually has the code in it
+
       if (!data.link || data.link.endsWith("?start=")) {
         throw new Error("Invalid link received from server. Please try again.");
       }
 
       setTelegramLink(data.link);
+      setShowLinkBox(true);
       localStorage.setItem("tg_link", data.link);
       window.open(data.link, "_blank");
     } catch (e: any) {
-      alert(e.message || t("profile.telegram_link_failed"));
+      setTgError(e?.response?.data?.error || e.message || t("profile.telegram_link_failed"));
     } finally {
       setTelegramLoading(false);
     }
@@ -174,19 +172,24 @@ export default function Profile() {
   // --- Telegram unlinking ---
   const handleUnlinkTelegram = async () => {
     if (!window.confirm("Are you sure you want to disconnect Telegram? You will no longer receive order updates there.")) return;
-    
+
+    setTgError("");
     setTelegramUnlinking(true);
     try {
       await api.post("/auth/telegram/unlink/");
-      await refreshMe(); // Refresh user object to remove telegram_chat_id
+      await refreshMe();
       localStorage.removeItem("tg_link");
       setTelegramLink("");
-    } catch (e) {
-      alert("Failed to unlink Telegram. Please try again.");
+      setShowLinkBox(false);
+    } catch (e: any) {
+      setTgError(e?.response?.data?.error || "Failed to unlink Telegram. Please try again.");
     } finally {
       setTelegramUnlinking(false);
     }
   };
+
+  // Check live connection status
+  const isConnected = !!user?.telegram_chat_id;
 
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-0">
@@ -340,7 +343,13 @@ export default function Profile() {
           Link your account to get instant order updates, OTPs, and support directly in Telegram.
         </p>
 
-        {isTelegramConnected ? (
+        {tgError && (
+          <p className="text-red-600 dark:text-red-400 text-[11px] mb-2 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded p-2 flex items-center gap-2">
+            <AlertCircle className="w-3 h-3 shrink-0" /> {tgError}
+          </p>
+        )}
+
+        {isConnected ? (
           <div className="bg-green-50 dark:bg-green-950/30 text-green-800 dark:text-green-300 p-3 rounded text-[11px]">
             <p className="flex items-center gap-2 font-medium mb-2">
               <CheckCircle2 className="w-4 h-4" /> Successfully Connected!
@@ -375,14 +384,22 @@ export default function Profile() {
         ) : (
           <div className="bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 p-3 rounded text-[11px]">
             <p>Click the link below to open the Telegram bot and finish linking your account.</p>
-            <a
-              href={telegramLink}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-block mt-2 bg-blue-600 text-white px-3 py-1.5 rounded flex items-center gap-1.5 w-fit"
-            >
-              <Send className="w-3 h-3" /> {t("profile.open_telegram_bot")}
-            </a>
+            <div className="flex items-center gap-2 mt-2">
+              <a
+                href={telegramLink}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-block bg-blue-600 text-white px-3 py-1.5 rounded flex items-center gap-1.5 w-fit"
+              >
+                <Send className="w-3 h-3" /> {t("profile.open_telegram_bot")}
+              </a>
+              <button
+                onClick={() => { setTelegramLink(""); localStorage.removeItem("tg_link"); setShowLinkBox(false); }}
+                className="text-xs text-gray-500 underline"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -390,9 +407,6 @@ export default function Profile() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Plain text field                                                    */
-/* ------------------------------------------------------------------ */
 function Field({
   icon,
   label,
@@ -441,9 +455,6 @@ function Field({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Password field with show/hide toggle                                */
-/* ------------------------------------------------------------------ */
 function PasswordField({
   label,
   value,

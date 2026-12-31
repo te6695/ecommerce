@@ -28,6 +28,8 @@ export type User = {
   two_factor_enabled: boolean;
   has_usable_password?: boolean;
   is_superuser: any;
+  telegram_chat_id?: string;
+
 };
 
 type AuthContextType = {

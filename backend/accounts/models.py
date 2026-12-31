@@ -108,6 +108,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     two_factor_secret = models.CharField(max_length=255, blank=True, null=True)
     backup_codes = models.JSONField(default=list, blank=True)
     # telegram 
+    telegram_link_code_expires_at = models.DateTimeField(null=True, blank=True)
+    telegram_notifications_enabled = models.BooleanField(default=True)
     telegram_chat_id = models.CharField(max_length=50, blank=True, null=True)
     telegram_link_code = models.CharField(max_length=20, blank=True, null=True)
     # Role (identity)

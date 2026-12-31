@@ -17,39 +17,14 @@ urlpatterns = [
     path("token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("me/", views.MeView.as_view(), name="me"),
 
-    # ============================================================
-    # TELEGRAM — linking, login (customers only), admin webhook
-    # ============================================================
-    # Link a customer account to Telegram (returns t.me deep-link)
     path("telegram/link/", views.GenerateTelegramLinkView.as_view(), name="telegram-link"),
     path("telegram/unlink/", views.UnlinkTelegramView.as_view(), name="telegram-unlink"),
-    # Bot webhook — support, /status, /support, admin /toggle, replies
     path("telegram/webhook/", views.TelegramWebhookView.as_view(), name="telegram-webhook"),
-
-    # Login option A: Telegram Login Widget (JS on the web page)
-    # NOTE: kept at the original path for backwards compatibility
     path("telegram/login/", views.TelegramLoginWidgetView.as_view(), name="telegram-widget-login"),
-
-    # Login option B: "code via bot, type on web" (recommended)
-    path(
-        "telegram/request-login-code/",
-        views.TelegramRequestLoginCodeView.as_view(),
-        name="telegram-request-login-code",
-    ),
-    path(
-        "telegram/verify-login-code/",
-        views.TelegramVerifyLoginCodeView.as_view(),
-        name="telegram-verify-login-code",
-    ),
-
-    # Admin: read/write bot feature flags from the web UI
-    # (same singleton the bot's /toggle command flips)
-    path(
-        "telegram/feature-toggle/",
-        views.TelegramFeatureToggleView.as_view(),
-        name="telegram-feature-toggle",
-    ),
-
+    path("telegram/callback/", views.TelegramWidgetCallbackView.as_view(), name="telegram-widget-callback"),
+    path("telegram/request-login-code/", views.TelegramRequestLoginCodeView.as_view(), name="telegram-request-login-code"),
+    path("telegram/verify-login-code/", views.TelegramVerifyLoginCodeView.as_view(), name="telegram-verify-login-code"),
+    path("telegram/feature-toggle/", views.TelegramFeatureToggleView.as_view(), name="telegram-feature-toggle"),
     # ============================================================
     # 2FA
     # ============================================================

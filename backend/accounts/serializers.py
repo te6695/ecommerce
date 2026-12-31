@@ -140,7 +140,7 @@ class UserSerializer(serializers.ModelSerializer):
     role_default_permissions = serializers.SerializerMethodField()
     explicit_grants = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = User
         fields = [
@@ -152,10 +152,14 @@ class UserSerializer(serializers.ModelSerializer):
             "explicit_grants",
             "is_google_user",
             "two_factor_enabled",
-            "has_usable_password",         
+            "has_usable_password",
+            "telegram_chat_id",
+            "telegram_notifications_enabled",
         ]
+
     def get_has_usable_password(self, obj):
         return obj.has_usable_password()
+
     def get_role(self, obj):
         return obj.role.name if obj.role else None
 
@@ -174,7 +178,6 @@ class UserSerializer(serializers.ModelSerializer):
             for ov in obj.permission_overrides.all()
             if ov.granted and ov.permission_code not in defaults
         ]
-
 
 # ============================================================
 # ADMIN: CREATE MANAGER
