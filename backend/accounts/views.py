@@ -1331,9 +1331,19 @@ class TelegramWebhookView(APIView):
     
     def _on_message(self, message):
         chat_id = message["chat"]["id"]
+        sender_id = (message.get("from") or {}).get("id")
         text = (message.get("text") or "").strip()
-        logger.warning("TG_CHAT_ID=%s TEXT=%s", chat_id, text)
-        if is_admin_chat(chat_id) and message.get("reply_to_message"):
+
+        logger.warning("TG_CHAT_ID=%s SENDER_ID=%s TEXT=%s", chat_id, sender_id, text)
+
+        # Strip @botname suffix in group chats (/help@dbuis_bot -> /help)
+        if text.startswith("/") and "@" in text.split()[0]:
+            parts = text.split(" ", 1)
+            parts[0] = parts[0].split("@")[0]
+            text = " ".join(parts)
+
+        # Admin replying to a forwarded support message in the group
+        if is_admin_chat(sender_id) and message.get("reply_to_message"):
             return self._admin_reply_to_customer(message)
 
         if text.startswith("/start"):
@@ -1341,8 +1351,12 @@ class TelegramWebhookView(APIView):
 
         user = User.objects.filter(telegram_chat_id=str(chat_id)).first()
 
-        if is_admin_chat(chat_id) and text.startswith("/"):
+        if is_admin_chat(sender_id) and text.startswith("/"):
             return self._handle_admin_command(chat_id, text)
+
+        if text == "/id":
+            send_message(chat_id, f"Chat ID: `{chat_id}`")
+            return Response({"ok": True})
 
         if text == "/status" and user:
             return self._customer_order_status(chat_id, user)
@@ -1379,7 +1393,6 @@ class TelegramWebhookView(APIView):
 
         send_message(chat_id, "Link your account on the website first, or type /help.")
         return Response({"ok": True})
-
     # ── /start <code> ─────────────────────────────────────────────────────
     def _handle_start(self, chat_id, text):
         parts = text.split(" ", 1)
