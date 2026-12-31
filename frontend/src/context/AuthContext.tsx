@@ -29,7 +29,7 @@ export type User = {
   has_usable_password?: boolean;
   is_superuser: any;
   telegram_chat_id?: string;
-
+  telegram_notifications_enabled?: boolean;
 };
 
 type AuthContextType = {
@@ -41,6 +41,7 @@ type AuthContextType = {
   logout: () => void;
   refreshMe: () => Promise<void>;
   mergeGuestCart: () => Promise<void>;
+  completeTelegramLogin: (access: string, refresh: string) => Promise<User>;
 };
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
@@ -94,6 +95,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
     }
+  };
+
+  const completeTelegramLogin = async (access: string, refresh: string) => {
+    localStorage.setItem("access_token", access);
+    localStorage.setItem("refresh_token", refresh);
+    await refreshMe();
+    await mergeGuestCart();
+    const { data } = await api.get("/auth/me/");
+    setUser(data);
+    return data as User;
   };
 
   useEffect(() => {
@@ -158,7 +169,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw { requires_2fa: true, email: data.email };
     }
 
-    // Defense in depth: reject staff accounts on the customer portal
     if (data.user?.role !== "customer") {
       throw { error: "Staff accounts must sign in at the management portal." };
     }
@@ -211,6 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         refreshMe,
         mergeGuestCart,
+        completeTelegramLogin,
       }}
     >
       {children}

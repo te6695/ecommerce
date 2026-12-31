@@ -359,3 +359,6 @@ TELEGRAM_ADMIN_IDS = [
     int(x) for x in os.getenv("TELEGRAM_ADMIN_IDS", "").split(",") if x
 ]
 TELEGRAM_API_URL = "https://api.telegram.org"
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+TELEGRAM_OIDC_CLIENT_ID = os.getenv("TELEGRAM_OIDC_CLIENT_ID", "")
+TELEGRAM_OIDC_CLIENT_SECRET = os.getenv("TELEGRAM_OIDC_CLIENT_SECRET", "")

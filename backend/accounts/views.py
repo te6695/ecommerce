@@ -67,6 +67,9 @@ from .serializers import (
     VerifySignupOTPSerializer,
     ResendSignupOTPSerializer,
 )
+from jwt import PyJWKClient
+from django.shortcuts import redirect
+from urllib.parse import urlencode
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
@@ -1208,41 +1211,10 @@ class ResetPasswordView(APIView):
             "message": "Password reset successfully. You can now log in."
         })
 
-TELEGRAM_WIDGET_FIELDS = {"id", "first_name", "last_name", "username", "photo_url", "auth_date"}
 TELEGRAM_LINK_TTL_MINUTES = 15
-
-
-def _verify_telegram_hash(data: dict, bot_token: str):
-    """
-    Verify Telegram Login Widget payload.
-    Returns (clean_fields, None) on success or (None, error_message) on failure.
-    """
-    if not bot_token:
-        return None, "Telegram not configured."
-
-    received_hash = data.pop("hash", None)
-    if not received_hash:
-        return None, "Missing hash."
-
-    clean = {
-        k: v for k, v in data.items()
-        if k in TELEGRAM_WIDGET_FIELDS and v not in (None, "")
-    }
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(clean.items()))
-    secret_key = hashlib.sha256(bot_token.encode()).digest()
-    calculated = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
-
-    if calculated != received_hash:
-        return None, "Invalid Telegram data."
-
-    try:
-        auth_date = int(clean.get("auth_date", 0))
-        if abs(timezone.now().timestamp() - auth_date) > 300:
-            return None, "Telegram login expired."
-    except (TypeError, ValueError):
-        return None, "Invalid auth_date."
-
-    return clean, None
+TG_TOKEN_URL = "https://oauth.telegram.org/token"
+TG_JWKS_URL = "https://oauth.telegram.org/.well-known/jwks.json"
+TG_ISSUER = "https://oauth.telegram.org"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1316,7 +1288,6 @@ class TelegramWebhookView(APIView):
             return self._on_my_chat_member(data["my_chat_member"])
         return Response({"ok": True})
 
-    # ── my_chat_member: clean up when bot is blocked/removed ──────────────
     def _on_my_chat_member(self, evt):
         new_status = (evt.get("new_chat_member") or {}).get("status")
         chat_id = (evt.get("chat") or {}).get("id")
@@ -1327,8 +1298,6 @@ class TelegramWebhookView(APIView):
             )
         return Response({"ok": True})
 
-    # ── messages ──────────────────────────────────────────────────────────
-    
     def _on_message(self, message):
         chat_id = message["chat"]["id"]
         sender_id = (message.get("from") or {}).get("id")
@@ -1336,13 +1305,11 @@ class TelegramWebhookView(APIView):
 
         logger.warning("TG_CHAT_ID=%s SENDER_ID=%s TEXT=%s", chat_id, sender_id, text)
 
-        # Strip @botname suffix in group chats (/help@dbuis_bot -> /help)
         if text.startswith("/") and "@" in text.split()[0]:
             parts = text.split(" ", 1)
             parts[0] = parts[0].split("@")[0]
             text = " ".join(parts)
 
-        # Admin replying to a forwarded support message in the group
         if is_admin_chat(sender_id) and message.get("reply_to_message"):
             return self._admin_reply_to_customer(message)
 
@@ -1393,7 +1360,7 @@ class TelegramWebhookView(APIView):
 
         send_message(chat_id, "Link your account on the website first, or type /help.")
         return Response({"ok": True})
-    # ── /start <code> ─────────────────────────────────────────────────────
+
     def _handle_start(self, chat_id, text):
         parts = text.split(" ", 1)
         if len(parts) == 1:
@@ -1436,7 +1403,6 @@ class TelegramWebhookView(APIView):
         send_message(chat_id, f"✅ Linked to *{user.email}*.\nUse /status or /help.")
         return Response({"ok": True})
 
-    # ── /status with inline keyboard ──────────────────────────────────────
     def _customer_order_status(self, chat_id, user):
         orders = user.orders.order_by("-created_at")[:3]
         if not orders:
@@ -1464,7 +1430,6 @@ class TelegramWebhookView(APIView):
         )
         return Response({"ok": True})
 
-    # ── /support ──────────────────────────────────────────────────────────
     def _forward_support(self, chat_id, user, text):
         if not user.role or user.role.name != "customer":
             send_message(chat_id, "⛔ Telegram support is for customer accounts only.")
@@ -1496,7 +1461,6 @@ class TelegramWebhookView(APIView):
         send_message(chat_id, "📨 Sent to support. A manager will reply here shortly.")
         return Response({"ok": True})
 
-    # ── AI assist with human fallback ─────────────────────────────────────
     def _ai_then_maybe_support(self, chat_id, user, text):
         import os, requests as rq
 
@@ -1520,7 +1484,6 @@ class TelegramWebhookView(APIView):
         send_message(chat_id, reply[:4000])
         return Response({"ok": True})
 
-    # ── admin commands ────────────────────────────────────────────────────
     def _handle_admin_command(self, chat_id, text):
         cfg = TelegramSettings.load()
         cmd = text.split()[0].lower()
@@ -1589,7 +1552,6 @@ class TelegramWebhookView(APIView):
         send_message(chat_id, "Admin commands:\n/features\n/toggle <name>\n/broadcast <message>")
         return Response({"ok": True})
 
-    # ── admin reply routing ───────────────────────────────────────────────
     def _admin_reply_to_customer(self, message):
         reply_to = message["reply_to_message"]
         reply_id = reply_to.get("message_id")
@@ -1608,7 +1570,6 @@ class TelegramWebhookView(APIView):
             send_message(message["chat"]["id"], "✅ Delivered to customer.")
         return Response({"ok": True})
 
-    # ── callback queries (inline buttons) ─────────────────────────────────
     def _on_callback(self, cb):
         tg_call("answerCallbackQuery", {"callback_query_id": cb["id"]})
 
@@ -1654,101 +1615,9 @@ class TelegramWebhookView(APIView):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Widget login (POST — desktop, data-onauth)
+# OIDC Login Callback (Google/Email signup -> Link Telegram -> Login)
 # ─────────────────────────────────────────────────────────────────────────────
-class TelegramLoginWidgetView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes = []
-
-    def post(self, request):
-        if not TelegramSettings.load().login_enabled:
-            return Response(
-                {"error": "Telegram login is temporarily disabled."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "").strip()
-        data = request.data.copy()
-        data.pop("portal", None)  # unsigned extra from old frontend
-
-        clean, error = _verify_telegram_hash(data, bot_token)
-        if error:
-            return Response({"error": error}, status=400)
-
-        telegram_id = str(clean.get("id", ""))
-        first_name = clean.get("first_name", "")
-        phone_number = clean.get("phone_number", "")
-
-        sys_settings = SystemSettings.load()
-        user = User.objects.filter(telegram_chat_id=telegram_id).first()
-
-        if user and (not user.role or user.role.name != "customer"):
-            return Response(
-                {"error": "Admins and managers cannot log in via Telegram."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if not user:
-            if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
-                return maintenance_response(sys_settings)
-
-            email_placeholder = f"tg_{telegram_id}@telegram.local"
-            user = User.objects.filter(email=email_placeholder).first()
-            if user and (not user.role or user.role.name != "customer"):
-                return Response(
-                    {"error": "This Telegram account is already linked to a staff account."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            if not user:
-                customer_role, _ = Role.objects.get_or_create(name="customer")
-                user = User.objects.create_user(
-                    email=email_placeholder,
-                    password=None,
-                    full_name=first_name,
-                    phone=phone_number,
-                    role=customer_role,
-                    telegram_chat_id=telegram_id,
-                    is_profile_complete=False,
-                    is_email_verified=True,
-                )
-                user.set_unusable_password()
-                user.save()
-        else:
-            if not sys_settings.system_login_enabled:
-                return maintenance_response(sys_settings)
-            if phone_number and not user.phone:
-                user.phone = phone_number
-                user.save(update_fields=["phone"])
-
-        if user.is_blocked:
-            return blocked_response(
-                reason=user.block_reason or "",
-                support_email=sys_settings.support_email,
-                email=user.email,
-            )
-        if not user.is_active:
-            return Response({"error": "Account deactivated."}, status=403)
-
-        if user.two_factor_enabled:
-            return Response({"requires_2fa": True, "email": user.email})
-
-        user.last_login = timezone.now()
-        user.failed_login_attempts = 0
-        user.save(update_fields=["last_login", "failed_login_attempts"])
-
-        return Response({
-            "user": UserSerializer(user).data,
-            "tokens": issue_tokens(user),
-            "is_new": not user.is_profile_complete,
-            "must_change_password": user.must_change_password,
-        })
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Widget redirect callback (GET — mobile, data-auth-url)
-# ─────────────────────────────────────────────────────────────────────────────
-class TelegramWidgetCallbackView(APIView):
+class TelegramOIDCCallbackView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -1761,60 +1630,89 @@ class TelegramWidgetCallbackView(APIView):
         if not TelegramSettings.load().login_enabled:
             return fail("Telegram login is temporarily disabled.")
 
-        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "").strip()
-        data = request.query_params.dict()
-        data.pop("portal", None)
+        code = request.query_params.get("code")
+        if not code:
+            return fail("Missing authorization code.")
 
-        clean, error = _verify_telegram_hash(data, bot_token)
-        if error:
-            return fail(error)
+        client_id = getattr(settings, "TELEGRAM_OIDC_CLIENT_ID", "")
+        client_secret = getattr(settings, "TELEGRAM_OIDC_CLIENT_SECRET", "")
+        if not client_id or not client_secret:
+            return fail("Telegram OIDC not configured.")
 
-        telegram_id = str(clean.get("id", ""))
-        first_name = clean.get("first_name", "")
-        phone_number = clean.get("phone_number", "")
+        redirect_uri = request.build_absolute_uri().split("?")[0]
+
+        auth = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+        try:
+            r = requests.post(
+                TG_TOKEN_URL,
+                headers={
+                    "Authorization": f"Basic {auth}",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                },
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            logger.warning("TG OIDC token exchange exception: %s", e)
+            return fail("Could not reach Telegram. Try again.")
+
+        if not r.ok:
+            logger.warning("TG OIDC token exchange failed: %s %s", r.status_code, r.text[:200])
+            return fail("Telegram token exchange failed.")
+
+        id_token = r.json().get("id_token")
+        if not id_token:
+            return fail("Telegram did not return an ID token.")
+
+        try:
+            jwk_client = PyJWKClient(TG_JWKS_URL)
+            signing_key = jwk_client.get_signing_key_from_jwt(id_token)
+            claims = jwt.decode(
+                id_token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=client_id,
+                issuer=TG_ISSUER,
+            )
+        except Exception as e:
+            logger.warning("TG OIDC JWT verify failed: %s", e)
+            return fail("Invalid Telegram token.")
+
+        tg_id = str(claims.get("id") or claims.get("sub") or "")
+        if not tg_id:
+            return fail("Telegram did not return a user id.")
 
         sys_settings = SystemSettings.load()
-        user = User.objects.filter(telegram_chat_id=telegram_id).first()
+        if not sys_settings.system_login_enabled:
+            return maintenance_response(sys_settings)
 
-        if user and (not user.role or user.role.name != "customer"):
-            return fail("Staff accounts must sign in at the management portal.")
+        user = User.objects.filter(telegram_chat_id=tg_id).first()
 
         if not user:
-            if not sys_settings.system_signup_enabled or not sys_settings.allow_customer_signup:
-                return fail("Signups are currently disabled.")
+            return fail(
+                "No customer account is linked to this Telegram. "
+                "Please sign up with email/Google first, then connect Telegram in Profile."
+            )
 
-            email_placeholder = f"tg_{telegram_id}@telegram.local"
-            user = User.objects.filter(email=email_placeholder).first()
-            if user and (not user.role or user.role.name != "customer"):
-                return fail("This Telegram account is already linked to a staff account.")
-
-            if not user:
-                customer_role, _ = Role.objects.get_or_create(name="customer")
-                user = User.objects.create_user(
-                    email=email_placeholder,
-                    password=None,
-                    full_name=first_name,
-                    phone=phone_number,
-                    role=customer_role,
-                    telegram_chat_id=telegram_id,
-                    is_profile_complete=False,
-                    is_email_verified=True,
-                )
-                user.set_unusable_password()
-                user.save()
-        else:
-            if not sys_settings.system_login_enabled:
-                return fail("Login is currently disabled.")
-            if phone_number and not user.phone:
-                user.phone = phone_number
-                user.save(update_fields=["phone"])
+        if not user.role or user.role.name != "customer":
+            return fail("Staff accounts must sign in at the management portal.")
 
         if user.is_blocked:
-            return redirect(f"{frontend}/blocked?{urlencode({'reason': user.block_reason or '', 'email': user.email})}")
+            return redirect(
+                f"{frontend}/blocked?{urlencode({'reason': user.block_reason or '', 'email': user.email})}"
+            )
+
         if not user.is_active:
             return fail("Account deactivated.")
+
         if user.two_factor_enabled:
-            return redirect(f"{frontend}/login?{urlencode({'tg_2fa': '1', 'email': user.email})}")
+            return redirect(
+                f"{frontend}/login?{urlencode({'tg_2fa': '1', 'email': user.email})}"
+            )
 
         user.last_login = timezone.now()
         user.failed_login_attempts = 0
@@ -1830,7 +1728,7 @@ class TelegramWidgetCallbackView(APIView):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Code-based login — request + verify (both gated by login_enabled)
+# Code-based login — request + verify (optional fallback)
 # ─────────────────────────────────────────────────────────────────────────────
 class TelegramRequestLoginCodeView(APIView):
     permission_classes = [AllowAny]

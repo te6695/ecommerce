@@ -1,16 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Mail, Lock, Eye, EyeOff, ShieldCheck, X, AlertTriangle } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, ShieldCheck, X, AlertTriangle, Send } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
-
-declare global {
-  interface Window {
-    onTelegramAuth: (user: any) => void;
-  }
-}
 
 type Props = { isModal?: boolean; onClose?: () => void };
 
@@ -39,13 +33,6 @@ function useCountdown(targetDate: string | Date | number | null | undefined) {
   return timeLeft;
 }
 
-const TELEGRAM_BOT_NAME = "dbuis_bot";
-
-function isMobileOrWebview(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /Android|iPhone|iPad|iPod|Mobile|Telegram|FBAN|FBAV|Instagram/i.test(navigator.userAgent || "");
-}
-
 export default function Login({ isModal, onClose }: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -65,63 +52,24 @@ export default function Login({ isModal, onClose }: Props) {
   const [twoFACode, setTwoFACode] = useState("");
   const [isBackupMode, setIsBackupMode] = useState(false);
 
-  const tgMounted = useRef(false);
-  const mobile = isMobileOrWebview();
-
-  useEffect(() => {
-    if (tgMounted.current) return;
-    tgMounted.current = true;
-
-    window.onTelegramAuth = async (user: any) => {
-      setErr("");
-      setLoading(true);
-      try {
-        const { data } = await api.post("/auth/telegram/login/", user);
-        if (data.requires_2fa) {
-          setEmail(data.email);
-          setRequires2FA(true);
-          return;
-        }
-        if (data.user?.role !== "customer") {
-          throw { response: { data: { error: "Staff accounts must sign in at the management portal." } } };
-        }
-        localStorage.setItem("access_token", data.tokens.access);
-        localStorage.setItem("refresh_token", data.tokens.refresh);
-        await refreshMe();
-        await mergeGuestCart();
-        handleUserNavigation(data.user);
-      } catch (e: any) {
-        handleAuthError(e);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    const container = document.getElementById("telegram-login-container");
-    if (!container) return;
-    container.innerHTML = "";
-
-    const script = document.createElement("script");
-    script.src = "https://telegram.org/js/telegram-widget.js?22";
-    script.setAttribute("data-telegram-login", TELEGRAM_BOT_NAME);
-    script.setAttribute("data-size", "large");
-    script.setAttribute("data-radius", "8");
-    script.setAttribute("data-request-access", "write");
-
+  const startTelegramOIDC = () => {
+    const clientId = import.meta.env.VITE_TELEGRAM_CLIENT_ID as string;
     const apiBase = (api.defaults.baseURL || "").replace(/\/$/, "");
-    if (mobile) {
-      script.setAttribute("data-auth-url", `${apiBase}/auth/telegram/callback/`);
-    } else {
-      script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    const redirectUri = `${apiBase}/auth/telegram/callback/`;
+    if (!clientId) {
+      setErr("Telegram OIDC Client ID is not configured.");
+      return;
     }
-
-    container.appendChild(script);
-
-    return () => {
-      const c = document.getElementById("telegram-login-container");
-      if (c) c.innerHTML = "";
-    };
-  }, [mobile]);
+    const url =
+      "https://oauth.telegram.org/auth?" +
+      new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "openid profile",
+      }).toString();
+    window.location.href = url;
+  };
 
   const handleAuthError = (e: any) => {
     const data = e.response?.data || {};
@@ -321,7 +269,14 @@ export default function Login({ isModal, onClose }: Props) {
             <div className="flex flex-col items-center gap-3 w-full">
               <GoogleLogin onSuccess={onGoogleSuccess} onError={() => setErr(t("auth.google_cancelled"))}
                 text="signin_with" theme="outline" shape="rectangular" width="320" />
-              <div id="telegram-login-container" className="flex justify-center w-full"></div>
+              <button
+                type="button"
+                onClick={startTelegramOIDC}
+                className="flex items-center justify-center gap-2 w-[320px] bg-[#229ED9] text-white py-2 rounded font-medium hover:bg-[#1a7ba8] transition"
+              >
+                <Send className="w-4 h-4" />
+                Sign in with Telegram
+              </button>
             </div>
 
             <p className="text-sm text-center mt-6 text-gray-600 dark:text-gray-400">

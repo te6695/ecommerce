@@ -20,11 +20,12 @@ urlpatterns = [
     path("telegram/link/", views.GenerateTelegramLinkView.as_view(), name="telegram-link"),
     path("telegram/unlink/", views.UnlinkTelegramView.as_view(), name="telegram-unlink"),
     path("telegram/webhook/", views.TelegramWebhookView.as_view(), name="telegram-webhook"),
-    path("telegram/login/", views.TelegramLoginWidgetView.as_view(), name="telegram-widget-login"),
-    path("telegram/callback/", views.TelegramWidgetCallbackView.as_view(), name="telegram-widget-callback"),
+    # path("telegram/login/", views.TelegramLoginWidgetView.as_view(), name="telegram-widget-login"),
+    # path("telegram/callback/", views.TelegramWidgetCallbackView.as_view(), name="telegram-widget-callback"),
     path("telegram/request-login-code/", views.TelegramRequestLoginCodeView.as_view(), name="telegram-request-login-code"),
     path("telegram/verify-login-code/", views.TelegramVerifyLoginCodeView.as_view(), name="telegram-verify-login-code"),
     path("telegram/feature-toggle/", views.TelegramFeatureToggleView.as_view(), name="telegram-feature-toggle"),
+    path("telegram/callback/", views.TelegramOIDCCallbackView.as_view(), name="telegram-oidc-callback"),
     # ============================================================
     # 2FA
     # ============================================================
