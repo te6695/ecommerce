@@ -1648,6 +1648,7 @@ class TelegramOIDCCallbackView(APIView):
                 headers={
                     "Authorization": f"Basic {auth}",
                     "Content-Type": "application/x-www-form-urlencoded",
+                    "Accept-Encoding": "identity",
                 },
                 data={
                     "grant_type": "authorization_code",
@@ -1669,9 +1670,13 @@ class TelegramOIDCCallbackView(APIView):
             return fail("Telegram did not return an ID token.")
 
         try:
+            session = requests.Session()
+            session.headers.update({"Accept-Encoding": "identity"})
+
             jwk_client = PyJWKClient(TG_JWKS_URL)
+            jwk_client._session = session
+
             signing_key = jwk_client.get_signing_key_from_jwt(id_token)
-            logger.warning("OIDC client_id=%r id_token_prefix=%s", client_id, id_token[:30])
             claims = jwt.decode(
                 id_token,
                 signing_key.key,
@@ -1726,7 +1731,6 @@ class TelegramOIDCCallbackView(APIView):
             "next": "/dashboard" if user.is_profile_complete else "/complete-profile",
         })
         return redirect(f"{frontend}/auth/telegram/callback?{params}")
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Code-based login — request + verify (optional fallback)
 # ─────────────────────────────────────────────────────────────────────────────
