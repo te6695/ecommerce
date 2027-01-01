@@ -1,10 +1,12 @@
-
 import os
 import re
+import time
 import requests
 import pandas as pd
 import numpy as np
 import onnxruntime as ort
+
+from contextlib import asynccontextmanager
 
 from tokenizers import Tokenizer
 from huggingface_hub import hf_hub_download
@@ -31,7 +33,27 @@ from forecasting.demand_forecasting import (
 
 load_dotenv()
 
-app = FastAPI(title="Store AI Engine")
+RECOMMENDATION_LIMIT = 5
+_PRODUCTS_CACHE_TTL = 60          # seconds
+_RECOMMENDATION_CACHE_TTL = 60    # seconds
+
+_products_cache = {"ts": 0.0, "data": []}
+_recommendation_cache = {}        # user_id -> (ts, list)
+
+_assistant = None  # set during lifespan startup
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _assistant
+    t0 = time.perf_counter()
+    _assistant = ContextAwareAssistant()
+    print(f"[AI] Assistant ready in {time.perf_counter() - t0:.2f}s")
+    yield
+    _assistant = None
+
+
+app = FastAPI(title="Store AI Engine", lifespan=lifespan)
 
 raw_origins = os.getenv("ALLOWED_ORIGINS", "")
 
@@ -60,34 +82,27 @@ BACKEND_URL = os.getenv(
 AI_SERVICE_TOKEN = os.getenv("AI_SERVICE_TOKEN", "")
 
 
+def _get_assistant():
+    if _assistant is None:
+        raise HTTPException(status_code=503, detail="AI engine is starting up")
+    return _assistant
+
+
 # ============================================================
 # DJANGO DATA CONNECTION
 # ============================================================
 
 def fetch_data(endpoint):
+    url = f"{BACKEND_URL}/api/store/{endpoint}"
+    headers = {}
+    if AI_SERVICE_TOKEN:
+        headers["Authorization"] = f"Bearer {AI_SERVICE_TOKEN}"
     try:
-        url = f"{BACKEND_URL}/api/store/{endpoint}"
-
-        headers = {}
-
-        # Internal AI service authentication.
-        if AI_SERVICE_TOKEN:
-            headers["Authorization"] = (
-                f"Bearer {AI_SERVICE_TOKEN}"
-            )
-
-        response = requests.get(
-            url,
-            headers=headers,
-            timeout=10
-        )
-
+        response = requests.get(url, headers=headers, timeout=15)
         response.raise_for_status()
-
         return response.json()
-
     except Exception as e:
-        print(f"[AI] Error fetching {endpoint}: {e}")
+        print(f"[AI] Error fetching {endpoint} from {url}: {e}")
         return []
 
 
@@ -287,17 +302,32 @@ class ONNXEmbedder:
             exist_ok=True
         )
 
-        tokenizer_path = hf_hub_download(
-            repo_id=model_id,
-            filename="tokenizer.json",
-            cache_dir=cache_dir
-        )
-
-        model_path = hf_hub_download(
-            repo_id=model_id,
-            filename="onnx/model.onnx",
-            cache_dir=cache_dir
-        )
+        # Try local cache first; fall back to network only on first run.
+        try:
+            tokenizer_path = hf_hub_download(
+                repo_id=model_id,
+                filename="tokenizer.json",
+                cache_dir=cache_dir,
+                local_files_only=True,
+            )
+            model_path = hf_hub_download(
+                repo_id=model_id,
+                filename="onnx/model.onnx",
+                cache_dir=cache_dir,
+                local_files_only=True,
+            )
+        except Exception:
+            print("[AI] Model not cached locally — downloading once...")
+            tokenizer_path = hf_hub_download(
+                repo_id=model_id,
+                filename="tokenizer.json",
+                cache_dir=cache_dir,
+            )
+            model_path = hf_hub_download(
+                repo_id=model_id,
+                filename="onnx/model.onnx",
+                cache_dir=cache_dir,
+            )
 
         self.tokenizer = Tokenizer.from_file(
             tokenizer_path
@@ -593,11 +623,31 @@ class ContextAwareAssistant:
                 self.example_texts.append(example)
                 self.intent_labels.append(intent)
 
-        print("[AI] Computing intent embeddings...")
-
-        self.intent_embeddings = self.model.encode(
-            self.example_texts
+        # --- Intent embeddings: cache + short max_length ---
+        cache_dir = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "local_model_cache",
         )
+        os.makedirs(cache_dir, exist_ok=True)
+        intent_cache = os.path.join(cache_dir, "intent_embeddings.npy")
+
+        if os.path.exists(intent_cache):
+            print("[AI] Loading cached intent embeddings...")
+            self.intent_embeddings = np.load(intent_cache)
+            print(
+                f"[AI] Intent embeddings loaded: "
+                f"{self.intent_embeddings.shape}"
+            )
+        else:
+            print("[AI] Computing intent embeddings...")
+            self.model.tokenizer.enable_truncation(max_length=32)
+            self.intent_embeddings = self.model.encode(self.example_texts)
+            self.model.tokenizer.enable_truncation(max_length=256)
+            np.save(intent_cache, self.intent_embeddings)
+            print(
+                f"[AI] Intent embeddings computed and cached: "
+                f"{self.intent_embeddings.shape}"
+            )
 
         self.product_intents = {
             "check_stock_price",
@@ -766,8 +816,6 @@ class ContextAwareAssistant:
                 previous_english
             )
 
-            # Only use previous messages that look like
-            # actual product questions.
             if previous_intent not in self.product_intents:
                 continue
 
@@ -1321,13 +1369,6 @@ class ContextAwareAssistant:
 
 
 # ============================================================
-# INITIALIZE ASSISTANT
-# ============================================================
-
-assistant = ContextAwareAssistant()
-
-
-# ============================================================
 # CHAT REQUEST / RESPONSE MODELS
 # ============================================================
 
@@ -1361,6 +1402,8 @@ class ChatResponse(BaseModel):
     response_model=ChatResponse
 )
 def chat(request: ChatRequest):
+
+    assistant = _get_assistant()
 
     reply_text = assistant.process_message(
 
@@ -1405,216 +1448,178 @@ def get_rating(product):
         return 0.0
 
 
-def get_preference_recommendations(user_id: str):
+def _fetch_products_cached():
+    """Fetch product list from Django, cached for 60s."""
+    now = time.time()
+    if _products_cache["data"] and (now - _products_cache["ts"]) < _PRODUCTS_CACHE_TTL:
+        return _products_cache["data"]
 
-    raw_products = fetch_data(
-        "products/?page_size=1000"
-    )
+    raw = fetch_data("products/?page_size=1000")
 
-    if isinstance(raw_products, dict):
-        products = raw_products.get("results", [])
-
-    elif isinstance(raw_products, list):
-        products = raw_products
-
+    if isinstance(raw, dict):
+        products = raw.get("results", [])
+    elif isinstance(raw, list):
+        products = raw
     else:
         products = []
 
+    _products_cache["data"] = products
+    _products_cache["ts"] = now
+    return products
+
+
+def _get_user_signals(user_id: str):
+    """Return (purchases, views, searches, order_pairs).
+
+    `order_pairs` is a list of sets, each containing product ids
+    bought together in a single order — used for co-purchase affinity.
+    Searches come from ai/user-data/ if the Django endpoint provides
+    them; otherwise an empty list is used.
+    """
+    user_data = fetch_data(f"ai/user-data/?user_id={user_id}")
+
+    if not isinstance(user_data, dict):
+        return [], [], [], []
+
+    purchases = [str(pid) for pid in user_data.get("purchases", []) if pid]
+    views = [str(pid) for pid in user_data.get("views", []) if pid]
+    searches = [str(s).strip().lower() for s in user_data.get("searches", []) if s]
+
+    # Co-purchase groups: optional list of orders, each a list of product ids.
+    order_pairs = []
+    for grp in user_data.get("orders", []) or []:
+        if isinstance(grp, list):
+            ids = [str(p) for p in grp if p]
+            if len(ids) >= 2:
+                order_pairs.append(set(ids))
+
+    return purchases, views, searches, order_pairs
+
+
+def get_preference_recommendations(user_id: str):
+    """
+    Build up to RECOMMENDATION_LIMIT (5) recommendations using:
+      - purchase history  (weight 2.0)
+      - view history      (weight 1.0)
+      - search keywords   (weight 1.5, matched on soup text)
+      - co-purchase pairs (weight 3.0, "buy tea -> bread")
+      - rating            (small tie-break prior, never a filler)
+    Never pads with unrelated high-rated products.
+    """
+    now = time.time()
+    if user_id:
+        cached = _recommendation_cache.get(user_id)
+        if cached and (now - cached[0]) < _RECOMMENDATION_CACHE_TTL:
+            return cached[1]
+
+    products = _fetch_products_cached()
     if not products:
         return []
 
-    # Guest recommendations.
+    # ---------- Guest / cold-start: top-rated, capped at 5 ----------
     if not user_id:
+        out = sorted(products, key=get_rating, reverse=True)[:RECOMMENDATION_LIMIT]
+        return out
 
-        return sorted(
-            products,
-            key=get_rating,
-            reverse=True
-        )[:8]
+    purchases, views, searches, order_pairs = _get_user_signals(user_id)
 
-    # NOTE:
-    # This endpoint must be protected in Django with
-    # internal AI service authentication.
-    user_data = fetch_data(
-        f"ai/user-data/?user_id={user_id}"
-    )
-
-    if isinstance(user_data, dict):
-
-        purchases = [
-            str(pid)
-            for pid in user_data.get("purchases", [])
-        ]
-
-        views = [
-            str(pid)
-            for pid in user_data.get("views", [])
-        ]
-
-    else:
-
-        purchases = []
-        views = []
-
-    if not purchases and not views:
-
-        return sorted(
-            products,
-            key=get_rating,
-            reverse=True
-        )[:8]
+    # No signals at all -> top-rated, capped at 5.
+    if not purchases and not views and not searches and not order_pairs:
+        out = sorted(products, key=get_rating, reverse=True)[:RECOMMENDATION_LIMIT]
+        _recommendation_cache[user_id] = (now, out)
+        return out
 
     df = pd.DataFrame(products)
-
     if "id" not in df.columns:
         return []
 
     df["id"] = df["id"].astype(str)
 
     def build_soup(row):
+        category = str(row.get("category", ""))
+        brand = str(row.get("brand", ""))
+        tags = str(row.get("tags", ""))
+        name = str(row.get("name", ""))
+        return f"{name} {category} {brand} {tags}"
 
-        category = str(
-            row.get("category", "")
-        )
-
-        brand = str(
-            row.get("brand", "")
-        )
-
-        tags = str(
-            row.get("tags", "")
-        )
-
-        return (
-            f"{category} {brand} {tags}"
-        )
-
-    df["soup"] = df.apply(
-        build_soup,
-        axis=1
-    )
+    df["soup"] = df.apply(build_soup, axis=1)
 
     try:
-
-        tfidf = TfidfVectorizer(
-            stop_words="english"
-        )
-
-        tfidf_matrix = tfidf.fit_transform(
-            df["soup"]
-        )
-
-        cosine_sim = cosine_similarity(
-            tfidf_matrix,
-            tfidf_matrix
-        )
-
+        tfidf = TfidfVectorizer(stop_words="english")
+        tfidf_matrix = tfidf.fit_transform(df["soup"])
+        cosine_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
     except ValueError:
+        out = sorted(products, key=get_rating, reverse=True)[:RECOMMENDATION_LIMIT]
+        _recommendation_cache[user_id] = (now, out)
+        return out
 
-        return sorted(
-            products,
-            key=get_rating,
-            reverse=True
-        )[:8]
-
-    indices = pd.Series(
-        df.index,
-        index=df["id"]
-    ).drop_duplicates()
+    indices = pd.Series(df.index, index=df["id"]).drop_duplicates()
 
     scores = {}
+    purchased_set = set(purchases)
 
-    # Purchased products receive higher weight.
+    def _bump(target_id, value):
+        if target_id in purchased_set:
+            return
+        scores[target_id] = scores.get(target_id, 0.0) + float(value)
+
+    # 1) Purchases: strong similarity weight 2.0
     for pid in purchases:
-
         if pid not in indices:
             continue
-
         idx = indices[pid]
+        for i, sim in enumerate(cosine_sim[idx]):
+            _bump(df.iloc[i]["id"], float(sim) * 2.0)
 
-        for i, sim_score in enumerate(
-            cosine_sim[idx]
-        ):
-
-            target_id = df.iloc[i]["id"]
-
-            if target_id not in purchases:
-
-                scores[target_id] = (
-                    scores.get(target_id, 0)
-                    + float(sim_score) * 2.0
-                )
-
-    # Viewed products receive normal weight.
+    # 2) Views: weight 1.0
     for pid in views:
-
         if pid not in indices:
             continue
-
         idx = indices[pid]
+        for i, sim in enumerate(cosine_sim[idx]):
+            _bump(df.iloc[i]["id"], float(sim) * 1.0)
 
-        for i, sim_score in enumerate(
-            cosine_sim[idx]
-        ):
+    # 3) Co-purchase ("buy tea, also bread"): weight 3.0
+    for group in order_pairs:
+        for pid in group:
+            if pid not in indices:
+                continue
+            idx = indices[pid]
+            for i, sim in enumerate(cosine_sim[idx]):
+                target_id = df.iloc[i]["id"]
+                if target_id in group:
+                    continue  # already bought together
+                _bump(target_id, float(sim) * 3.0)
 
-            target_id = df.iloc[i]["id"]
+    # 4) Search keywords: direct text match weight 1.5
+    if searches:
+        search_terms = " ".join(searches)
+        try:
+            search_vec = tfidf.transform([search_terms])
+            search_sim = cosine_similarity(search_vec, tfidf_matrix)[0]
+            for i, sim in enumerate(search_sim):
+                if sim > 0:
+                    _bump(df.iloc[i]["id"], float(sim) * 1.5)
+        except Exception:
+            pass
 
-            if target_id not in purchases:
-
-                scores[target_id] = (
-                    scores.get(target_id, 0)
-                    + float(sim_score)
-                )
-
-    sorted_items = sorted(
-        scores.items(),
-        key=lambda x: x[1],
-        reverse=True
-    )
-
-    recommended_ids = [
-        item[0]
-        for item in sorted_items[:8]
-    ]
-
-    # Fill remaining recommendations using ratings.
-    if len(recommended_ids) < 8:
-
-        top_rated = sorted(
-            products,
-            key=get_rating,
-            reverse=True
-        )
-
-        for product in top_rated:
-
-            product_id = str(
-                product.get("id", "")
-            )
-
-            if (
-                product_id not in recommended_ids
-                and product_id not in purchases
-            ):
-
-                recommended_ids.append(
-                    product_id
-                )
-
-            if len(recommended_ids) >= 8:
-                break
-
-    # Preserve recommendation ranking order.
-    products_by_id = {
-        str(product.get("id")): product
-        for product in products
+    # 5) Small rating prior — only nudges ties, never adds products
+    rating_prior = {
+        row["id"]: get_rating(row) * 0.05
+        for _, row in df.iterrows()
     }
+    for tid in list(scores.keys()):
+        scores[tid] += rating_prior.get(tid, 0.0)
 
-    return [
-        products_by_id[pid]
-        for pid in recommended_ids
-        if pid in products_by_id
-    ]
+    # Rank, take top N (no padding).
+    sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    recommended_ids = [tid for tid, _ in sorted_items[:RECOMMENDATION_LIMIT]]
+
+    products_by_id = {str(p.get("id")): p for p in products}
+    result = [products_by_id[pid] for pid in recommended_ids if pid in products_by_id]
+
+    _recommendation_cache[user_id] = (now, result)
+    return result
 
 
 @app.get("/api/v1/recommendations")
@@ -1981,6 +1986,6 @@ def health():
 
         "status": "ok",
 
-        "model": "loaded"
+        "model": "loaded" if _assistant is not None else "loading"
 
     }

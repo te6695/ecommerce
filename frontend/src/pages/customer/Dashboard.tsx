@@ -1,14 +1,15 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
-import { useSearchParams, Link, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import {
   ChevronLeft, ChevronRight, X, SlidersHorizontal, Sparkles,
-  ImageOff, Megaphone, PackageSearch, AlertCircle, Menu, ChevronDown,
+  Megaphone, PackageSearch, AlertCircle, Menu, ChevronDown,
 } from "lucide-react";
 import ProductCard from "../../components/ProductCard";
+import RecommendationCard from "../../components/RecommendationCard";
 
 
 export type Product = {
@@ -28,6 +29,7 @@ type Category = { id: string; name: string; slug: string };
 
 const PAGE_SIZE = 12;
 const PRICE_DEBOUNCE_MS = 400;
+const REC_LIMIT = 5;
 
 /** Debounce a value — prevents an API call per keystroke in price inputs. */
 function useDebouncedValue<T>(value: T, delay: number): T {
@@ -153,6 +155,7 @@ export default function CustomerDashboard() {
     return () => clearInterval(interval);
   }, [ads.length, adsPaused]);
 
+  // ── Recommendations: re-fetch after auth hydrates, cap at 5 ──────────
   useEffect(() => {
     const ctrl = new AbortController();
     setRecLoading(true);
@@ -162,12 +165,12 @@ export default function CustomerDashboard() {
         if (Array.isArray(data)) list = data;
         else if (data && Array.isArray(data.recommendations)) list = data.recommendations;
         const unique = Array.from(new Map(list.map((p) => [p.id, p])).values());
-        setRecommendations(unique.slice(0, 10));
+        setRecommendations(unique.slice(0, REC_LIMIT));
       })
       .catch(() => { if (!ctrl.signal.aborted) setRecommendations([]); })
       .finally(() => { if (!ctrl.signal.aborted) setRecLoading(false); });
     return () => ctrl.abort();
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -243,7 +246,7 @@ export default function CustomerDashboard() {
   );
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 pt-6 pb-4">
+    <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-4">
       <div className="sr-only">
         <h1>{t("dashboard.title", "Shop")}</h1>
       </div>
@@ -252,16 +255,16 @@ export default function CustomerDashboard() {
       {ads.length > 0 && (
         <section
           aria-labelledby="ads-heading"
-          className="mb-12 relative group"
+          className="mb-8 sm:mb-12 relative group"
           onMouseEnter={() => setAdsPaused(true)}
           onMouseLeave={() => setAdsPaused(false)}
           onFocusCapture={() => setAdsPaused(true)}
           onBlurCapture={() => setAdsPaused(false)}
         >
-          <div className="flex items-center justify-between mb-4 px-1">
-            <h2 id="ads-heading" className="text-xl sm:text-2xl font-black flex items-center gap-2 text-gray-900 dark:text-white">
-              <Megaphone className="w-6 h-6 text-red-500" aria-hidden="true" />
-              {t("product.featured", "Sponsored Highlights")}
+          <div className="flex items-center justify-between mb-3 sm:mb-4 px-1">
+            <h2 id="ads-heading" className="text-lg sm:text-2xl font-black flex items-center gap-2 text-gray-900 dark:text-white">
+              <Megaphone className="w-5 h-5 sm:w-6 sm:h-6 text-red-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{t("product.featured", "Sponsored Highlights")}</span>
             </h2>
           </div>
 
@@ -287,7 +290,7 @@ export default function CustomerDashboard() {
 
             <div
               ref={adScrollRef}
-              className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 pt-1 px-1"
+              className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 pt-1 px-1"
               role="region"
               aria-label={t("product.featured", "Sponsored Highlights")}
             >
@@ -307,18 +310,18 @@ export default function CustomerDashboard() {
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                  <div className="absolute bottom-4 left-4 right-4 text-white">
+                  <div className="absolute bottom-3 sm:bottom-4 left-3 sm:left-4 right-3 sm:right-4 text-white">
                     <div className="flex items-center gap-2">
-                      <p className="text-lg font-bold truncate drop-shadow-lg leading-tight">{ad.title || ad.product_name}</p>
+                      <p className="text-sm sm:text-lg font-bold truncate drop-shadow-lg leading-tight">{ad.title || ad.product_name}</p>
                       {ad.discount_percent && (
-                        <span className="bg-red-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded shadow">
+                        <span className="bg-red-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded shadow shrink-0">
                           -{Math.round(Number(ad.discount_percent))}%
                         </span>
                       )}
                     </div>
-                    {ad.subtitle && <p className="text-xs text-gray-300 truncate drop-shadow-md mt-0.5">{ad.subtitle}</p>}
+                    {ad.subtitle && <p className="text-[11px] sm:text-xs text-gray-300 truncate drop-shadow-md mt-0.5">{ad.subtitle}</p>}
                     {ad.discount_price && (
-                      <p className="text-emerald-400 font-bold mt-1 text-sm">
+                      <p className="text-emerald-400 font-bold mt-1 text-xs sm:text-sm">
                         {Number(ad.discount_price).toFixed(2)} {t("common.etb", "ETB")}
                       </p>
                     )}
@@ -331,64 +334,57 @@ export default function CustomerDashboard() {
       )}
 
       {/* ── Recommendations ───────────────────────────────────────────── */}
-      {recommendations.length > 0 && (
+      {(recLoading || recommendations.length > 0) && (
         <section
           aria-labelledby="rec-heading"
-          className="mb-10 bg-gray-50 dark:bg-gray-900/50 rounded-2xl p-4 sm:p-6 border border-gray-200 dark:border-gray-800 shadow-sm"
+          className="mb-8 sm:mb-10 bg-gray-50 dark:bg-gray-900/50 rounded-2xl p-3 sm:p-5 lg:p-6 border border-gray-200 dark:border-gray-800 shadow-sm"
         >
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 id="rec-heading" className="text-lg font-semibold flex items-center gap-2 text-gray-900 dark:text-white">
-                <Sparkles className="w-5 h-5 text-amber-500" aria-hidden="true" />
-                {t("dashboard.recommended", "Picked for You")}
+          <div className="flex items-center justify-between mb-3 sm:mb-4">
+            <div className="min-w-0">
+              <h2
+                id="rec-heading"
+                className="text-base sm:text-lg font-semibold flex items-center gap-2 text-gray-900 dark:text-white"
+              >
+                <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("dashboard.recommended", "Picked for You")}</span>
               </h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{t("common.based_on_history", "Based on your browsing history")}</p>
+              <p className="text-[11px] sm:text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {t("common.based_on_history", "Based on your browsing history")}
+              </p>
             </div>
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
-            {recommendations.map((p) => (
-              <Link
-                key={`rec-${p.id}`}
-                to={`/product/${p.slug}`}
-                className="group block shrink-0 w-32 sm:w-40 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden hover:shadow-md transition"
-              >
-                <div className="aspect-square bg-gray-100 dark:bg-gray-700 relative">
-                  {p.primary_image ? (
-                    <img
-                      src={p.primary_image}
-                      alt={p.name}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-gray-400">
-                      <ImageOff size={20} aria-hidden="true" />
-                    </div>
-                  )}
-                  {p.live_discount && (
-                    <span className="absolute top-1 right-1 bg-red-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">
-                      -{Math.round(Number(p.live_discount.percent_off))}%
-                    </span>
-                  )}
+          {recLoading ? (
+            <div
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              {Array.from({ length: REC_LIMIT }).map((_, i) => (
+                <div
+                  key={i}
+                  className="animate-pulse bg-gray-200 dark:bg-gray-800 rounded-lg aspect-[4/3]"
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3">
+              {recommendations.map((p) => (
+                <div key={`rec-${p.id}`} className="min-w-0">
+                  <RecommendationCard
+                    product={p}
+                    onClick={() => navigate(`/product/${p.slug}`)}
+                  />
                 </div>
-                <div className="p-2">
-                  <p className="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{p.name}</p>
-                  <p className={`font-semibold text-xs mt-1 ${p.live_discount ? "text-red-600" : "text-blue-600 dark:text-blue-400"}`}>
-                    {Number(p.live_discount?.discounted_price || p.current_price).toLocaleString()} {t("common.etb", "ETB")}
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
       {/* ── Toolbar ───────────────────────────────────────────────────── */}
-      <div className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-gray-200 dark:border-gray-800 pb-4">
+      <div className="mb-5 sm:mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 border-b border-gray-200 dark:border-gray-800 pb-3 sm:pb-4">
         <div className="flex items-center gap-4">
-          {/* All Categories Dropdown */}
           <div className="hidden md:block">
             <AllCategoriesDropdown
               categories={categories}
@@ -397,8 +393,8 @@ export default function CustomerDashboard() {
               t={t}
             />
           </div>
-          
-          <p className="text-sm text-gray-600 dark:text-gray-400" role="status" aria-live="polite">
+
+          <p className="text-xs sm:text-sm text-gray-600 dark:text-gray-400" role="status" aria-live="polite">
             {loading
               ? t("filters.loading", "Loading products…")
               : t("filters.products", "{{count}} products", { count: totalCount })}
@@ -415,9 +411,9 @@ export default function CustomerDashboard() {
         </button>
       </div>
 
-      <div className="flex gap-6">
-        <aside className="hidden md:block w-64 shrink-0" aria-label={t("filters.title", "Filters")}>
-          <div className="sticky top-24 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 shadow-sm">
+      <div className="flex gap-4 lg:gap-6">
+        <aside className="hidden md:block w-56 lg:w-64 shrink-0" aria-label={t("filters.title", "Filters")}>
+          <div className="sticky top-24 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4 lg:p-5 shadow-sm">
             {filterSidebar}
           </div>
         </aside>
@@ -427,7 +423,7 @@ export default function CustomerDashboard() {
             <div className="fixed inset-0 bg-black/50" onClick={() => setIsMobileFilterOpen(false)} />
             <div
               ref={mobileFilterRef}
-              className="relative w-80 max-w-[80vw] h-full bg-white dark:bg-gray-900 p-5 overflow-y-auto animate-in slide-in-from-left"
+              className="relative w-80 max-w-[85vw] h-full bg-white dark:bg-gray-900 p-4 sm:p-5 overflow-y-auto animate-in slide-in-from-left"
             >
               {filterSidebar}
             </div>
@@ -436,9 +432,9 @@ export default function CustomerDashboard() {
 
         <main className="flex-1 min-w-0">
           {error ? (
-            <div className="text-center py-16 bg-white dark:bg-gray-900 rounded-xl border border-red-200 dark:border-red-900 shadow-sm" role="alert">
+            <div className="text-center py-12 sm:py-16 bg-white dark:bg-gray-900 rounded-xl border border-red-200 dark:border-red-900 shadow-sm" role="alert">
               <AlertCircle className="w-10 h-10 text-red-500 mx-auto mb-3" aria-hidden="true" />
-              <p className="text-gray-700 dark:text-gray-300 mb-3">{error}</p>
+              <p className="text-gray-700 dark:text-gray-300 mb-3 px-4 text-sm sm:text-base">{error}</p>
               <button
                 onClick={() => setParams(new URLSearchParams(params), { replace: true })}
                 className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline"
@@ -448,42 +444,42 @@ export default function CustomerDashboard() {
             </div>
           ) : loading ? (
             <div
-              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4"
+              className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3 lg:gap-4"
               role="status"
               aria-live="polite"
               aria-label={t("filters.loading", "Loading products…")}
             >
               {Array.from({ length: 10 }).map((_, i) => (
-                <div key={i} className="animate-pulse bg-gray-200 dark:bg-gray-800 rounded-xl h-56 sm:h-64" />
+                <div key={i} className="animate-pulse bg-gray-200 dark:bg-gray-800 rounded-xl h-48 sm:h-56 lg:h-64" />
               ))}
             </div>
           ) : products.length === 0 ? (
-            <div className="text-center py-20 bg-white dark:bg-gray-900 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 shadow-sm">
+            <div className="text-center py-16 sm:py-20 bg-white dark:bg-gray-900 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 shadow-sm">
               <PackageSearch className="w-12 h-12 text-gray-300 dark:text-gray-600 mx-auto mb-3" aria-hidden="true" />
-              <p className="text-gray-500 dark:text-gray-400 mb-3">{t("filters.no_match", "No products match your filters.")}</p>
+              <p className="text-gray-500 dark:text-gray-400 mb-3 px-4 text-sm sm:text-base">{t("filters.no_match", "No products match your filters.")}</p>
               <button onClick={clearFilters} className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline">
                 {t("filters.clear_all", "Clear all filters")}
               </button>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3 lg:gap-4">
                 {products.map((p) => (
                   <ProductCard key={`all-${p.id}`} product={p} onClick={() => navigate(`/product/${p.slug}`)} />
                 ))}
               </div>
 
               {totalPages > 1 && (
-                <nav className="flex items-center justify-center gap-3 mt-10 mb-4" aria-label={t("filters.pagination", "Pagination")}>
+                <nav className="flex items-center justify-center gap-2 sm:gap-3 mt-8 sm:mt-10 mb-4" aria-label={t("filters.pagination", "Pagination")}>
                   <button
                     disabled={page <= 1}
                     onClick={() => updateParam("page", String(page - 1))}
                     aria-label={t("filters.previous_page", "Previous page")}
-                    className="p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
+                    className="p-2 sm:p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
                   >
                     <ChevronLeft size={18} />
                   </button>
-                  <span className="text-sm text-gray-600 dark:text-gray-400 px-2 font-medium">
+                  <span className="text-xs sm:text-sm text-gray-600 dark:text-gray-400 px-2 font-medium">
                     {t("filters.page", "Page")} <span className="text-gray-900 dark:text-gray-100">{page}</span>{" "}
                     {t("filters.of", "of")} <span className="text-gray-900 dark:text-gray-100">{totalPages}</span>
                   </span>
@@ -491,7 +487,7 @@ export default function CustomerDashboard() {
                     disabled={page >= totalPages}
                     onClick={() => updateParam("page", String(page + 1))}
                     aria-label={t("filters.next_page", "Next page")}
-                    className="p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
+                    className="p-2 sm:p-2.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors shadow-sm"
                   >
                     <ChevronRight size={18} />
                   </button>
@@ -517,7 +513,7 @@ function AllCategoriesDropdown({
   categories: Category[];
   currentCategory: string;
   onSelect: (slug: string | null) => void;
-  t: TFunction; 
+  t: TFunction;
 })  {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -576,15 +572,15 @@ function AllCategoriesDropdown({
                 setIsOpen(false);
               }}
               className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors ${
-                !currentCategory 
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300" 
+                !currentCategory
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
                   : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
               }`}
               role="menuitem"
             >
               {t("product.all", "All Products")}
             </button>
-            
+
             {categories.map((c) => (
               <button
                 key={c.id}
@@ -613,7 +609,7 @@ function AllCategoriesDropdown({
 /* FilterSidebar — Category section REMOVED to prevent repetition            */
 /* ────────────────────────────────────────────────────────────────────────── */
 type FilterSidebarProps = {
-   t: TFunction;
+  t: TFunction;
   minPrice: string;
   maxPrice: string;
   onMinPrice: (v: string) => void;
@@ -630,8 +626,8 @@ type FilterSidebarProps = {
 function FilterSidebar(p: FilterSidebarProps) {
   const { t } = p;
   return (
-    <div className="w-full flex flex-col gap-6">
-      <div className="flex items-center justify-between md:hidden mb-2">
+    <div className="w-full flex flex-col gap-5 sm:gap-6">
+      <div className="flex items-center justify-between md:hidden mb-1 sm:mb-2">
         <h3 className="text-lg font-bold text-gray-900 dark:text-white">{t("filters.title", "Filters")}</h3>
         <button
           onClick={p.onClose}
@@ -642,8 +638,6 @@ function FilterSidebar(p: FilterSidebarProps) {
         </button>
       </div>
 
-      {/* Category Section Removed Here - Moved to Top Dropdown */}
-
       <div>
         <h3 className="text-sm font-semibold mb-3 text-gray-900 dark:text-white">{t("filters.price", "Price")}</h3>
         <div className="flex items-center gap-2">
@@ -651,14 +645,14 @@ function FilterSidebar(p: FilterSidebarProps) {
             type="number" inputMode="numeric" placeholder={t("filters.min", "Min")}
             value={p.minPrice} onChange={(e) => p.onMinPrice(e.target.value)}
             aria-label={t("filters.min_price", "Minimum price")}
-            className="w-full border rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700 outline-none focus:border-blue-500"
+            className="w-full min-w-0 border rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700 outline-none focus:border-blue-500"
           />
-          <span className="text-gray-400" aria-hidden="true">-</span>
+          <span className="text-gray-400 shrink-0" aria-hidden="true">-</span>
           <input
             type="number" inputMode="numeric" placeholder={t("filters.max", "Max")}
             value={p.maxPrice} onChange={(e) => p.onMaxPrice(e.target.value)}
             aria-label={t("filters.max_price", "Maximum price")}
-            className="w-full border rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700 outline-none focus:border-blue-500"
+            className="w-full min-w-0 border rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-300 dark:border-gray-700 outline-none focus:border-blue-500"
           />
         </div>
       </div>

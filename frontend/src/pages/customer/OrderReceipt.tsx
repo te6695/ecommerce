@@ -4,7 +4,18 @@ import { useTranslation } from "react-i18next";
 import { Printer, ArrowLeft, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react";
 import api from "../../api/axios";
 
-type OrderItem = { id: string; product_name: string; unit_price: string; quantity: number; subtotal: string };
+type OrderItem = {
+  id: string;
+  product_name: string;
+  unit_price: string;
+  quantity: number;
+  subtotal: string;
+  product_image_url?: string | null;
+  image?: string | null;     // from serializer
+  color?: string;
+  size?: string;
+};
+
 type Refund = {
   id: number; status: "requested" | "approved" | "rejected" | "paid";
   reason: string; amount: string; review_note: string; created_at: string;
@@ -85,9 +96,11 @@ export default function OrderReceipt() {
           </div>
         </div>
 
+        {/* ITEMS TABLE — with image column */}
         <table className="w-full mb-8 text-sm">
           <thead>
             <tr className="border-b-2 border-gray-300 text-left">
+              <th className="py-2 w-14">{""}</th>
               <th className="py-2">{t("receipt.item")}</th>
               <th className="py-2 text-center">{t("receipt.qty")}</th>
               <th className="py-2 text-right">{t("receipt.unit_price")}</th>
@@ -95,14 +108,43 @@ export default function OrderReceipt() {
             </tr>
           </thead>
           <tbody>
-            {order.items.map((item) => (
-              <tr key={item.id} className="border-b border-gray-100">
-                <td className="py-3">{item.product_name}</td>
-                <td className="py-3 text-center">{item.quantity}</td>
-                <td className="py-3 text-right">{item.unit_price} {t("common.etb")}</td>
-                <td className="py-3 text-right">{item.subtotal} {t("common.etb")}</td>
-              </tr>
-            ))}
+            {order.items.map((item) => {
+              const imgSrc = item.image || item.product_image_url || null;
+              return (
+                <tr key={item.id} className="border-b border-gray-100 align-top">
+                  <td className="py-3 pr-2">
+                    <div
+                      className="w-12 h-12 rounded-md overflow-hidden bg-gray-100 border border-gray-200 flex items-center justify-center"
+                      style={{ printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
+                    >
+                      {imgSrc ? (
+                        <img
+                          src={imgSrc}
+                          alt={item.product_name}
+                          className="w-full h-full object-cover"
+                          style={{ width: "48px", height: "48px", objectFit: "cover" }}
+                        />
+                      ) : (
+                        <span className="text-[10px] text-gray-400">—</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="py-3">
+                    <div className="font-medium">{item.product_name}</div>
+                    {(item.color || item.size) && (
+                      <div className="text-[11px] text-gray-500 mt-0.5">
+                        {item.color && <span>{t("common.color", "Color")}: {item.color}</span>}
+                        {item.color && item.size && <span className="mx-1">·</span>}
+                        {item.size && <span>{t("common.size", "Size")}: {item.size}</span>}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3 text-center">{item.quantity}</td>
+                  <td className="py-3 text-right">{item.unit_price} {t("common.etb")}</td>
+                  <td className="py-3 text-right">{item.subtotal} {t("common.etb")}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
 
@@ -148,19 +190,15 @@ export default function OrderReceipt() {
         )}
 
         <div className="mt-12 pt-6 border-t text-center text-xs text-gray-500">
-  {/* Replace 'logo.png' with your exact filename inside the public folder */}
-  <img 
-    src="/sign.png" 
-    alt="Receipt logo" 
-    className="mx-auto mb-3 h-10 w-auto object-contain" 
-  />
-  
-  <p>{t("receipt.thank_you")}</p>
-  <p>{t("receipt.contact")}</p>
-  <p className="mt-2">{t("receipt.computer_generated")}</p>
-</div>
-
-        
+          <img
+            src="/sign.png"
+            alt="Receipt logo"
+            className="mx-auto mb-3 h-10 w-auto object-contain"
+          />
+          <p>{t("receipt.thank_you")}</p>
+          <p>{t("receipt.contact")}</p>
+          <p className="mt-2">{t("receipt.computer_generated")}</p>
+        </div>
       </div>
     </div>
   );

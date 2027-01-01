@@ -40,6 +40,10 @@ type OrderItem = {
   unit_price: string;
   quantity: number;
   subtotal: string;
+  product_image_url?: string | null;
+  image?: string | null;
+  color?: string;
+  size?: string;
 };
 
 type Refund = {
@@ -628,16 +632,41 @@ export default function MyOrdersPage() {
                         <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{t("orders.items", "Items")}</h4>
                       </div>
                       <div className="divide-y divide-gray-100 dark:divide-gray-800">
-                        {o.items.map((it) => (
-                          <div key={it.id} className="flex justify-between items-center px-4 py-3 text-sm">
-                            <div>
-                              <p className="font-medium text-gray-900 dark:text-white">{it.product_name}</p>
-                              <p className="text-gray-500 text-xs mt-0.5">{t("orders.qty", "Qty")}: {it.quantity} × {it.unit_price} {t("common.etb", "ETB")}</p>
-                            </div>
-                            <p className="font-semibold text-gray-900 dark:text-white">{it.subtotal} {t("common.etb", "ETB")}</p>
-                          </div>
-                        ))}
-                      </div>
+  {o.items.map((it) => {
+    const imgSrc = (it as any).image || it.product_image_url || null;
+    return (
+      <div key={it.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+        <div className="w-14 h-14 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center">
+          {imgSrc ? (
+            <img
+              src={imgSrc}
+              alt={it.product_name}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span className="text-[10px] text-gray-400">—</span>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-gray-900 dark:text-white truncate">{it.product_name}</p>
+          <p className="text-gray-500 text-xs mt-0.5">
+            {t("orders.qty", "Qty")}: {it.quantity} × {it.unit_price} {t("common.etb", "ETB")}
+          </p>
+          {((it as any).color || (it as any).size) && (
+            <p className="text-[11px] text-gray-400 mt-0.5">
+              {(it as any).color && <span>{t("common.color", "Color")}: {(it as any).color}</span>}
+              {(it as any).color && (it as any).size && <span className="mx-1">·</span>}
+              {(it as any).size && <span>{t("common.size", "Size")}: {(it as any).size}</span>}
+            </p>
+          )}
+        </div>
+        <p className="font-semibold text-gray-900 dark:text-white shrink-0">{it.subtotal} {t("common.etb", "ETB")}</p>
+      </div>
+    );
+  })}
+</div>
                       <div className="bg-gray-50 px-4 py-3 border-t border-gray-200 dark:bg-gray-800 dark:border-gray-700 flex justify-between items-center">
                         <span className="font-bold text-gray-700 dark:text-gray-300">{t("orders.total", "Total")}</span>
                         <span className="font-bold text-lg text-gray-900 dark:text-white">{o.total_amount} {t("common.etb", "ETB")}</span>

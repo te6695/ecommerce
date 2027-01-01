@@ -36,6 +36,11 @@ import io
 from io import BytesIO
 import imagehash
 from PIL import Image
+import logging
+logger = logging.getLogger(__name__)
+
+RECOMMENDATION_LIMIT = 5
+AI_TIMEOUT = 15  # seconds — first call after boot may run TF-IDF
 
 
 # ============================================================
@@ -2353,31 +2358,45 @@ class RefundChatReopenView(APIView):
 # ============================================================
 # RECOMMENDATIONS (AI proxy)
 # ============================================================
+
 class RecommendationProxyView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         user_id = request.user.id
-        ai_url = f"{settings.AI_ENGINE_URL}/api/v1/recommendations?user_id={user_id}"
+        ai_url = f"{settings.AI_ENGINE_URL.rstrip('/')}/api/v1/recommendations"
+        rec_ids = []
 
         try:
-            res = requests.get(ai_url, timeout=5)
+            res = requests.get(
+                ai_url,
+                params={"user_id": str(user_id)},
+                timeout=AI_TIMEOUT,
+            )
             res.raise_for_status()
-            data = res.json()
-            ai_products = data.get("recommendations", [])
+            payload = res.json()
+            ai_products = payload.get("recommendations", []) or []
             rec_ids = [
-                p.get("id") for p in ai_products
+                str(p.get("id"))
+                for p in ai_products
                 if isinstance(p, dict) and p.get("id")
             ]
-        except Exception as e:
-            print(f"AI Engine error: {e}")
-            rec_ids = []
+        except requests.exceptions.Timeout:
+            logger.warning("AI engine timed out after %ss", AI_TIMEOUT)
+        except requests.exceptions.RequestException as exc:
+            logger.warning("AI engine unreachable: %s", exc)
+        except (ValueError, AttributeError) as exc:
+            logger.warning("AI engine returned invalid payload: %s", exc)
 
+        # ---- AI returned nothing usable -> top-rated fallback (max 5) ----
         if not rec_ids:
             fallback = (
-                Product.objects.filter(is_active=True)
+                Product.objects
+                .filter(is_active=True)
+                .annotate(avg_rating=Avg("reviews__rating"))
                 .select_related("category", "inventory")
-                .order_by("-reviews__rating")[:8]
+                .order_by("-avg_rating", "-created_at")
+                .distinct()[:RECOMMENDATION_LIMIT]
             )
             return Response(
                 ProductListSerializer(
@@ -2385,18 +2404,21 @@ class RecommendationProxyView(APIView):
                 ).data
             )
 
-        products = (
-            Product.objects.filter(id__in=rec_ids, is_active=True)
+        # ---- Fetch only AI-returned products, preserve AI rank order ----
+        products = list(
+            Product.objects
+            .filter(id__in=rec_ids, is_active=True)
             .select_related("category", "inventory")
         )
+        by_id = {str(p.id): p for p in products}
+        ordered = [by_id[pid] for pid in rec_ids if pid in by_id]
 
+        # Do NOT pad. Return exactly what the AI returned (<= 5), in its order.
         return Response(
             ProductListSerializer(
-                products, many=True, context={"request": request}
+                ordered, many=True, context={"request": request}
             ).data
         )
-
-
 class OrdersByUserView(APIView):
     permission_classes = [AllowAny]
 
