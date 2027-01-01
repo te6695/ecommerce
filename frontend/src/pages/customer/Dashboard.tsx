@@ -30,6 +30,7 @@ type Category = { id: string; name: string; slug: string };
 const PAGE_SIZE = 12;
 const PRICE_DEBOUNCE_MS = 400;
 const REC_LIMIT = 5;
+const AD_AUTOPLAY_MS = 4000;
 
 /** Debounce a value — prevents an API call per keystroke in price inputs. */
 function useDebouncedValue<T>(value: T, delay: number): T {
@@ -137,23 +138,33 @@ export default function CustomerDashboard() {
     return () => ctrl.abort();
   }, []);
 
+  // ── Ads carousel: dot-index based, auto-advance every 4 s ────────────
+  const [activeAdIdx, setActiveAdIdx] = useState(0);
   const [adsPaused, setAdsPaused] = useState(false);
+
+  useEffect(() => {
+    if (activeAdIdx >= ads.length) setActiveAdIdx(0);
+  }, [ads.length, activeAdIdx]);
+
   useEffect(() => {
     if (ads.length <= 1 || adsPaused) return;
     const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (prefersReduced) return;
-    const interval = setInterval(() => {
-      const el = adScrollRef.current;
-      if (!el) return;
-      const { scrollLeft, scrollWidth, clientWidth } = el;
-      if (scrollLeft + clientWidth >= scrollWidth - 20) {
-        el.scrollTo({ left: 0, behavior: "smooth" });
-      } else {
-        el.scrollBy({ left: clientWidth / 3 + 16, behavior: "smooth" });
-      }
-    }, 4000);
-    return () => clearInterval(interval);
+    const id = setInterval(() => {
+      setActiveAdIdx((i) => (i + 1) % ads.length);
+    }, AD_AUTOPLAY_MS);
+    return () => clearInterval(id);
   }, [ads.length, adsPaused]);
+
+  // Keep the active card scrolled into view whenever activeAdIdx changes
+  useEffect(() => {
+    const el = adScrollRef.current;
+    if (!el) return;
+    const child = el.children[activeAdIdx] as HTMLElement | undefined;
+    if (!child) return;
+    const target = child.offsetLeft - el.offsetLeft;
+    el.scrollTo({ left: target, behavior: "smooth" });
+  }, [activeAdIdx]);
 
   // ── Recommendations: re-fetch after auth hydrates, cap at 5 ──────────
   useEffect(() => {
@@ -245,6 +256,12 @@ export default function CustomerDashboard() {
     [t, minPriceInput, maxPriceInput, inStock, minRating, updateParam, clearFilters]
   );
 
+  const goToAd = (idx: number) => {
+    if (idx < 0) setActiveAdIdx(ads.length - 1);
+    else if (idx >= ads.length) setActiveAdIdx(0);
+    else setActiveAdIdx(idx);
+  };
+
   return (
     <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-4">
       <div className="sr-only">
@@ -272,15 +289,15 @@ export default function CustomerDashboard() {
             {ads.length > 1 && (
               <>
                 <button
-                  aria-label={t("common.scroll_left", "Scroll ads left")}
-                  onClick={() => adScrollRef.current?.scrollBy({ left: -(adScrollRef.current.clientWidth / 3 + 16), behavior: "smooth" })}
+                  aria-label={t("common.scroll_left", "Previous ad")}
+                  onClick={() => goToAd(activeAdIdx - 1)}
                   className="absolute left-0 top-1/2 -translate-y-1/2 z-20 bg-white/90 shadow-xl border border-gray-200 hover:bg-white rounded-full p-2.5 dark:bg-gray-800/90 dark:border-gray-700 dark:hover:bg-gray-700 transition -ml-2 sm:-ml-4 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <ChevronLeft size={24} className="text-gray-700 dark:text-gray-200" />
                 </button>
                 <button
-                  aria-label={t("common.scroll_right", "Scroll ads right")}
-                  onClick={() => adScrollRef.current?.scrollBy({ left: adScrollRef.current.clientWidth / 3 + 16, behavior: "smooth" })}
+                  aria-label={t("common.scroll_right", "Next ad")}
+                  onClick={() => goToAd(activeAdIdx + 1)}
                   className="absolute right-0 top-1/2 -translate-y-1/2 z-20 bg-white/90 shadow-xl border border-gray-200 hover:bg-white rounded-full p-2.5 dark:bg-gray-800/90 dark:border-gray-700 dark:hover:bg-gray-700 transition -mr-2 sm:-mr-4 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <ChevronRight size={24} className="text-gray-700 dark:text-gray-200" />
@@ -290,15 +307,17 @@ export default function CustomerDashboard() {
 
             <div
               ref={adScrollRef}
-              className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 pt-1 px-1"
+              className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-2 pt-1 px-1"
               role="region"
               aria-label={t("product.featured", "Sponsored Highlights")}
             >
-              {ads.map((ad) => (
+              {ads.map((ad, idx) => (
                 <button
                   key={ad.id}
                   onClick={() => navigate(`/product/${ad.product_slug}`)}
-                  className="text-left cursor-pointer group/card relative rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-800 bg-gradient-to-br from-gray-900 to-gray-800 hover:shadow-2xl transition-all duration-300 shrink-0 w-full sm:w-[calc(50%-8px)] lg:w-[calc(33.333%-11px)] snap-start aspect-[16/9]"
+                  className={`text-left cursor-pointer group/card relative rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-800 bg-gradient-to-br from-gray-900 to-gray-800 hover:shadow-2xl transition-all duration-500 shrink-0 w-full sm:w-[calc(50%-8px)] lg:w-[calc(33.333%-11px)] snap-start aspect-[16/9] ${
+                    idx === activeAdIdx ? "opacity-100" : "opacity-90"
+                  }`}
                 >
                   {(ad.banner_image || ad.product_image) && (
                     <img
@@ -310,25 +329,66 @@ export default function CustomerDashboard() {
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+
+                  {/* LEFT-ALIGNED text block that slides in from the hidden edge */}
                   <div className="absolute bottom-3 sm:bottom-4 left-3 sm:left-4 right-3 sm:right-4 text-white">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm sm:text-lg font-bold truncate drop-shadow-lg leading-tight">{ad.title || ad.product_name}</p>
-                      {ad.discount_percent && (
-                        <span className="bg-red-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded shadow shrink-0">
-                          -{Math.round(Number(ad.discount_percent))}%
-                        </span>
+                    <div
+                      key={`txt-${ad.id}-${idx === activeAdIdx}`}
+                      className={`flex flex-col items-start gap-0.5 ${
+                        idx === activeAdIdx
+                          ? "animate-[slideInLeft_500ms_ease-out]"
+                          : ""
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 max-w-full">
+                        <p className="text-sm sm:text-lg font-bold truncate drop-shadow-lg leading-tight">
+                          {ad.title || ad.product_name}
+                        </p>
+                        {ad.discount_percent && (
+                          <span className="bg-red-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded shadow shrink-0">
+                            -{Math.round(Number(ad.discount_percent))}%
+                          </span>
+                        )}
+                      </div>
+                      {ad.subtitle && (
+                        <p className="text-[11px] sm:text-xs text-gray-300 truncate drop-shadow-md mt-0.5">
+                          {ad.subtitle}
+                        </p>
+                      )}
+                      {ad.discount_price && (
+                        <p className="text-emerald-400 font-bold mt-1 text-xs sm:text-sm">
+                          {Number(ad.discount_price).toFixed(2)} {t("common.etb", "ETB")}
+                        </p>
                       )}
                     </div>
-                    {ad.subtitle && <p className="text-[11px] sm:text-xs text-gray-300 truncate drop-shadow-md mt-0.5">{ad.subtitle}</p>}
-                    {ad.discount_price && (
-                      <p className="text-emerald-400 font-bold mt-1 text-xs sm:text-sm">
-                        {Number(ad.discount_price).toFixed(2)} {t("common.etb", "ETB")}
-                      </p>
-                    )}
                   </div>
                 </button>
               ))}
             </div>
+
+            {/* Dot pagination */}
+            {ads.length > 1 && (
+              <div
+                className="flex items-center justify-center gap-2 mt-2"
+                role="tablist"
+                aria-label={t("product.featured", "Sponsored Highlights")}
+              >
+                {ads.map((ad, idx) => (
+                  <button
+                    key={`dot-${ad.id}`}
+                    role="tab"
+                    aria-selected={idx === activeAdIdx}
+                    aria-label={`${t("common.go_to_slide", "Go to slide")} ${idx + 1}`}
+                    onClick={() => goToAd(idx)}
+                    className={`h-2 rounded-full transition-all duration-300 ${
+                      idx === activeAdIdx
+                        ? "w-6 bg-gray-900 dark:bg-white"
+                        : "w-2 bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500"
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}

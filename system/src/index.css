@@ -34,6 +34,12 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* Slide-in from the left edge — used by the ads carousel text */
+@keyframes slideInLeft {
+  from { transform: translateX(-16px); opacity: 0; }
+  to   { transform: translateX(0);     opacity: 1; }
+}
+
 /* =========================================
    RESET
    ========================================= */
@@ -227,9 +233,9 @@ code {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
 }
 
-
 .animate-fade-in   { animation: fadeIn 140ms ease-out; }
 .animate-slide-down { animation: slideDown 160ms ease-out; }
+.animate-slide-in-left { animation: slideInLeft 420ms ease-out; }
 
 /* =========================================
    PRINT STYLES (FIXED — keyframes removed from here)
@@ -283,5 +289,23 @@ code {
   @page {
     margin: 1.5cm;
     size: auto;
+  }
+
+  /* 8. Ensure product thumbnails in the receipt print */
+  .print-only img {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    page-break-inside: avoid;
+  }
+}
+
+/* =========================================
+   REDUCED MOTION
+   ========================================= */
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-slide-down,
+  .animate-slide-in-left {
+    animation: none !important;
   }
 }

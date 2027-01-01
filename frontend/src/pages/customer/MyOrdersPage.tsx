@@ -143,7 +143,7 @@ export default function MyOrdersPage() {
     api
       .get("/store/chats/unread-count/")
       .then(({ data }) => setUnreadCount(data.unread_count))
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -312,8 +312,8 @@ export default function MyOrdersPage() {
       const d = e.response?.data;
       setRefundErr(
         (typeof d === "object" && d?.error) ||
-          (typeof d === "string" && d) ||
-          t("common.could_not_submit_refund")
+        (typeof d === "string" && d) ||
+        t("common.could_not_submit_refund")
       );
     } finally {
       setRefundLoading(false);
@@ -350,11 +350,10 @@ export default function MyOrdersPage() {
 
         <button
           onClick={() => setShowHistory((v) => !v)}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            showHistory
-              ? "bg-gray-900 text-white hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
-              : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 dark:bg-gray-900 dark:border-gray-800 dark:text-gray-200 dark:hover:bg-gray-800"
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${showHistory
+            ? "bg-gray-900 text-white hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+            : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 dark:bg-gray-900 dark:border-gray-800 dark:text-gray-200 dark:hover:bg-gray-800"
+            }`}
         >
           {showHistory ? (
             <><List className="w-4 h-4" />{t("orders.active_orders", "Active Orders")}</>
@@ -413,9 +412,8 @@ export default function MyOrdersPage() {
                 return (
                   <tr
                     key={o.id}
-                    className={`border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors ${
-                      deletingId === o.id ? "opacity-40 pointer-events-none" : ""
-                    }`}
+                    className={`border-t border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors ${deletingId === o.id ? "opacity-40 pointer-events-none" : ""
+                      }`}
                   >
                     <td className="px-4 py-3 font-mono font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">
                       #{o.id.slice(0, 8)}
@@ -632,41 +630,37 @@ export default function MyOrdersPage() {
                         <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{t("orders.items", "Items")}</h4>
                       </div>
                       <div className="divide-y divide-gray-100 dark:divide-gray-800">
-  {o.items.map((it) => {
-    const imgSrc = (it as any).image || it.product_image_url || null;
-    return (
-      <div key={it.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-        <div className="w-14 h-14 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center">
-          {imgSrc ? (
-            <img
-              src={imgSrc}
-              alt={it.product_name}
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <span className="text-[10px] text-gray-400">—</span>
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="font-medium text-gray-900 dark:text-white truncate">{it.product_name}</p>
-          <p className="text-gray-500 text-xs mt-0.5">
-            {t("orders.qty", "Qty")}: {it.quantity} × {it.unit_price} {t("common.etb", "ETB")}
-          </p>
-          {((it as any).color || (it as any).size) && (
-            <p className="text-[11px] text-gray-400 mt-0.5">
-              {(it as any).color && <span>{t("common.color", "Color")}: {(it as any).color}</span>}
-              {(it as any).color && (it as any).size && <span className="mx-1">·</span>}
-              {(it as any).size && <span>{t("common.size", "Size")}: {(it as any).size}</span>}
-            </p>
-          )}
-        </div>
-        <p className="font-semibold text-gray-900 dark:text-white shrink-0">{it.subtotal} {t("common.etb", "ETB")}</p>
-      </div>
-    );
-  })}
-</div>
+                        {o.items.map((it) => {
+                          const imgSrc = it.image || it.product_image_url || null;
+                          return (
+                            <div key={it.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+                              <div className="w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 shrink-0">
+                                <ImgWithFallback
+                                  src={imgSrc}
+                                  alt={it.product_name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-medium text-gray-900 dark:text-white truncate">{it.product_name}</p>
+                                <p className="text-gray-500 text-xs mt-0.5">
+                                  {t("orders.qty", "Qty")}: {it.quantity} × {it.unit_price} {t("common.etb", "ETB")}
+                                </p>
+                                {(it.color || it.size) && (
+                                  <p className="text-[11px] text-gray-400 mt-0.5">
+                                    {it.color && <span>{t("common.color", "Color")}: {it.color}</span>}
+                                    {it.color && it.size && <span className="mx-1">·</span>}
+                                    {it.size && <span>{t("common.size", "Size")}: {it.size}</span>}
+                                  </p>
+                                )}
+                              </div>
+                              <p className="font-semibold text-gray-900 dark:text-white shrink-0">
+                                {it.subtotal} {t("common.etb", "ETB")}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
                       <div className="bg-gray-50 px-4 py-3 border-t border-gray-200 dark:bg-gray-800 dark:border-gray-700 flex justify-between items-center">
                         <span className="font-bold text-gray-700 dark:text-gray-300">{t("orders.total", "Total")}</span>
                         <span className="font-bold text-lg text-gray-900 dark:text-white">{o.total_amount} {t("common.etb", "ETB")}</span>
@@ -959,6 +953,36 @@ export default function MyOrdersPage() {
   );
 }
 
+function ImgWithFallback({
+    src,
+    alt,
+    className = "",
+  }: {
+    src?: string | null;
+    alt: string;
+    className?: string;
+  }) {
+    const [failed, setFailed] = useState(false);
+
+    if (!src || failed) {
+      return (
+        <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-gray-400 text-[10px]">
+          {alt?.slice(0, 2).toUpperCase() || "—"}
+        </div>
+      );
+    }
+    return (
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+        className={className}
+      />
+    );
+  }
+
 /* ========================================================== */
 /* PERFECTED PROGRESS COMPONENT                               */
 /* ========================================================== */
@@ -977,20 +1001,18 @@ function HorizontalProgressStep({
     <div className="relative flex flex-1 flex-col items-center">
       {!last && (
         <div
-          className={`absolute left-1/2 top-2.5 -z-0 h-[2px] w-full ${
-            done ? "bg-sky-500" : "bg-gray-200 dark:bg-gray-700"
-          }`}
+          className={`absolute left-1/2 top-2.5 -z-0 h-[2px] w-full ${done ? "bg-sky-500" : "bg-gray-200 dark:bg-gray-700"
+            }`}
         />
       )}
 
       <div
-        className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${
-          done
-            ? "bg-sky-500 text-white shadow-[0_0_0_3px_rgba(14,165,233,0.2)]"
-            : current
-              ? "bg-white border-2 border-sky-500 ring-4 ring-sky-100 dark:bg-gray-900 dark:ring-sky-900/30"
-              : "bg-gray-200 dark:bg-gray-700 border-2 border-transparent"
-        }`}
+        className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${done
+          ? "bg-sky-500 text-white shadow-[0_0_0_3px_rgba(14,165,233,0.2)]"
+          : current
+            ? "bg-white border-2 border-sky-500 ring-4 ring-sky-100 dark:bg-gray-900 dark:ring-sky-900/30"
+            : "bg-gray-200 dark:bg-gray-700 border-2 border-transparent"
+          }`}
       >
         {done ? (
           <CheckCircle2 className="h-3.5 w-3.5 text-white" strokeWidth={3} />
@@ -1000,11 +1022,10 @@ function HorizontalProgressStep({
       </div>
 
       <span
-        className={`mt-2 max-w-[76px] text-center text-[10px] leading-tight transition-colors ${
-          done || current
-            ? "font-bold text-gray-900 dark:text-gray-100"
-            : "font-medium text-gray-400 dark:text-gray-500"
-        }`}
+        className={`mt-2 max-w-[76px] text-center text-[10px] leading-tight transition-colors ${done || current
+          ? "font-bold text-gray-900 dark:text-gray-100"
+          : "font-medium text-gray-400 dark:text-gray-500"
+          }`}
       >
         {label}
       </span>
@@ -1146,29 +1167,29 @@ function RefundProgress({ refund }: { refund: Refund }) {
     { label: t("orders.refund_step_store", "At Store"), done: refund.store_received },
     ...(isReplacement
       ? [
-          {
-            label: t("orders.refund_step_dispatch_pickup", "Picked from Store"),
-            done: refund.dispatch_pickup_verified,
-          },
-          {
-            label: t("orders.refund_step_dispatched", "Dispatched"),
-            done: refund.replacement_dispatched,
-          },
-          {
-            label: t("orders.refund_step_received", "Received"),
-            done: refund.customer_confirmed_replacement,
-          },
-        ]
+        {
+          label: t("orders.refund_step_dispatch_pickup", "Picked from Store"),
+          done: refund.dispatch_pickup_verified,
+        },
+        {
+          label: t("orders.refund_step_dispatched", "Dispatched"),
+          done: refund.replacement_dispatched,
+        },
+        {
+          label: t("orders.refund_step_received", "Received"),
+          done: refund.customer_confirmed_replacement,
+        },
+      ]
       : [
-          {
-            label: t("orders.refund_step_sent", "Sent"),
-            done: refund.status === "paid",
-          },
-          {
-            label: t("orders.refund_step_confirmed", "Confirmed"),
-            done: refund.customer_confirmed,
-          },
-        ]),
+        {
+          label: t("orders.refund_step_sent", "Sent"),
+          done: refund.status === "paid",
+        },
+        {
+          label: t("orders.refund_step_confirmed", "Confirmed"),
+          done: refund.customer_confirmed,
+        },
+      ]),
   ];
 
   return (
@@ -1294,7 +1315,7 @@ function DeliveryScannerModal({
           if (!verified) lockedRef.current = false;
         };
 
-        const onScanFailure = () => {};
+        const onScanFailure = () => { };
 
         if (cameraId) {
           await scanner.start(cameraId, config, onScanSuccess, onScanFailure);
@@ -1331,7 +1352,7 @@ function DeliveryScannerModal({
         Promise.resolve()
           .then(() => scanner.stop())
           .then(() => scanner.clear())
-          .catch(() => {});
+          .catch(() => { });
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1347,7 +1368,7 @@ function DeliveryScannerModal({
       Promise.resolve()
         .then(() => scanner.stop())
         .then(() => scanner.clear())
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => onClose());
     } else {
       onClose();
@@ -1540,7 +1561,7 @@ function RefundStatus({
     } catch (e: any) {
       alert(
         e.response?.data?.error ||
-          t("orders.err_confirm_refund", "Failed to confirm refund.")
+        t("orders.err_confirm_refund", "Failed to confirm refund.")
       );
     } finally {
       setConfirming(false);

@@ -1670,16 +1670,32 @@ class TelegramOIDCCallbackView(APIView):
             return fail("Telegram did not return an ID token.")
 
         try:
-            session = requests.Session()
-            session.headers.update({"Accept-Encoding": "identity"})
+            jwks_resp = requests.get(
+                TG_JWKS_URL,
+                headers={"Accept-Encoding": "identity"},
+                timeout=10,
+            )
+            jwks_resp.raise_for_status()
+            jwks = jwks_resp.json()
 
-            jwk_client = PyJWKClient(TG_JWKS_URL)
-            jwk_client._session = session
+            unverified_header = jwt.get_unverified_header(id_token)
+            kid = unverified_header.get("kid")
 
-            signing_key = jwk_client.get_signing_key_from_jwt(id_token)
+            key_data = None
+            for k in jwks.get("keys", []):
+                if k.get("kid") == kid:
+                    key_data = k
+                    break
+
+            if not key_data:
+                return fail("No matching JWKS key found.")
+
+            from jwt.algorithms import RSAAlgorithm
+            public_key = RSAAlgorithm.from_jwk(json.dumps(key_data))
+
             claims = jwt.decode(
                 id_token,
-                signing_key.key,
+                public_key,
                 algorithms=["RS256"],
                 audience=client_id,
                 issuer=TG_ISSUER,

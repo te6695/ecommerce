@@ -18,6 +18,16 @@ type RefundLite = {
   replacement_dispatched: boolean;
 };
 
+type OrderItemLite = {
+  id: string;
+  product_name: string;
+  quantity: number;
+  color?: string;
+  size?: string;
+  product_image_url?: string | null;
+  image?: string | null;
+};
+
 type OrderLite = {
   id: string;
   status: string;
@@ -25,7 +35,15 @@ type OrderLite = {
   phone: string;
   shipping_address: string;
   total_amount: string;
-  items: { id: string; product_name: string; quantity: number; color?: string }[];
+  items: {
+    id: string;
+    product_name: string;
+    quantity: number;
+    color?: string;
+    size?: string;
+    product_image_url?: string | null;
+    image?: string | null;
+  }[];
   refund: RefundLite | null;
 };
 
@@ -93,12 +111,16 @@ export default function ManageFulfillment() {
     setOrders((prev) => prev.filter((o) => o.id !== id));
   };
 
+  // ============================================================
+  // PRINT SLIP — now includes product images
+  // ============================================================
   const printSlip = (order: OrderLite) => {
     const printWindow = window.open("", "", "width=800,height=900");
     if (!printWindow) return;
 
     const qrSvg = document.getElementById(`qr-${order.id}`)?.innerHTML;
     const isReplacement = order.refund?.resolution_type === "replacement";
+
     const refundBanner = isReplacement
       ? `<div style="background:#fef3c7;padding:12px;border-radius:8px;margin:16px 0;">
            <b>REPLACEMENT ORDER</b> — Original product returned.
@@ -106,6 +128,31 @@ export default function ManageFulfillment() {
            <small>Reason: ${order.refund?.reason || ""}</small>
          </div>`
       : "";
+
+    const itemRows = order.items
+      .map((item) => {
+        const imgSrc = item.image || item.product_image_url || "";
+        const metaParts: string[] = [];
+        if (item.color) metaParts.push(item.color);
+        if (item.size) metaParts.push(item.size);
+        const meta = metaParts.length ? ` (${metaParts.join(", ")})` : "";
+
+        return `
+          <tr>
+            <td style="width:64px;padding:10px 8px;vertical-align:middle;">
+              ${imgSrc
+            ? `<img src="${imgSrc}" alt="${item.product_name}"
+                          style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid #ddd;display:block;" />`
+            : `<div style="width:56px;height:56px;border-radius:6px;border:1px dashed #ccc;display:flex;align-items:center;justify-content:center;font-size:10px;color:#999;">—</div>`
+          }
+            </td>
+            <td style="padding:10px 8px;vertical-align:middle;">
+              <div style="font-weight:600;">${item.product_name}${meta}</div>
+            </td>
+            <td style="padding:10px 8px;text-align:center;vertical-align:middle;">${item.quantity}</td>
+          </tr>`;
+      })
+      .join("");
 
     printWindow.document.write(`
       <html>
@@ -120,12 +167,16 @@ export default function ManageFulfillment() {
             .info p { margin: 7px 0; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
             th, td { border-bottom: 1px solid #ddd; padding: 10px 8px; text-align: left; }
-            th { background: #f5f5f5; }
+            th { background: #f5f5f5; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
             .verification { margin-top: 36px; padding-top: 24px; border-top: 2px dashed #bbb; text-align: center; }
             .qr { width: 240px; height: 240px; margin: 18px auto; }
             .instruction { font-size: 13px; color: #555; max-width: 420px; margin: 0 auto; line-height: 1.5; }
             .order-code { font-family: monospace; font-size: 16px; font-weight: 700; margin-top: 10px; }
-            @media print { body { padding: 20px; } }
+            @media print {
+              body { padding: 20px; }
+              img { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              table, tr, td, th { page-break-inside: avoid; }
+            }
           </style>
         </head>
         <body>
@@ -141,17 +192,15 @@ export default function ManageFulfillment() {
             <p><b>Address:</b> ${order.shipping_address}</p>
           </div>
           <table>
-            <thead><tr><th>Product</th><th>Quantity</th></tr></thead>
+            <thead>
+              <tr>
+                <th style="width:64px;"></th>
+                <th>Product</th>
+                <th style="text-align:center;width:80px;">Quantity</th>
+              </tr>
+            </thead>
             <tbody>
-              ${order.items
-                .map(
-                  (item) => `
-                <tr>
-                  <td>${item.product_name} ${item.color ? ` (${item.color})` : ""}</td>
-                  <td>${item.quantity}</td>
-                </tr>`
-                )
-                .join("")}
+              ${itemRows}
             </tbody>
           </table>
           <div class="verification">
@@ -309,6 +358,28 @@ export default function ManageFulfillment() {
                         <b>Reason:</b> {refund.reason}
                       </p>
                     )}
+
+                    {/* Mini product strip so the operator sees the item(s) without printing */}
+                    {order.items.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {order.items.slice(0, 4).map((it) => {
+                          const src = it.image || it.product_image_url || "";
+                          return src ? (
+                            <div
+                              key={it.id}
+                              className="w-9 h-9 rounded overflow-hidden border border-gray-200 dark:border-gray-700 shrink-0"
+                            >
+                              <ImgWithFallback
+                                src={src}
+                                alt={it.product_name}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          ) : null;
+                        })}
+                      </div>
+                    )}
+
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
@@ -509,7 +580,7 @@ function ScanActionModal({
             lockedRef.current = true;
             await handleScan(decoded);
           },
-          () => {}
+          () => { }
         );
 
         if (!cancelled) {
@@ -537,7 +608,7 @@ function ScanActionModal({
         Promise.resolve()
           .then(() => s.stop())
           .then(() => s.clear())
-          .catch(() => {});
+          .catch(() => { });
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -593,7 +664,7 @@ function ScanActionModal({
       Promise.resolve()
         .then(() => s.stop())
         .then(() => s.clear())
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => onClose());
     } else {
       onClose();
@@ -814,20 +885,18 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-        active
+      className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${active
           ? activeColor[color]
           : "border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-      }`}
+        }`}
     >
       {label}
       {count > 0 && (
         <span
-          className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
-            active
+          className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${active
               ? "bg-current text-white"
               : "bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-400"
-          }`}
+            }`}
         >
           {count}
         </span>
@@ -835,6 +904,35 @@ function TabButton({
     </button>
   );
 }
+function ImgWithFallback({
+    src,
+    alt,
+    className = "",
+  }: {
+    src?: string | null;
+    alt: string;
+    className?: string;
+  }) {
+    const [failed, setFailed] = useState(false);
+
+    if (!src || failed) {
+      return (
+        <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-gray-400 text-[10px]">
+          {alt?.slice(0, 2).toUpperCase() || "—"}
+        </div>
+      );
+    }
+    return (
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+        className={className}
+      />
+    );
+  }
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {

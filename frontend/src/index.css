@@ -1,7 +1,13 @@
 @import "tailwindcss";
 @import 'leaflet/dist/leaflet.css';
 @import 'leaflet-draw/dist/leaflet.draw.css';
-
+@keyframes slideInLeft {
+  from { transform: translateX(-14px); opacity: 0; }
+  to   { transform: translateX(0);     opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-[slideInLeft"] { animation: none !important; }
+}
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* =========================================

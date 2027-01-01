@@ -527,15 +527,34 @@ class OrderItemSerializer(serializers.ModelSerializer):
     subtotal = serializers.DecimalField(
         max_digits=12, decimal_places=2, read_only=True
     )
+    image = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
         fields = [
-            "id", "product_name", "product_image_url",
+            "id", "product_name", "product_image_url", "image",
             "color", "color_hex", "size",
             "unit_price", "quantity", "subtotal",
         ]
 
+    def get_image(self, obj):
+        url = obj.product_image_url
+
+        if not url and obj.product:
+            primary = (
+                obj.product.images.filter(is_primary=True).first()
+                or obj.product.images.first()
+            )
+            if primary and primary.image:
+                url = primary.image.url
+
+        if not url:
+            return None
+
+        request = self.context.get("request")
+        if request and url.startswith("/"):
+            return request.build_absolute_uri(url)
+        return url
 class OrderSerializer(serializers.ModelSerializer):
     delivery_zone_name = serializers.SerializerMethodField()
     items = OrderItemSerializer(many=True, read_only=True)
